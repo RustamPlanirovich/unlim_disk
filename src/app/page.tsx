@@ -112,10 +112,11 @@ export default function Dashboard() {
     return () => clearTimeout(delayDebounceFn);
   }, [currentPath, searchQuery]);
 
-  const fetchItems = async (targetPath: string, search: string = '') => {
+  const fetchItems = async (targetPath: string, search: string = '', bustCache: boolean = false) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent(search)}`);
+      const bustParam = bustCache ? '&bust=true' : '';
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent(search)}${bustParam}`);
       if (res.status === 401) {
         router.push('/setup');
         return;
@@ -249,7 +250,7 @@ export default function Dashboard() {
     
     setUploadProgress(null);
     setUploading(false);
-    await fetchItems(currentPath);
+    await fetchItems(currentPath, '', true);
     
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -266,7 +267,7 @@ export default function Dashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: folderName, parentPath: currentPath }),
       });
-      await fetchItems(currentPath);
+      await fetchItems(currentPath, '', true);
     } catch (e) {
       console.error("Folder creation failed", e);
     }
@@ -303,7 +304,7 @@ export default function Dashboard() {
         body: JSON.stringify({ ids: idsToMove, filename: currentName, newPath }),
       });
       setMoveContext(null);
-      await fetchItems(currentPath);
+      await fetchItems(currentPath, '', true);
     } catch (e) {
       console.error("Move failed", e);
     }
@@ -334,7 +335,7 @@ export default function Dashboard() {
         }),
       });
       setMetadataContext(null);
-      await fetchItems(currentPath);
+      await fetchItems(currentPath, '', true);
     } catch (e) {
       console.error("Metadata save failed", e);
     }

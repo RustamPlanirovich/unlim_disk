@@ -1,23 +1,35 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { Api } from "telegram";
+import { getCachedMessages, setCachedMessages } from "@/lib/messageCache";
 
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const targetPath = searchParams.get('path') || '/';
     const searchQuery = searchParams.get('search')?.toLowerCase() || '';
+    const bustCache = searchParams.get('bust') === 'true';
     
     const groupId = process.env.TELEGRAM_GROUP_ID;
     if (!groupId) {
       return NextResponse.json({ error: "Missing TELEGRAM_GROUP_ID" }, { status: 500 });
     }
 
-    const client = await getTelegramClient();
-    
-    // Fetch deep history to discover all paths statelessly (GramJS paginates this under the hood)
-    const messages = await client.getMessages(groupId, { limit: 1000 });
-    const totalCount = (messages as any).total || messages.length;
+    // Use cached messages if available and fresh
+    let messages: any[];
+    let totalCount: number;
+    const cached = !bustCache ? getCachedMessages() : null;
+
+    if (cached) {
+      messages = cached.messages;
+      totalCount = cached.totalCount;
+    } else {
+      const client = await getTelegramClient();
+      const fetched = await client.getMessages(groupId, { limit: 1000 });
+      totalCount = (fetched as any).total || fetched.length;
+      messages = fetched as any[];
+      setCachedMessages(messages, totalCount);
+    }
     
     const items: any[] = [];
     const groupedFiles: Record<string, any> = {};

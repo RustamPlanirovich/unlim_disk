@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { CustomFile } from "telegram/client/uploads";
+import { invalidateMessageCache } from "@/lib/messageCache";
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
@@ -50,6 +51,7 @@ export async function POST(req: Request) {
           caption: metadataStr,
           forceDocument: true,
         });
+        invalidateMessageCache();
         return NextResponse.json({ success: true });
       } catch (err: any) {
         lastError = err;

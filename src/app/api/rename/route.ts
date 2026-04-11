@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { Api } from "telegram";
+import { invalidateMessageCache } from "@/lib/messageCache";
 
 export async function POST(req: Request) {
   try {
@@ -25,6 +26,7 @@ export async function POST(req: Request) {
       })
     );
 
+    invalidateMessageCache();
     return NextResponse.json({ success: true, newName });
   } catch (error: any) {
     console.error("Error renaming file:", error);

@@ -58,7 +58,7 @@ async function processQueue() {
 // ─── Caching ───────────────────────────────────────────────────────────────────
 interface CacheEntry { items: any[]; time: number; }
 const itemsCache = new Map<string, CacheEntry>();
-const CACHE_TTL = 5000;
+const CACHE_TTL = 30_000; // 30 seconds – match server-side Telegram message cache TTL
 
 async function fetchItems(targetPath: string): Promise<any[]> {
   const now = Date.now();
