@@ -650,3 +650,122 @@
     transform: translateY(0) scale(1);
   }
 }
+
+/* Responsive Design for Mobile Devices */
+@media (max-width: 768px) {
+  .container {
+    flex-direction: column;
+  }
+  
+  .sidebar {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    z-index: 20;
+  }
+
+  .brand {
+    border-bottom: none;
+    padding: 16px;
+  }
+
+  .nav {
+    flex-direction: row;
+    padding: 0;
+    margin-left: auto;
+    margin-right: 16px;
+  }
+
+  .navItem {
+    padding: 8px 12px;
+  }
+
+  .header {
+    flex-direction: column;
+    height: auto;
+    padding: 16px;
+    gap: 16px;
+    align-items: stretch;
+  }
+
+  .searchBar {
+    width: 100%;
+  }
+
+  .headerActions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .totalCount {
+    width: 100%;
+    text-align: center;
+    order: -1;
+  }
+
+  .uploadBtn, .newFolderBtn {
+    flex: 1;
+    justify-content: center;
+    padding: 12px;
+  }
+
+  .content {
+    padding: 16px;
+  }
+
+  .fileListRow {
+    grid-template-columns: 48px 1fr;
+    gap: 12px;
+    padding: 16px;
+    margin-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .fileListRow .fileIcon, .fileListRow .folderIcon {
+    margin-bottom: 8px;
+  }
+
+  .fileListRow .fileInfo {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    width: 100%;
+  }
+
+  .fileListRow .actions {
+    position: static;
+    transform: none;
+    opacity: 1;
+    display: flex;
+    justify-content: flex-end;
+    width: 100%;
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin-top: 8px;
+  }
+  
+  .fileCard .actions {
+    opacity: 1;
+    background: rgba(0,0,0,0.5);
+  }
+
+  .fileGrid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  }
+
+  .uploadModal, .metadataModal, .moveModal {
+    width: 95vw;
+    padding: 24px;
+  }
+
+  .metadataModal .inputField {
+    width: 100%;
+  }
+}
