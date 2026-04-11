@@ -1,66 +1,466 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+"use client";
 
-export default function Home() {
+import { useEffect, useState, useRef } from "react";
+import { useRouter } from "next/navigation";
+import styles from "./page.module.css";
+import {
+  Upload,
+  File,
+  Folder,
+  Trash2,
+  FolderPlus,
+  ChevronRight,
+  CornerUpRight,
+  Info,
+  Image as ImageIcon,
+  BookOpen,
+  X,
+  HardDrive,
+  Edit2,
+  LayoutGrid,
+  List
+} from "lucide-react";
+import EpubViewer from "@/components/EpubViewer";
+
+interface DriveItem {
+  id: number;
+  type: 'file' | 'folder';
+  filename?: string;
+  name?: string;
+  size?: number;
+  date: number;
+  mimeType?: string;
+  path: string;
+  description?: string;
+  author?: string;
+  year?: string;
+  coverUrl?: string;
+}
+
+export default function Dashboard() {
+  const router = useRouter();
+  const [items, setItems] = useState<DriveItem[]>([]);
+  const [currentPath, setCurrentPath] = useState('/');
+  const [uploading, setUploading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  
+  // New State variables
+  const [totalCount, setTotalCount] = useState(0);
+  const [allPaths, setAllPaths] = useState<string[]>(['/']);
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  
+  // Modals
+  const [moveContext, setMoveContext] = useState<DriveItem | null>(null);
+  const [metadataContext, setMetadataContext] = useState<DriveItem | null>(null);
+  const [viewerContext, setViewerContext] = useState<DriveItem | null>(null);
+  
+  // Forms
+  const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
+  
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    fetchItems(currentPath);
+  }, [currentPath]);
+
+  const fetchItems = async (targetPath: string) => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}`);
+      if (res.status === 401) {
+        router.push('/setup');
+        return;
+      }
+      const data = await res.json();
+      if (data.items) {
+        setItems(data.items);
+        if (data.totalCount !== undefined) setTotalCount(data.totalCount);
+        if (data.allPaths) setAllPaths(data.allPaths);
+      }
+    } catch (e) {
+      console.error("Failed to load files", e);
+    }
+    setLoading(false);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploading(true);
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("path", currentPath);
+
+    try {
+      await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+      await fetchItems(currentPath);
+    } catch (e) {
+      console.error("Upload failed", e);
+    }
+    setUploading(false);
+  };
+
+  const handleCreateFolder = async () => {
+    const folderName = prompt("Enter new folder name:");
+    if (!folderName) return;
+
+    try {
+      await fetch("/api/create-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: folderName, parentPath: currentPath }),
+      });
+      await fetchItems(currentPath);
+    } catch (e) {
+      console.error("Folder creation failed", e);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    if (!confirm("Are you sure you want to delete this?")) return;
+    try {
+      await fetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      setItems((prev) => prev.filter((item) => item.id !== id));
+    } catch (e) {
+      console.error("Delete failed", e);
+    }
+  };
+
+  const openMoveModal = (item: DriveItem) => {
+    setMoveContext(item);
+  };
+
+  const executeMove = async (newPath: string) => {
+    if (!moveContext) return;
+    const currentName = moveContext.type === 'folder' ? moveContext.name : moveContext.filename;
+    
+    try {
+      await fetch("/api/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: moveContext.id, filename: currentName, newPath }),
+      });
+      setMoveContext(null);
+      await fetchItems(currentPath);
+    } catch (e) {
+      console.error("Move failed", e);
+    }
+  };
+
+  const openMetadataModal = (item: DriveItem) => {
+    setMetadataContext(item);
+    setMetaForm({
+      filename: item.filename || item.name || '',
+      description: item.description || '',
+      author: item.author || '',
+      year: item.year || '',
+      coverUrl: item.coverUrl || '',
+    });
+  };
+
+  const saveMetadata = async () => {
+    if (!metadataContext) return;
+    try {
+      await fetch("/api/metadata", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          id: metadataContext.id, 
+          path: metadataContext.path,
+          ...metaForm
+        }),
+      });
+      setMetadataContext(null);
+      await fetchItems(currentPath);
+    } catch (e) {
+      console.error("Metadata save failed", e);
+    }
+  };
+
+  const navigateTo = (folderName: string) => {
+    const newPath = currentPath === '/' ? `/${folderName}` : `${currentPath}/${folderName}`;
+    setCurrentPath(newPath);
+  };
+
+  const navigateUp = (steps: number) => {
+    const parts = currentPath.split('/').filter(Boolean);
+    const newParts = parts.slice(0, parts.length - steps);
+    setCurrentPath('/' + newParts.join('/'));
+  };
+
+  const formatSize = (bytes: number) => {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  };
+
+  // Resolves the proper icon based on mimeType and metadata
+  const getFileIcon = (item: DriveItem) => {
+    if (item.type === 'folder') return <FolderPlus size={40} />;
+    if (item.coverUrl) return <img src={item.coverUrl} className={styles.fileCover} alt="Cover" />;
+    
+    if (item.mimeType?.startsWith('image/')) return <ImageIcon size={40} />;
+    if (item.mimeType === 'application/pdf' || item.mimeType === 'application/epub+zip') return <BookOpen size={40} />;
+    
+    return <File size={40} />;
+  };
+
+  const breadcrumbs = currentPath.split('/').filter(Boolean);
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>To get started, edit the page.tsx file.</h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className={styles.container}>
+      <div className={styles.sidebar}>
+        <div className={styles.brand}>
+          <HardDrive className={styles.brandIcon} size={24} />
+          UnlimiDrive
         </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+        <div className={styles.nav}>
+          <a href="#" className={`${styles.navItem} ${currentPath === '/' ? styles.active : ''}`} onClick={() => setCurrentPath('/')}>
+            <HardDrive size={18} /> My Drive
+          </a>
+        </div>
+      </div>
+
+      <div className={styles.main}>
+        <div className={styles.header}>
+          <div className={styles.searchBar}>
+            <input type="text" placeholder="Search files..." disabled />
+          </div>
+          <div className={styles.headerActions}>
+            <div className={styles.viewToggle}>
+              <button 
+                className={`${styles.viewBtn} ${viewMode === 'grid' ? styles.active : ''}`}
+                onClick={() => setViewMode('grid')}
+                title="Grid View"
+              ><LayoutGrid size={18} /></button>
+              <button 
+                className={`${styles.viewBtn} ${viewMode === 'list' ? styles.active : ''}`}
+                onClick={() => setViewMode('list')}
+                title="List View"
+              ><List size={18} /></button>
+            </div>
+            
+            <div className={styles.totalCount}>
+              Total Media: {totalCount} items
+            </div>
+            <button className={styles.newFolderBtn} onClick={handleCreateFolder}>
+              <FolderPlus size={18} /> New Folder
+            </button>
+            <input
+              type="file"
+              ref={fileInputRef}
+              onChange={handleFileUpload}
+              className={styles.uploadInput}
             />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            <button 
+              className={styles.uploadBtn} 
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+            >
+              <Upload size={18} />
+              {uploading ? "Uploading..." : "Upload File"}
+            </button>
+          </div>
         </div>
-      </main>
+
+        <div className={styles.content}>
+          <div className={styles.contentHeader}>
+            <div className={styles.breadcrumb}>
+              <span onClick={() => setCurrentPath('/')} className={currentPath === '/' ? styles.active : ''}>
+                My Drive
+              </span>
+              {breadcrumbs.map((crumb, idx) => (
+                <div key={idx} style={{ display: 'flex', alignItems: 'center' }}>
+                  <ChevronRight size={20} style={{ margin: '0 8px', color: '#666' }} />
+                  <span 
+                    onClick={() => navigateUp(breadcrumbs.length - 1 - idx)}
+                    className={idx === breadcrumbs.length - 1 ? styles.active : ''}
+                  >
+                    {crumb}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {loading ? (
+            <div style={{ padding: '40px', color: 'rgba(255,255,255,0.6)' }}>Loading files...</div>
+          ) : items.length === 0 ? (
+            <div style={{ padding: '40px', color: 'rgba(255,255,255,0.6)' }}>This folder is empty.</div>
+          ) : (
+            <div className={viewMode === 'grid' ? styles.fileGrid : styles.fileList}>
+              {items.map((item) => (
+                <div 
+                  key={item.id} 
+                  className={(viewMode === 'grid' ? styles.fileCard : styles.fileListRow) + ` ${styles['animate-fade-in']}`}
+                  onClick={() => {
+                    if (item.type === 'folder') navigateTo(item.name!);
+                    else setViewerContext(item);
+                  }}
+                  style={item.type === 'folder' ? { cursor: 'pointer' } : { cursor: 'zoom-in' }}
+                >
+                  
+                  <div className={item.type === 'folder' ? styles.folderIcon : styles.fileIcon}>
+                    {getFileIcon(item)}
+                  </div>
+                  
+                  <div className={styles.fileInfo}>
+                    <div className={styles.fileName}>{item.type === 'folder' ? item.name : item.filename}</div>
+                    {item.type === 'file' && <div className={styles.fileSize}>{formatSize(item.size || 0)}</div>}
+                    {item.author && <div className={styles.fileAuthor}>{item.author} {item.year ? `(${item.year})` : ''}</div>}
+                  </div>
+
+                  <div className={styles.actions} onClick={e => e.stopPropagation()}>
+                    <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Edit Info">
+                      <Info size={16} />
+                    </button>
+                    <button className={styles.actionBtn} onClick={() => openMoveModal(item)} title="Move To">
+                      <CornerUpRight size={16} />
+                    </button>
+                    <button className={styles.actionBtn} onClick={() => handleDelete(item.id)} title="Delete">
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {uploading && (
+         <div className={styles.uploadOverlay}>
+            <div className={styles.uploadModal}>
+               <h2>Uploading to Telegram...</h2>
+               <p style={{ color: '#888' }}>Please wait while your file is securely stored.</p>
+            </div>
+         </div>
+      )}
+
+      {/* Move Modal */}
+      {moveContext && (
+        <div className={styles.uploadOverlay} onClick={() => setMoveContext(null)}>
+          <div className={styles.moveModal} onClick={e => e.stopPropagation()}>
+            <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px', textAlign: 'left' }}>
+              <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>Move Item</h2>
+              <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
+                Select a destination folder for <strong style={{ color: 'white' }}>{moveContext.type === 'folder' ? moveContext.name : moveContext.filename}</strong>
+              </p>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '300px', overflowY: 'auto', paddingRight: '8px' }}>
+              {allPaths.map(path => (
+                <div key={path} className={styles.movePathItem} onClick={() => executeMove(path)}>
+                  <Folder size={18} style={{ display: 'inline', marginRight: '12px', verticalAlign: 'text-bottom', color: '#3b82f6' }} />
+                  <span style={{ fontWeight: 500 }}>{path === '/' ? 'My Drive (Root)' : path}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
+              <button className={styles.modalBtnSecondary} onClick={() => setMoveContext(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Metadata Editor Modal */}
+      {metadataContext && (
+        <div className={styles.uploadOverlay} onClick={() => setMetadataContext(null)}>
+          <div className={styles.metadataModal} onClick={e => e.stopPropagation()}>
+            <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px' }}>
+              <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>File Information</h2>
+              <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>Customize the metadata for this file.</p>
+            </div>
+            
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', textAlign: 'left' }}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>File Name / Title</label>
+                <input 
+                  className={styles.inputField} placeholder="e.g., Foundation.pdf" 
+                  value={metaForm.filename} onChange={e => setMetaForm({...metaForm, filename: e.target.value})} 
+                />
+              </div>
+              
+              {metadataContext.type === 'file' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Author</label>
+                    <input 
+                      className={styles.inputField} placeholder="e.g., Isaac Asimov" 
+                      value={metaForm.author} onChange={e => setMetaForm({...metaForm, author: e.target.value})} 
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Publication Year</label>
+                    <input 
+                      className={styles.inputField} placeholder="e.g., 1951" 
+                      value={metaForm.year} onChange={e => setMetaForm({...metaForm, year: e.target.value})} 
+                    />
+                  </div>
+                  <div style={{ gridColumn: 'span 2' }}>
+                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Cover Image URL</label>
+                    <input 
+                      className={styles.inputField} placeholder="https://..." 
+                      value={metaForm.coverUrl} onChange={e => setMetaForm({...metaForm, coverUrl: e.target.value})} 
+                    />
+                  </div>
+                  <div style={{ gridColumn: 'span 2' }}>
+                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Description / Synopsis</label>
+                    <textarea 
+                      className={styles.inputField} placeholder="Write a summary..." rows={4}
+                      style={{ resize: 'vertical' }}
+                      value={metaForm.description} onChange={e => setMetaForm({...metaForm, description: e.target.value})} 
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+            
+            <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
+              <button className={styles.modalBtnSecondary} onClick={() => setMetadataContext(null)}>Cancel</button>
+              <button className={styles.modalBtn} onClick={saveMetadata}>Save Changes</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* File Viewer Modal */}
+      {viewerContext && (
+        <div className={styles.uploadOverlay} onClick={() => setViewerContext(null)}>
+          <div className={styles.viewerModal} onClick={e => e.stopPropagation()}>
+            <div className={styles.viewerHeader}>
+              <h3>{viewerContext.filename}</h3>
+              <button className={styles.viewerCloseBtn} onClick={() => setViewerContext(null)}><X size={24} /></button>
+            </div>
+            <div className={styles.viewerBody}>
+              {viewerContext.mimeType?.startsWith('image/') ? (
+                <img src={`/api/stream?id=${viewerContext.id}`} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+              ) : viewerContext.mimeType === 'application/epub+zip' ? (
+                <div style={{ width: '100%', height: '100%', background: 'white' }}>
+                  <EpubViewer url={`/api/stream?id=${viewerContext.id}`} />
+                </div>
+              ) : viewerContext.mimeType === 'application/pdf' || viewerContext.mimeType?.startsWith('text/') ? (
+                <iframe src={`/api/stream?id=${viewerContext.id}`} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
+              ) : (
+                <div style={{ textAlign: 'center', color: '#888' }}>
+                  <File size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
+                  <p>No preview available for this file type.</p>
+                  <a href={`/api/stream?id=${viewerContext.id}`} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
