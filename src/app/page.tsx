@@ -81,6 +81,7 @@ export default function Dashboard() {
   // New State variables
   const [searchQuery, setSearchQuery] = useState('');
   const [totalCount, setTotalCount] = useState(0);
+  const [totalSize, setTotalSize] = useState(0);
   const [allPaths, setAllPaths] = useState<string[]>(['/']);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [uploadProgress, setUploadProgress] = useState<{
@@ -125,6 +126,7 @@ export default function Dashboard() {
       if (data.items) {
         setItems(data.items);
         if (data.totalCount !== undefined) setTotalCount(data.totalCount);
+        if (data.totalSize !== undefined) setTotalSize(data.totalSize);
         if (data.allPaths) setAllPaths(data.allPaths);
       }
     } catch (e) {
@@ -477,7 +479,7 @@ export default function Dashboard() {
             </div>
             
             <div className={styles.totalCount}>
-              Total Media: {totalCount} items
+              Total Media: {totalCount} items · {formatSize(totalSize)}
             </div>
             <button className={styles.newFolderBtn} onClick={handleCreateFolder}>
               <FolderPlus size={18} /> New Folder

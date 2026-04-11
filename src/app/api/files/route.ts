@@ -168,7 +168,9 @@ export async function GET(req: Request) {
     const allPaths = [...pathSet];
     if (!allPaths.includes('/')) allPaths.push('/');
 
-    return NextResponse.json({ items: activeItems, totalCount, allPaths });
+    const totalSize = items.filter((item: any) => item.type === 'file').reduce((sum: number, item: any) => sum + (item.size || 0), 0);
+
+    return NextResponse.json({ items: activeItems, totalCount, totalSize, allPaths });
   } catch (error: any) {
     console.error("Error fetching files:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
