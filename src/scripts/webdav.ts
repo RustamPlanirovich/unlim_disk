@@ -1,0 +1,422 @@
+/**
+ * Custom WebDAV server for macOS Finder compatibility.
+ * 
+ * Built with raw Node.js http module because the `webdav-server` npm library
+ * produces responses that macOS Finder rejects. This implementation generates
+ * the exact XML and headers that Finder expects.
+ * 
+ * Delegates all storage operations to the Next.js API at localhost:3000.
+ */
+
+import http from 'http';
+import { exec } from 'child_process';
+import os from 'os';
+import { Readable } from 'stream';
+
+const API_BASE = 'http://localhost:3000/api';
+const PORT = 1900;
+
+// ─── Caching ───────────────────────────────────────────────────────────────────
+interface CacheEntry { items: any[]; time: number; }
+const itemsCache = new Map<string, CacheEntry>();
+const CACHE_TTL = 5000;
+
+async function fetchItems(targetPath: string): Promise<any[]> {
+  const now = Date.now();
+  const cached = itemsCache.get(targetPath);
+  if (cached && now - cached.time < CACHE_TTL) return cached.items;
+
+  try {
+    const res = await fetch(`${API_BASE}/files?path=${encodeURIComponent(targetPath)}`);
+    if (!res.ok) throw new Error(`API ${res.status}`);
+    const data = await res.json();
+    const items = data.items || [];
+    itemsCache.set(targetPath, { items, time: now });
+    return items;
+  } catch (e) {
+    console.error('[fetchItems]', e);
+    return cached ? cached.items : [];
+  }
+}
+
+function getItemName(item: any): string {
+  return item.type === 'folder' ? item.name : item.filename;
+}
+
+async function resolveItem(reqPath: string): Promise<any | null> {
+  if (reqPath === '/' || reqPath === '') return { type: 'folder', path: '/', name: 'root', _isRoot: true };
+
+  const segments = reqPath.replace(/^\//, '').split('/');
+  const itemName = segments[segments.length - 1];
+  const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
+
+  // Ignore macOS junk
+  if (itemName === '.DS_Store' || itemName.startsWith('._') || itemName === '.Trash' || itemName === '.Trashes' || itemName === '.ql_disablethumbnails' || itemName === '.ql_disablecache' || itemName === '.hidden' || itemName === '.Spotlight-V100' || itemName === '.fseventsd' || itemName === 'Icon\r') {
+    return null;
+  }
+
+  const items = await fetchItems(parentPath);
+  for (const item of items) {
+    const name = getItemName(item);
+    if (name === decodeURIComponent(itemName)) return item;
+  }
+  return null;
+}
+
+// ─── XML Helpers ───────────────────────────────────────────────────────────────
+function escapeXml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function toISO(epochSec?: number): string {
+  if (!epochSec) return new Date().toISOString();
+  return new Date(epochSec * 1000).toISOString();
+}
+
+function toHTTPDate(epochSec?: number): string {
+  if (!epochSec) return new Date().toUTCString();
+  return new Date(epochSec * 1000).toUTCString();
+}
+
+function buildPropfindEntry(href: string, isCollection: boolean, size: number, lastModified: number | undefined): string {
+  const displayName = decodeURIComponent(href.split('/').filter(Boolean).pop() || '');
+  const resourcetype = isCollection ? '<D:collection/>' : '';
+  const contentLength = isCollection ? '' : `<D:getcontentlength>${size || 0}</D:getcontentlength>`;
+  const lastMod = `<D:getlastmodified>${toHTTPDate(lastModified)}</D:getlastmodified>`;
+  const creationDate = `<D:creationdate>${toISO(lastModified)}</D:creationdate>`;
+
+  return `<D:response>
+<D:href>${escapeXml(href)}</D:href>
+<D:propstat>
+<D:prop>
+<D:resourcetype>${resourcetype}</D:resourcetype>
+<D:displayname>${escapeXml(displayName)}</D:displayname>
+${contentLength}
+${lastMod}
+${creationDate}
+</D:prop>
+<D:status>HTTP/1.1 200 OK</D:status>
+</D:propstat>
+</D:response>`;
+}
+
+function wrapMultistatus(entries: string[]): string {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+${entries.join('\n')}
+</D:multistatus>`;
+}
+
+// ─── Request body reader ───────────────────────────────────────────────────────
+function readBody(req: http.IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// ─── HTTP Server ───────────────────────────────────────────────────────────────
+const server = http.createServer(async (req, res) => {
+  const method = req.method?.toUpperCase() || 'GET';
+  const url = decodeURIComponent(req.url || '/');
+  const reqPath = url.endsWith('/') && url !== '/' ? url.slice(0, -1) : url;
+
+  console.log(`[WebDAV] ${method} ${url}`);
+
+  try {
+    switch (method) {
+
+      // ── OPTIONS ──────────────────────────────────────────────────────────
+      case 'OPTIONS': {
+        res.writeHead(200, {
+          'DAV': '1, 2',
+          'Allow': 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK',
+          'Content-Length': '0',
+          'MS-Author-Via': 'DAV',
+        });
+        res.end();
+        break;
+      }
+
+      // ── PROPFIND ─────────────────────────────────────────────────────────
+      case 'PROPFIND': {
+        const depth = req.headers['depth'] || '1';
+        const item = await resolveItem(reqPath);
+
+        if (!item) {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('Not Found');
+          return;
+        }
+
+        const entries: string[] = [];
+        const isDir = item.type === 'folder';
+        const selfHref = reqPath === '/' ? '/' : reqPath + (isDir ? '/' : '');
+        entries.push(buildPropfindEntry(selfHref, isDir, item.size || 0, item.date));
+
+        if (isDir && depth !== '0') {
+          // List children
+          const childPath = item._isRoot ? '/' : reqPath;
+          const children = await fetchItems(childPath);
+          for (const child of children) {
+            const name = getItemName(child);
+            if (!name) continue;
+            const childHref = (reqPath === '/' ? '/' : reqPath + '/') + encodeURIComponent(name) + (child.type === 'folder' ? '/' : '');
+            entries.push(buildPropfindEntry(childHref, child.type === 'folder', child.size || 0, child.date));
+          }
+        }
+
+        const xml = wrapMultistatus(entries);
+        const buf = Buffer.from(xml, 'utf-8');
+        res.writeHead(207, {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Content-Length': buf.length.toString(),
+        });
+        res.end(buf);
+        break;
+      }
+
+      // ── GET / HEAD ───────────────────────────────────────────────────────
+      case 'GET':
+      case 'HEAD': {
+        const item = await resolveItem(reqPath);
+        if (!item || item.type === 'folder') {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('Not Found');
+          return;
+        }
+
+        const streamUrl = item.isChunked
+          ? `${API_BASE}/stream?ids=${item.chunkIds.join(',')}`
+          : `${API_BASE}/stream?id=${item.id}`;
+
+        const upstream = await fetch(streamUrl);
+        if (!upstream.ok || !upstream.body) {
+          res.writeHead(502);
+          res.end('Upstream error');
+          return;
+        }
+
+        const headers: Record<string, string> = {
+          'Content-Type': item.mimeType || 'application/octet-stream',
+        };
+        if (item.size) headers['Content-Length'] = item.size.toString();
+        if (item.date) headers['Last-Modified'] = toHTTPDate(item.date);
+
+        if (method === 'HEAD') {
+          res.writeHead(200, headers);
+          res.end();
+        } else {
+          res.writeHead(200, headers);
+          const readable = Readable.fromWeb(upstream.body as any);
+          readable.pipe(res);
+        }
+        break;
+      }
+
+      // ── PUT (upload) ─────────────────────────────────────────────────────
+      case 'PUT': {
+        const body = await readBody(req);
+        const segments = reqPath.replace(/^\//, '').split('/');
+        const filename = segments[segments.length - 1];
+        const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
+
+        // Ignore macOS junk writes
+        if (filename === '.DS_Store' || filename.startsWith('._')) {
+          res.writeHead(201);
+          res.end();
+          return;
+        }
+
+        const formData = new FormData();
+        formData.append('file', new Blob([body]), filename);
+        formData.append('path', parentPath);
+
+        const upRes = await fetch(`${API_BASE}/upload`, { method: 'POST', body: formData as any });
+        if (upRes.ok) {
+          // Invalidate cache
+          itemsCache.delete(parentPath);
+          res.writeHead(201);
+        } else {
+          res.writeHead(500);
+        }
+        res.end();
+        break;
+      }
+
+      // ── MKCOL (create folder) ────────────────────────────────────────────
+      case 'MKCOL': {
+        const segments = reqPath.replace(/^\//, '').split('/');
+        const folderName = segments[segments.length - 1];
+        const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
+
+        const mkRes = await fetch(`${API_BASE}/create-folder`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: folderName, parentPath }),
+        });
+
+        itemsCache.delete(parentPath);
+        res.writeHead(mkRes.ok ? 201 : 500);
+        res.end();
+        break;
+      }
+
+      // ── DELETE ───────────────────────────────────────────────────────────
+      case 'DELETE': {
+        const item = await resolveItem(reqPath);
+        if (!item || item._isRoot) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+
+        const idsToDelete = item.isChunked ? item.chunkIds : [item.id];
+        const delRes = await fetch(`${API_BASE}/delete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: idsToDelete }),
+        });
+
+        // Invalidate parent cache
+        const segments = reqPath.replace(/^\//, '').split('/');
+        const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
+        itemsCache.delete(parentPath);
+
+        res.writeHead(delRes.ok ? 204 : 500);
+        res.end();
+        break;
+      }
+
+      // ── MOVE ─────────────────────────────────────────────────────────────
+      case 'MOVE': {
+        const item = await resolveItem(reqPath);
+        if (!item || item._isRoot) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+
+        const destination = req.headers['destination'] as string;
+        if (!destination) {
+          res.writeHead(400);
+          res.end();
+          return;
+        }
+
+        // Parse destination path from full URL
+        let destPath: string;
+        try {
+          const destUrl = new URL(destination);
+          destPath = decodeURIComponent(destUrl.pathname);
+        } catch {
+          destPath = decodeURIComponent(destination);
+        }
+        if (destPath.endsWith('/')) destPath = destPath.slice(0, -1);
+
+        const destSegments = destPath.replace(/^\//, '').split('/');
+        const newFilename = destSegments[destSegments.length - 1];
+        const newParentPath = destSegments.length > 1 ? '/' + destSegments.slice(0, -1).join('/') : '/';
+
+        const idsToMove = item.isChunked ? item.chunkIds : [item.id];
+        const mvRes = await fetch(`${API_BASE}/move`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: idsToMove, filename: newFilename, newPath: newParentPath }),
+        });
+
+        // Invalidate caches
+        const srcSegments = reqPath.replace(/^\//, '').split('/');
+        const srcParent = srcSegments.length > 1 ? '/' + srcSegments.slice(0, -1).join('/') : '/';
+        itemsCache.delete(srcParent);
+        itemsCache.delete(newParentPath);
+
+        res.writeHead(mvRes.ok ? 201 : 500);
+        res.end();
+        break;
+      }
+
+      // ── PROPPATCH (stub – Finder sends these) ───────────────────────────
+      case 'PROPPATCH': {
+        const xml = wrapMultistatus([
+          `<D:response><D:href>${escapeXml(reqPath)}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`
+        ]);
+        const buf = Buffer.from(xml, 'utf-8');
+        res.writeHead(207, {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Content-Length': buf.length.toString(),
+        });
+        res.end(buf);
+        break;
+      }
+
+      // ── LOCK (stub – Finder sends these for file writes) ────────────────
+      case 'LOCK': {
+        const lockToken = `opaquelocktoken:${crypto.randomUUID()}`;
+        const xml = `<?xml version="1.0" encoding="utf-8"?>
+<D:prop xmlns:D="DAV:">
+<D:lockdiscovery>
+<D:activelock>
+<D:locktype><D:write/></D:locktype>
+<D:lockscope><D:exclusive/></D:lockscope>
+<D:depth>0</D:depth>
+<D:timeout>Second-600</D:timeout>
+<D:locktoken><D:href>${lockToken}</D:href></D:locktoken>
+</D:activelock>
+</D:lockdiscovery>
+</D:prop>`;
+        const buf = Buffer.from(xml, 'utf-8');
+        res.writeHead(200, {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Content-Length': buf.length.toString(),
+          'Lock-Token': `<${lockToken}>`,
+        });
+        res.end(buf);
+        break;
+      }
+
+      // ── UNLOCK ───────────────────────────────────────────────────────────
+      case 'UNLOCK': {
+        res.writeHead(204);
+        res.end();
+        break;
+      }
+
+      // ── Fallback ─────────────────────────────────────────────────────────
+      default: {
+        console.log(`[WebDAV] Unhandled method: ${method}`);
+        res.writeHead(405, { 'Allow': 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, LOCK, UNLOCK' });
+        res.end();
+      }
+    }
+  } catch (err) {
+    console.error(`[WebDAV] Error handling ${method} ${url}:`, err);
+    res.writeHead(500);
+    res.end('Internal Server Error');
+  }
+});
+
+process.on('uncaughtException', (err) => console.error('[uncaughtException]', err));
+
+server.listen(PORT, () => {
+  console.log(`WebDAV Server running on http://localhost:${PORT}`);
+
+  // Auto-mount on macOS
+  if (os.platform() === 'darwin') {
+    setTimeout(() => {
+      console.log('Attempting to mount volume in Finder...');
+      exec(`mount_webdav -s -S -v UnlimiDrive http://localhost:${PORT}/ /Volumes/UnlimiDrive 2>&1 || osascript -e 'mount volume "http://localhost:${PORT}"'`, (error, stdout, stderr) => {
+        if (error) {
+          console.log('Auto-mount did not succeed. Try manually:');
+          console.log(`  Finder → Go → Connect to Server → http://localhost:${PORT}`);
+          if (stderr) console.log('  stderr:', stderr);
+          if (stdout) console.log('  stdout:', stdout);
+        } else {
+          console.log('Successfully mounted UnlimiDrive in Finder!');
+        }
+      });
+    }, 1500);
+  }
+});
