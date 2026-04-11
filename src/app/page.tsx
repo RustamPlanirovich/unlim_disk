@@ -48,6 +48,7 @@ export default function Dashboard() {
   const [totalCount, setTotalCount] = useState(0);
   const [allPaths, setAllPaths] = useState<string[]>(['/']);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [uploadProgress, setUploadProgress] = useState<{current: number, total: number, filename: string} | null>(null);
   
   // Modals
   const [moveContext, setMoveContext] = useState<DriveItem | null>(null);
@@ -84,24 +85,49 @@ export default function Dashboard() {
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
 
     setUploading(true);
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("path", currentPath);
+    
+    // Dynamic delay to prevent Telegram API rate limits (scales with file size)
+    const getDynamicDelay = (size: number) => {
+      const baseDelay = 1500;
+      const sizeDelay = Math.floor((size / (1024 * 1024)) * 300); // 300ms per MB
+      return Math.min(baseDelay + sizeDelay, 5000); // Cap at 5 seconds
+    };
 
-    try {
-      await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-      await fetchItems(currentPath);
-    } catch (e) {
-      console.error("Upload failed", e);
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      setUploadProgress({ current: i + 1, total: files.length, filename: file.name });
+      
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("path", currentPath);
+
+      try {
+        await fetch("/api/upload", {
+          method: "POST",
+          body: formData,
+        });
+        
+        // Add dynamic delay between multiple file uploads
+        if (i < files.length - 1) {
+          const delay = getDynamicDelay(file.size);
+          await new Promise(res => setTimeout(res, delay));
+        }
+      } catch (err) {
+        console.error(`Upload failed for ${file.name}`, err);
+      }
     }
+    
+    setUploadProgress(null);
     setUploading(false);
+    await fetchItems(currentPath);
+    
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
   const handleCreateFolder = async () => {
@@ -258,6 +284,7 @@ export default function Dashboard() {
             </button>
             <input
               type="file"
+              multiple
               ref={fileInputRef}
               onChange={handleFileUpload}
               className={styles.uploadInput}
@@ -268,7 +295,7 @@ export default function Dashboard() {
               disabled={uploading}
             >
               <Upload size={18} />
-              {uploading ? "Uploading..." : "Upload File"}
+              {uploading ? "Uploading..." : "Upload Files"}
             </button>
           </div>
         </div>
@@ -342,7 +369,18 @@ export default function Dashboard() {
          <div className={styles.uploadOverlay}>
             <div className={styles.uploadModal}>
                <h2>Uploading to Telegram...</h2>
-               <p style={{ color: '#888' }}>Please wait while your file is securely stored.</p>
+               {uploadProgress ? (
+                 <div style={{ marginTop: '16px' }}>
+                   <p style={{ color: '#888', marginBottom: '8px' }}>
+                     Uploading file {uploadProgress.current} of {uploadProgress.total}
+                   </p>
+                   <p style={{ color: 'white', fontWeight: 500, background: '#1e1e1e', padding: '8px', borderRadius: '4px', wordBreak: 'break-all' }}>
+                     {uploadProgress.filename}
+                   </p>
+                 </div>
+               ) : (
+                 <p style={{ color: '#888' }}>Please wait while your files are securely stored.</p>
+               )}
             </div>
          </div>
       )}
