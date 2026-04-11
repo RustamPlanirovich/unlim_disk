@@ -178,8 +178,9 @@ export default function Dashboard() {
   const skipBy = (seconds: number) => {
     const audio = audioRef.current;
     if (!audio) return;
-    audio.currentTime = Math.max(0, Math.min(audioDuration, audio.currentTime + seconds));
+    audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + seconds));
   };
+
 
   // Reset audio state when viewer closes
   const closeViewer = () => {
