@@ -31,6 +31,31 @@ import {
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 
+const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
+  return new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        onProgress(event.loaded, event.total);
+      }
+    };
+    
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(new Error(`Upload failed with status ${xhr.status}`));
+      }
+    };
+    
+    xhr.onerror = () => reject(new Error("Network Error"));
+    
+    xhr.send(formData);
+  });
+};
+
 interface DriveItem {
   id: number;
   type: 'file' | 'folder';
@@ -58,7 +83,16 @@ export default function Dashboard() {
   const [totalCount, setTotalCount] = useState(0);
   const [allPaths, setAllPaths] = useState<string[]>(['/']);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [uploadProgress, setUploadProgress] = useState<{current: number, total: number, filename: string} | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{
+    current: number;
+    total: number;
+    filename: string;
+    progressPercent?: number;
+    loadedBytes?: number;
+    totalBytes?: number;
+    speedBps?: number;
+    timeRemainingSec?: number;
+  } | null>(null);
   
   // Modals
   const [moveContext, setMoveContext] = useState<DriveItem | null>(null);
@@ -120,9 +154,11 @@ export default function Dashboard() {
         const uploadId = crypto.randomUUID();
         const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
         
+        const fileStartTime = Date.now();
+        let previousChunksLoaded = 0;
+        setUploadProgress({ current: i + 1, total: files.length, filename: file.name });
+
         for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-          setUploadProgress({ current: chunkIndex + 1, total: totalChunks, filename: `Uploading part for ${file.name}` });
-          
           const start = chunkIndex * CHUNK_SIZE;
           const end = Math.min(start + CHUNK_SIZE, file.size);
           const chunkBlob = file.slice(start, end);
@@ -143,11 +179,28 @@ export default function Dashboard() {
           formData.append("chunkMetadata", JSON.stringify(chunkMetadata));
           
           try {
-            await fetch("/api/upload", {
-              method: "POST",
-              body: formData,
+            await uploadWithProgress("/api/upload", formData, (loaded, total) => {
+              const overallLoaded = previousChunksLoaded + loaded;
+              const overallTotal = file.size;
+
+              const elapsedSec = (Date.now() - fileStartTime) / 1000;
+              const speedBps = elapsedSec > 0 ? overallLoaded / elapsedSec : 0;
+              const timeRemainingSec = speedBps > 0 ? (overallTotal - overallLoaded) / speedBps : 0;
+
+              setUploadProgress({
+                current: i + 1,
+                total: files.length,
+                filename: file.name,
+                progressPercent: Math.min(100, Math.max(0, (overallLoaded / overallTotal) * 100)),
+                loadedBytes: overallLoaded,
+                totalBytes: overallTotal,
+                speedBps: speedBps,
+                timeRemainingSec: timeRemainingSec
+              });
             });
             
+            previousChunksLoaded += chunkBlob.size;
+
             if (chunkIndex < totalChunks - 1) {
               const delay = getDynamicDelay(chunkBlob.size);
               await new Promise(res => setTimeout(res, delay));
@@ -158,6 +211,7 @@ export default function Dashboard() {
           }
         }
       } else {
+        const fileStartTime = Date.now();
         setUploadProgress({ current: i + 1, total: files.length, filename: file.name });
         
         const formData = new FormData();
@@ -165,9 +219,21 @@ export default function Dashboard() {
         formData.append("path", currentPath);
 
         try {
-          await fetch("/api/upload", {
-            method: "POST",
-            body: formData,
+          await uploadWithProgress("/api/upload", formData, (loaded, total) => {
+            const elapsedSec = (Date.now() - fileStartTime) / 1000;
+            const speedBps = elapsedSec > 0 ? loaded / elapsedSec : 0;
+            const timeRemainingSec = speedBps > 0 ? (total - loaded) / speedBps : 0;
+
+            setUploadProgress({
+              current: i + 1,
+              total: files.length,
+              filename: file.name,
+              progressPercent: Math.min(100, Math.max(0, (loaded / total) * 100)),
+              loadedBytes: loaded,
+              totalBytes: total,
+              speedBps: speedBps,
+              timeRemainingSec: timeRemainingSec
+            });
           });
           
           // Add dynamic delay between multiple file uploads
@@ -309,6 +375,22 @@ export default function Dashboard() {
     const sizes = ['B', 'KB', 'MB', 'GB'];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  };
+
+  const formatSpeed = (bps: number) => {
+    if (bps === 0) return '0 B/s';
+    const k = 1024;
+    const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+    const i = Math.floor(Math.log(bps) / Math.log(k));
+    return parseFloat((bps / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  };
+
+  const formatTime = (seconds: number) => {
+    if (!isFinite(seconds) || seconds < 0) return 'calculating...';
+    if (seconds < 60) return `${Math.ceil(seconds)}s`;
+    const m = Math.floor(seconds / 60);
+    const s = Math.ceil(seconds % 60);
+    return `${m}m ${s}s`;
   };
 
   const formatDate = (timestamp: number) => {
@@ -502,16 +584,31 @@ export default function Dashboard() {
             <div className={styles.uploadModal}>
                <h2>Uploading to Telegram...</h2>
                {uploadProgress ? (
-                 <div style={{ marginTop: '16px' }}>
-                   <p style={{ color: '#888', marginBottom: '8px' }}>
+                 <div style={{ marginTop: '16px', textAlign: 'left' }}>
+                   <p style={{ color: '#888', marginBottom: '8px', textAlign: 'center' }}>
                      Uploading file {uploadProgress.current} of {uploadProgress.total}
                    </p>
-                   <p style={{ color: 'white', fontWeight: 500, background: '#1e1e1e', padding: '8px', borderRadius: '4px', wordBreak: 'break-all' }}>
+                   <p style={{ color: 'white', fontWeight: 500, background: 'rgba(0,0,0,0.2)', border: '1px solid rgba(255,255,255,0.05)', padding: '12px', borderRadius: '8px', wordBreak: 'break-all', marginBottom: '16px', textAlign: 'center' }}>
                      {uploadProgress.filename}
                    </p>
+
+                   {uploadProgress.progressPercent !== undefined && (
+                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                       <div className={styles.progressBarBg}>
+                         <div 
+                           className={styles.progressBarFill} 
+                           style={{ width: `${uploadProgress.progressPercent}%` }}
+                         />
+                       </div>
+                       <div className={styles.progressStats}>
+                         <span>{formatSize(uploadProgress.loadedBytes || 0)} / {formatSize(uploadProgress.totalBytes || 0)}</span>
+                         <span>{formatSpeed(uploadProgress.speedBps || 0)} • {formatTime(uploadProgress.timeRemainingSec || 0)} left</span>
+                       </div>
+                     </div>
+                   )}
                  </div>
                ) : (
-                 <p style={{ color: '#888' }}>Please wait while your files are securely stored.</p>
+                 <p style={{ color: '#888' }}>Starting upload process...</p>
                )}
             </div>
          </div>
