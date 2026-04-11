@@ -17,6 +17,13 @@ export const metadata: Metadata = {
   description: "Your unlimited personal cloud storage powered by Telegram.",
 };
 
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{

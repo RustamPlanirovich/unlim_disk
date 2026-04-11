@@ -661,7 +661,7 @@ export default function Dashboard() {
               </div>
               
               {metadataContext.type === 'file' && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <div className={styles.metadataGrid}>
                   <div>
                     <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Author</label>
                     <input 
