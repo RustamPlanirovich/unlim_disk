@@ -46,6 +46,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   
   // New State variables
+  const [searchQuery, setSearchQuery] = useState('');
   const [totalCount, setTotalCount] = useState(0);
   const [allPaths, setAllPaths] = useState<string[]>(['/']);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -62,13 +63,17 @@ export default function Dashboard() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    fetchItems(currentPath);
-  }, [currentPath]);
+    const delayDebounceFn = setTimeout(() => {
+      fetchItems(currentPath, searchQuery);
+    }, 300);
 
-  const fetchItems = async (targetPath: string) => {
+    return () => clearTimeout(delayDebounceFn);
+  }, [currentPath, searchQuery]);
+
+  const fetchItems = async (targetPath: string, search: string = '') => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}`);
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent(search)}`);
       if (res.status === 401) {
         router.push('/setup');
         return;
@@ -213,11 +218,13 @@ export default function Dashboard() {
   };
 
   const navigateTo = (folderName: string) => {
+    setSearchQuery(''); // exit search mode tracking
     const newPath = currentPath === '/' ? `/${folderName}` : `${currentPath}/${folderName}`;
     setCurrentPath(newPath);
   };
 
   const navigateUp = (steps: number) => {
+    setSearchQuery(''); // exit search mode
     const parts = currentPath.split('/').filter(Boolean);
     const newParts = parts.slice(0, parts.length - steps);
     setCurrentPath('/' + newParts.join('/'));
@@ -263,7 +270,7 @@ export default function Dashboard() {
           UnlimiDrive
         </div>
         <div className={styles.nav}>
-          <a href="#" className={`${styles.navItem} ${currentPath === '/' ? styles.active : ''}`} onClick={() => setCurrentPath('/')}>
+          <a href="#" className={`${styles.navItem} ${currentPath === '/' && !searchQuery ? styles.active : ''}`} onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}>
             <HardDrive size={18} /> My Drive
           </a>
         </div>
@@ -272,7 +279,12 @@ export default function Dashboard() {
       <div className={styles.main}>
         <div className={styles.header}>
           <div className={styles.searchBar}>
-            <input type="text" placeholder="Search files..." disabled />
+            <input 
+              type="text" 
+              placeholder="Search files by title, author, year, size..." 
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
           </div>
           <div className={styles.headerActions}>
             <div className={styles.viewToggle}>
@@ -315,27 +327,36 @@ export default function Dashboard() {
         <div className={styles.content}>
           <div className={styles.contentHeader}>
             <div className={styles.breadcrumb}>
-              <span onClick={() => setCurrentPath('/')} className={currentPath === '/' ? styles.active : ''}>
+              <span onClick={() => { setCurrentPath('/'); setSearchQuery(''); }} className={currentPath === '/' && !searchQuery ? styles.active : ''}>
                 My Drive
               </span>
-              {breadcrumbs.map((crumb, idx) => (
-                <div key={idx} style={{ display: 'flex', alignItems: 'center' }}>
+              {searchQuery ? (
+                <div style={{ display: 'flex', alignItems: 'center' }}>
                   <ChevronRight size={20} style={{ margin: '0 8px', color: '#666' }} />
-                  <span 
-                    onClick={() => navigateUp(breadcrumbs.length - 1 - idx)}
-                    className={idx === breadcrumbs.length - 1 ? styles.active : ''}
-                  >
-                    {crumb}
-                  </span>
+                  <span className={styles.active}>Search Results</span>
                 </div>
-              ))}
+              ) : (
+                breadcrumbs.map((crumb, idx) => (
+                  <div key={idx} style={{ display: 'flex', alignItems: 'center' }}>
+                    <ChevronRight size={20} style={{ margin: '0 8px', color: '#666' }} />
+                    <span 
+                      onClick={() => navigateUp(breadcrumbs.length - 1 - idx)}
+                      className={idx === breadcrumbs.length - 1 ? styles.active : ''}
+                    >
+                      {crumb}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
           {loading ? (
             <div style={{ padding: '40px', color: 'rgba(255,255,255,0.6)' }}>Loading files...</div>
           ) : items.length === 0 ? (
-            <div style={{ padding: '40px', color: 'rgba(255,255,255,0.6)' }}>This folder is empty.</div>
+            <div style={{ padding: '40px', color: 'rgba(255,255,255,0.6)' }}>
+              {searchQuery ? "No matching files found." : "This folder is empty."}
+            </div>
           ) : (
             <div className={viewMode === 'grid' ? styles.fileGrid : styles.fileList}>
               {items.map((item) => (

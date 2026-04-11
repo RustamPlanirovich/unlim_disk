@@ -6,6 +6,7 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const targetPath = searchParams.get('path') || '/';
+    const searchQuery = searchParams.get('search')?.toLowerCase() || '';
     
     const groupId = process.env.TELEGRAM_GROUP_ID;
     if (!groupId) {
@@ -80,8 +81,29 @@ export async function GET(req: Request) {
       return null;
     }).filter(Boolean);
 
-    // Filter items to only include those in the current targetPath
-    const activeItems = items.filter((item: any) => item.path === targetPath);
+    // Filter items to only include those in the current targetPath, or global search
+    let activeItems = items;
+    if (searchQuery) {
+      activeItems = items.filter((item: any) => {
+        const matchesTitle = item.filename?.toLowerCase().includes(searchQuery) || item.name?.toLowerCase().includes(searchQuery);
+        const matchesDescription = item.description?.toLowerCase().includes(searchQuery);
+        const matchesAuthor = item.author?.toLowerCase().includes(searchQuery);
+        const matchesYear = item.year?.toString().toLowerCase().includes(searchQuery);
+        
+        const formatSize = (bytes: number) => {
+          if (bytes === 0) return '0 B';
+          const k = 1024;
+          const sizes = ['B', 'KB', 'MB', 'GB'];
+          const i = Math.floor(Math.log(bytes) / Math.log(k));
+          return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        };
+        const matchesSize = item.size ? formatSize(item.size).toLowerCase().includes(searchQuery) || item.size.toString().includes(searchQuery) : false;
+        
+        return matchesTitle || matchesDescription || matchesAuthor || matchesYear || matchesSize;
+      });
+    } else {
+      activeItems = items.filter((item: any) => item.path === targetPath);
+    }
 
     // Calculate all unique folder paths to return for the Move Modal
     const pathSet = new Set<string>();
