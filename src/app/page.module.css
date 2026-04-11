@@ -1096,3 +1096,280 @@
     transform: translateY(0);
   }
 }
+
+/* ======================================
+   AUDIO PLAYER MODAL
+   ====================================== */
+
+.audioPlayerModal {
+  background: rgba(10, 12, 20, 0.75);
+  backdrop-filter: blur(48px);
+  -webkit-backdrop-filter: blur(48px);
+  width: 420px;
+  max-width: 92vw;
+  border-radius: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 40px 80px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.08);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: scaleIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.audioPlayerBody {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 32px 36px 28px;
+  gap: 20px;
+}
+
+/* --- Pulsing orb --- */
+.audioOrb {
+  position: relative;
+  width: 140px;
+  height: 140px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.audioOrb::before {
+  content: '';
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(96,165,250,0.18) 0%, transparent 70%);
+  animation: orbGlow 3s ease-in-out infinite;
+}
+
+@keyframes orbGlow {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.15); opacity: 0.6; }
+}
+
+.audioOrbInner {
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #1e3a5f 0%, #1e293b 60%, #0f172a 100%);
+  border: 2px solid rgba(96,165,250,0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.3s, box-shadow 0.3s;
+  box-shadow: 0 0 0 0 rgba(96,165,250,0);
+}
+
+.audioOrbPulse {
+  border-color: rgba(96,165,250,0.7);
+  box-shadow: 0 0 32px 4px rgba(96,165,250,0.25);
+  animation: audioOrbPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes audioOrbPulse {
+  0%, 100% { box-shadow: 0 0 20px 4px rgba(96,165,250,0.2); }
+  50% { box-shadow: 0 0 40px 12px rgba(96,165,250,0.35); }
+}
+
+.audioMusicIcon {
+  color: #60a5fa;
+  filter: drop-shadow(0 0 12px rgba(96,165,250,0.7));
+}
+
+/* --- Track info --- */
+.audioTrackTitle {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  text-align: center;
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+}
+
+.audioTrackArtist {
+  font-size: 0.85rem;
+  color: rgba(255,255,255,0.5);
+  text-align: center;
+  margin-top: -12px;
+}
+
+/* --- Seek bar --- */
+.audioSeekRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.audioTime {
+  font-size: 0.78rem;
+  color: rgba(255,255,255,0.5);
+  min-width: 36px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.audioSeekBar,
+.audioVolumeBar {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255,255,255,0.12);
+  outline: none;
+  cursor: pointer;
+  transition: height 0.15s;
+}
+
+.audioSeekBar:hover,
+.audioVolumeBar:hover {
+  height: 6px;
+}
+
+.audioSeekBar::-webkit-slider-thumb,
+.audioVolumeBar::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #60a5fa;
+  cursor: pointer;
+  box-shadow: 0 0 8px rgba(96,165,250,0.6);
+  transition: transform 0.15s;
+}
+
+.audioSeekBar::-webkit-slider-thumb:hover,
+.audioVolumeBar::-webkit-slider-thumb:hover {
+  transform: scale(1.25);
+}
+
+.audioSeekBar::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #3b82f6 var(--seek-pct, 0%), rgba(255,255,255,0.12) var(--seek-pct, 0%));
+  border-radius: 2px;
+}
+
+/* --- Controls --- */
+.audioControls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  width: 100%;
+}
+
+.audioPlayBtn {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #3b82f6, #2563eb);
+  border: none;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  box-shadow: 0 6px 24px rgba(59,130,246,0.5);
+  position: relative;
+}
+
+.audioPlayBtn:hover {
+  transform: scale(1.08);
+  box-shadow: 0 8px 32px rgba(59,130,246,0.7);
+}
+
+.audioPlayBtn:active {
+  transform: scale(0.95);
+}
+
+.audioSkipBtn {
+  background: rgba(255,255,255,0.07);
+  border: 1px solid rgba(255,255,255,0.1);
+  color: rgba(255,255,255,0.7);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  gap: 0;
+  position: relative;
+}
+
+.audioSkipBtn:hover {
+  background: rgba(255,255,255,0.14);
+  color: white;
+}
+
+.audioSkipLabel {
+  font-size: 0.6rem;
+  font-weight: 700;
+  position: absolute;
+  bottom: 8px;
+  color: inherit;
+}
+
+/* --- Volume row --- */
+.audioVolumeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.audioMuteBtn {
+  background: transparent;
+  border: none;
+  color: rgba(255,255,255,0.6);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 6px;
+  transition: color 0.2s;
+}
+
+.audioMuteBtn:hover { color: white; }
+
+/* --- Download link --- */
+.audioDownloadLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: rgba(255,255,255,0.45);
+  text-decoration: none;
+  border: 1px solid rgba(255,255,255,0.1);
+  padding: 6px 14px;
+  border-radius: 20px;
+  transition: all 0.2s;
+}
+
+.audioDownloadLink:hover {
+  color: white;
+  border-color: rgba(255,255,255,0.3);
+  background: rgba(255,255,255,0.06);
+}
+
+/* --- Spinner --- */
+.audioSpinner {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  border: 3px solid rgba(255,255,255,0.3);
+  border-top-color: white;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import styles from "./page.module.css";
 import {
@@ -27,7 +27,14 @@ import {
   FileCode,
   FileSpreadsheet,
   FileJson,
-  FileIcon as LucideFileIcon
+  FileIcon as LucideFileIcon,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  SkipBack,
+  SkipForward,
+  Music
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 
@@ -99,11 +106,89 @@ export default function Dashboard() {
   const [moveContext, setMoveContext] = useState<DriveItem | null>(null);
   const [metadataContext, setMetadataContext] = useState<DriveItem | null>(null);
   const [viewerContext, setViewerContext] = useState<DriveItem | null>(null);
+
+  // Audio Player State
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const [audioCurrentTime, setAudioCurrentTime] = useState(0);
+  const [audioVolume, setAudioVolume] = useState(1);
+  const [audioMuted, setAudioMuted] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
   
   // Forms
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
   
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Returns true for any audio MIME type or audio file extension
+  const isAudioFile = useCallback((item: DriveItem): boolean => {
+    if (item.mimeType?.startsWith('audio/')) return true;
+    const ext = (item.filename || '').split('.').pop()?.toLowerCase();
+    return ['mp3','wav','ogg','flac','aac','m4a','opus','weba','wma','aiff','aif','au','ra','mid','midi'].includes(ext || '');
+  }, []);
+
+  // Audio player helpers
+  const formatAudioTime = (secs: number) => {
+    if (!isFinite(secs) || secs < 0) return '0:00';
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const handleAudioTimeUpdate = () => {
+    if (audioRef.current) setAudioCurrentTime(audioRef.current.currentTime);
+  };
+  const handleAudioLoadedMetadata = () => {
+    if (audioRef.current) {
+      setAudioDuration(audioRef.current.duration);
+      setAudioLoading(false);
+    }
+  };
+  const handleAudioEnded = () => setAudioPlaying(false);
+
+  const togglePlayPause = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audioPlaying) { audio.pause(); setAudioPlaying(false); }
+    else { audio.play(); setAudioPlaying(true); }
+  };
+
+  const handleAudioSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const t = parseFloat(e.target.value);
+    setAudioCurrentTime(t);
+    if (audioRef.current) audioRef.current.currentTime = t;
+  };
+
+  const handleVolumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = parseFloat(e.target.value);
+    setAudioVolume(v);
+    if (audioRef.current) { audioRef.current.volume = v; audioRef.current.muted = v === 0; }
+    setAudioMuted(v === 0);
+  };
+
+  const toggleMute = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const next = !audioMuted;
+    audio.muted = next;
+    setAudioMuted(next);
+  };
+
+  const skipBy = (seconds: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = Math.max(0, Math.min(audioDuration, audio.currentTime + seconds));
+  };
+
+  // Reset audio state when viewer closes
+  const closeViewer = () => {
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current.src = ''; }
+    setAudioPlaying(false);
+    setAudioCurrentTime(0);
+    setAudioDuration(0);
+    setViewerContext(null);
+  };
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
@@ -705,29 +790,126 @@ export default function Dashboard() {
 
       {/* File Viewer Modal */}
       {viewerContext && (
-        <div className={styles.uploadOverlay} onClick={() => setViewerContext(null)}>
-          <div className={styles.viewerModal} onClick={e => e.stopPropagation()}>
+        <div className={styles.uploadOverlay} onClick={closeViewer}>
+          <div className={isAudioFile(viewerContext) ? styles.audioPlayerModal : styles.viewerModal} onClick={e => e.stopPropagation()}>
             <div className={styles.viewerHeader}>
               <h3>{viewerContext.filename}</h3>
-              <button className={styles.viewerCloseBtn} onClick={() => setViewerContext(null)}><X size={24} /></button>
+              <button className={styles.viewerCloseBtn} onClick={closeViewer}><X size={24} /></button>
             </div>
-            <div className={styles.viewerBody}>
-              {viewerContext.mimeType?.startsWith('image/') ? (
-                <img src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-              ) : viewerContext.mimeType === 'application/epub+zip' ? (
-                <div style={{ width: '100%', height: '100%', background: 'white' }}>
-                  <EpubViewer url={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} />
+            {isAudioFile(viewerContext) ? (
+              /* ====== AUDIO PLAYER ====== */
+              <div className={styles.audioPlayerBody}>
+                {/* Hidden native audio element */}
+                <audio
+                  ref={audioRef}
+                  src={(viewerContext as any).isChunked
+                    ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}`
+                    : `/api/stream?id=${viewerContext.id}`
+                  }
+                  onTimeUpdate={handleAudioTimeUpdate}
+                  onLoadedMetadata={handleAudioLoadedMetadata}
+                  onEnded={handleAudioEnded}
+                  onWaiting={() => setAudioLoading(true)}
+                  onCanPlay={() => setAudioLoading(false)}
+                  preload="metadata"
+                />
+
+                {/* Album art / waveform visualiser orb */}
+                <div className={styles.audioOrb}>
+                  <div className={`${styles.audioOrbInner} ${audioPlaying ? styles.audioOrbPulse : ''}`}>
+                    <Music size={40} className={styles.audioMusicIcon} />
+                  </div>
                 </div>
-              ) : viewerContext.mimeType === 'application/pdf' || viewerContext.mimeType?.startsWith('text/') ? (
-                <iframe src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
-              ) : (
-                <div style={{ textAlign: 'center', color: '#888' }}>
-                  <File size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
-                  <p>No preview available for this file type.</p>
-                  <a href={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}` : `/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
+
+                {/* Track name */}
+                <div className={styles.audioTrackTitle}>
+                  {viewerContext.filename}
                 </div>
-              )}
-            </div>
+                {viewerContext.author && (
+                  <div className={styles.audioTrackArtist}>{viewerContext.author}{viewerContext.year ? ` · ${viewerContext.year}` : ''}</div>
+                )}
+
+                {/* Seek bar */}
+                <div className={styles.audioSeekRow}>
+                  <span className={styles.audioTime}>{formatAudioTime(audioCurrentTime)}</span>
+                  <input
+                    type="range"
+                    className={styles.audioSeekBar}
+                    min={0}
+                    max={audioDuration || 0}
+                    step={0.5}
+                    value={audioCurrentTime}
+                    onChange={handleAudioSeek}
+                  />
+                  <span className={styles.audioTime}>{formatAudioTime(audioDuration)}</span>
+                </div>
+
+                {/* Controls */}
+                <div className={styles.audioControls}>
+                  <button className={styles.audioSkipBtn} onClick={() => skipBy(-10)} title="Back 10s">
+                    <SkipBack size={22} />
+                    <span className={styles.audioSkipLabel}>10</span>
+                  </button>
+                  <button className={styles.audioPlayBtn} onClick={togglePlayPause} title={audioPlaying ? 'Pause' : 'Play'}>
+                    {audioLoading
+                      ? <span className={styles.audioSpinner} />
+                      : audioPlaying ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" />
+                    }
+                  </button>
+                  <button className={styles.audioSkipBtn} onClick={() => skipBy(10)} title="Forward 10s">
+                    <SkipForward size={22} />
+                    <span className={styles.audioSkipLabel}>10</span>
+                  </button>
+                </div>
+
+                {/* Volume */}
+                <div className={styles.audioVolumeRow}>
+                  <button className={styles.audioMuteBtn} onClick={toggleMute}>
+                    {audioMuted || audioVolume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
+                  </button>
+                  <input
+                    type="range"
+                    className={styles.audioVolumeBar}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={audioMuted ? 0 : audioVolume}
+                    onChange={handleVolumeChange}
+                  />
+                </div>
+
+                {/* Download link */}
+                <a
+                  href={(viewerContext as any).isChunked
+                    ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`
+                    : `/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`
+                  }
+                  download={viewerContext.filename}
+                  className={styles.audioDownloadLink}
+                >
+                  <Download size={14} /> Download
+                </a>
+              </div>
+            ) : (
+              /* ====== REGULAR FILE VIEWER ====== */
+              <div className={styles.viewerBody}>
+                {viewerContext.mimeType?.startsWith('image/') ? (
+                  <img src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                ) : viewerContext.mimeType === 'application/epub+zip' ? (
+                  <div style={{ width: '100%', height: '100%', background: 'white' }}>
+                    <EpubViewer url={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} />
+                  </div>
+                ) : viewerContext.mimeType === 'application/pdf' || viewerContext.mimeType?.startsWith('text/') ? (
+                  <iframe src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
+                ) : (
+                  <div style={{ textAlign: 'center', color: '#888' }}>
+                    <File size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
+                    <p>No preview available for this file type.</p>
+                    <a href={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}` : `/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
