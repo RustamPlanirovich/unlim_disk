@@ -16,9 +16,9 @@ export async function POST(req: Request) {
     const client = await getTelegramClient();
 
     await client.invoke(
-      new Api.messages.DeleteMessages({
+      new Api.channels.DeleteMessages({
+        channel: groupId,
         id: idsToDelete,
-        revoke: true,
       })
     );
 
