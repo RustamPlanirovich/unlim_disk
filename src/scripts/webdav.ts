@@ -117,6 +117,33 @@ function readBody(req: http.IncomingMessage): Promise<Buffer> {
   });
 }
 
+// ─── Multipart builder (bypasses unreliable Node.js FormData/Blob) ─────────────
+function buildMultipart(fields: Record<string, string>, fileFieldName: string, fileBuffer: Buffer, filename: string): { body: Buffer; contentType: string } {
+  const boundary = '----WebDAVUpload' + crypto.randomUUID().replace(/-/g, '');
+  const parts: Buffer[] = [];
+
+  for (const [key, value] of Object.entries(fields)) {
+    parts.push(Buffer.from(
+      `--${boundary}\r\n` +
+      `Content-Disposition: form-data; name="${key}"\r\n\r\n` +
+      `${value}\r\n`
+    ));
+  }
+
+  parts.push(Buffer.from(
+    `--${boundary}\r\n` +
+    `Content-Disposition: form-data; name="${fileFieldName}"; filename="${filename}"\r\n` +
+    `Content-Type: application/octet-stream\r\n\r\n`
+  ));
+  parts.push(fileBuffer);
+  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`));
+
+  return {
+    body: Buffer.concat(parts),
+    contentType: `multipart/form-data; boundary=${boundary}`,
+  };
+}
+
 // ─── HTTP Server ───────────────────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
   const method = req.method?.toUpperCase() || 'GET';
@@ -230,16 +257,34 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        const formData = new FormData();
-        formData.append('file', new Blob([body]), filename);
-        formData.append('path', parentPath);
+        // Skip empty PUTs (Finder sometimes creates 0-byte placeholders)
+        if (body.length === 0) {
+          res.writeHead(201);
+          res.end();
+          return;
+        }
 
-        const upRes = await fetch(`${API_BASE}/upload`, { method: 'POST', body: formData as any });
+        console.log(`[WebDAV] Uploading "${filename}" (${body.length} bytes) to path "${parentPath}"`);
+
+        const { body: multipartBody, contentType } = buildMultipart(
+          { path: parentPath },
+          'file',
+          body,
+          filename
+        );
+
+        const upRes = await fetch(`${API_BASE}/upload`, {
+          method: 'POST',
+          headers: { 'Content-Type': contentType },
+          body: multipartBody,
+        });
+
         if (upRes.ok) {
-          // Invalidate cache
           itemsCache.delete(parentPath);
           res.writeHead(201);
         } else {
+          const errText = await upRes.text();
+          console.error(`[WebDAV] Upload API error: ${upRes.status} ${errText}`);
           res.writeHead(500);
         }
         res.end();
