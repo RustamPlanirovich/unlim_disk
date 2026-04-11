@@ -153,7 +153,49 @@ export async function GET(req: Request) {
         return matchesTitle || matchesDescription || matchesAuthor || matchesYear || matchesSize;
       });
     } else {
-      activeItems = items.filter((item: any) => item.path === targetPath);
+      // Direct children files/folders whose stored path === targetPath
+      const directItems = items.filter((item: any) => item.path === targetPath);
+
+      // Also synthesize virtual folder entries for any item whose path is a descendant
+      // of targetPath but whose immediate parent segment isn't covered by an explicit folder.
+      // This makes browsing work even when folders were never explicitly created as messages.
+      const normalizedTarget = targetPath === '/' ? '' : targetPath;
+      const virtualFolderNames = new Set<string>();
+
+      // Collect names of folders already present in directItems
+      directItems.forEach((item: any) => {
+        if (item.type === 'folder') virtualFolderNames.add(item.name);
+      });
+
+      items.forEach((item: any) => {
+        const itemPath: string = item.path || '/';
+        // Check that this item lives somewhere inside targetPath
+        if (itemPath === targetPath) return; // already a direct item
+        const prefix = normalizedTarget + '/';
+        if (normalizedTarget === '' ? !itemPath.startsWith('/') : !itemPath.startsWith(prefix)) return;
+
+        // The remainder after the target prefix
+        const remainder = normalizedTarget === ''
+          ? itemPath.slice(1)            // strip leading /
+          : itemPath.slice(prefix.length);
+        
+        if (!remainder) return;
+        // First segment is the immediate child folder name
+        const childName = remainder.split('/')[0];
+        if (!childName || virtualFolderNames.has(childName)) return;
+
+        virtualFolderNames.add(childName);
+        // Synthesize a virtual folder entry
+        directItems.push({
+          id: `virtual:${targetPath}:${childName}`,
+          type: 'folder',
+          name: childName,
+          path: targetPath,
+          date: 0,
+        });
+      });
+
+      activeItems = directItems;
     }
 
     // Calculate all unique folder paths to return for the Move Modal

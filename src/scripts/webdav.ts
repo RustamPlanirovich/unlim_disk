@@ -13,7 +13,7 @@ import { exec } from 'child_process';
 import os from 'os';
 import { Readable } from 'stream';
 
-const API_BASE = 'http://localhost:3000/api';
+const API_BASE = 'http://localhost:4010/api';
 const PORT = 1900;
 const UPLOAD_DELAY_MS = 500;  // delay between sequential uploads
 const WEBDAV_UPLOAD_RETRIES = 2;
