@@ -15,15 +15,23 @@ export async function POST(req: Request) {
 
     const client = await getTelegramClient();
     
+    const chunkMetadataStr = formData.get('chunkMetadata') as string | null;
+    
     // Prepare metadata
-    const metadata = JSON.stringify({ filename: file.name, path });
+    let metadataStr = "";
+    if (chunkMetadataStr) {
+      metadataStr = chunkMetadataStr;
+    } else {
+      metadataStr = JSON.stringify({ filename: file.name, path });
+    }
+    
     const buffer = Buffer.from(await file.arrayBuffer());
 
     const customFile = new CustomFile(file.name, buffer.length, "", buffer);
 
     await client.sendFile(groupId, {
       file: customFile,
-      caption: metadata,
+      caption: metadataStr,
       forceDocument: true,
     });
 

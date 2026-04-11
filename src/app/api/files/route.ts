@@ -19,7 +19,10 @@ export async function GET(req: Request) {
     const messages = await client.getMessages(groupId, { limit: 1000 });
     const totalCount = (messages as any).total || messages.length;
     
-    const items = messages.map((msg: any) => {
+    const items: any[] = [];
+    const groupedFiles: Record<string, any> = {};
+
+    for (const msg of messages as any) {
       let metadata: any = { type: 'file', filename: "Unknown", path: "/" };
       
       try {
@@ -37,13 +40,14 @@ export async function GET(req: Request) {
 
       // If it's explicitly a folder (text msg)
       if (!msg.media && metadata.type === 'folder') {
-        return {
+        items.push({
           id: msg.id,
           type: 'folder',
           name: metadata.name,
           path: metadata.path,
           date: msg.date,
-        };
+        });
+        continue;
       }
 
       // If it's a file or photo
@@ -63,23 +67,58 @@ export async function GET(req: Request) {
           }
         }
 
-        return {
-          id: msg.id,
-          type: 'file',
-          filename: metadata.filename,
-          path: metadata.path,
-          description: metadata.description,
-          author: metadata.author,
-          year: metadata.year,
-          coverUrl: metadata.coverUrl,
-          size: parseInt(doc?.size || '0'),
-          date: msg.date,
-          mimeType: doc?.mimeType || (photo ? 'image/jpeg' : 'application/octet-stream'),
-        };
-      }
+        const size = parseInt(doc?.size || '0');
+        const mimeType = doc?.mimeType || (photo ? 'image/jpeg' : 'application/octet-stream');
 
-      return null;
-    }).filter(Boolean);
+        if (metadata.uploadId) {
+          // It's a file chunk
+          if (!groupedFiles[metadata.uploadId]) {
+            groupedFiles[metadata.uploadId] = {
+               id: msg.id, // Primary UI ID is just the first seen msg chunk
+               type: 'file',
+               filename: metadata.originalFilename || metadata.filename,
+               path: metadata.path,
+               description: metadata.description,
+               author: metadata.author,
+               year: metadata.year,
+               coverUrl: metadata.coverUrl,
+               size: metadata.originalSize || size,
+               date: msg.date,
+               mimeType: metadata.mimeType || mimeType,
+               isChunked: true,
+               chunks: []
+            };
+          }
+          groupedFiles[metadata.uploadId].chunks.push({
+            index: metadata.chunkIndex !== undefined ? metadata.chunkIndex : 0,
+            id: msg.id
+          });
+        } else {
+          // Standard single file
+          items.push({
+            id: msg.id,
+            type: 'file',
+            filename: metadata.filename,
+            path: metadata.path,
+            description: metadata.description,
+            author: metadata.author,
+            year: metadata.year,
+            coverUrl: metadata.coverUrl,
+            size: size,
+            date: msg.date,
+            mimeType: mimeType,
+          });
+        }
+      }
+    }
+
+    // Collapse groups
+    Object.values(groupedFiles).forEach((group: any) => {
+      group.chunks.sort((a: any, b: any) => a.index - b.index);
+      group.chunkIds = group.chunks.map((c: any) => c.id);
+      delete group.chunks;
+      items.push(group);
+    });
 
     // Filter items to only include those in the current targetPath, or global search
     let activeItems = items;

@@ -111,27 +111,73 @@ export default function Dashboard() {
       return Math.min(baseDelay + sizeDelay, 5000); // Cap at 5 seconds
     };
 
+    const CHUNK_SIZE = 400 * 1024 * 1024; // 400 MB chunk size for large files
+
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
-      setUploadProgress({ current: i + 1, total: files.length, filename: file.name });
-      
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("path", currentPath);
 
-      try {
-        await fetch("/api/upload", {
-          method: "POST",
-          body: formData,
-        });
+      if (file.size > CHUNK_SIZE) {
+        const uploadId = crypto.randomUUID();
+        const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
         
-        // Add dynamic delay between multiple file uploads
-        if (i < files.length - 1) {
-          const delay = getDynamicDelay(file.size);
-          await new Promise(res => setTimeout(res, delay));
+        for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+          setUploadProgress({ current: chunkIndex + 1, total: totalChunks, filename: `Uploading part for ${file.name}` });
+          
+          const start = chunkIndex * CHUNK_SIZE;
+          const end = Math.min(start + CHUNK_SIZE, file.size);
+          const chunkBlob = file.slice(start, end);
+          
+          const formData = new FormData();
+          formData.append("file", new File([chunkBlob], `${file.name}.part${chunkIndex}`));
+          formData.append("path", currentPath);
+          
+          const chunkMetadata = {
+            filename: file.name,
+            path: currentPath,
+            uploadId: uploadId,
+            chunkIndex: chunkIndex,
+            totalChunks: totalChunks,
+            originalSize: file.size,
+            mimeType: file.type || 'application/octet-stream'
+          };
+          formData.append("chunkMetadata", JSON.stringify(chunkMetadata));
+          
+          try {
+            await fetch("/api/upload", {
+              method: "POST",
+              body: formData,
+            });
+            
+            if (chunkIndex < totalChunks - 1) {
+              const delay = getDynamicDelay(chunkBlob.size);
+              await new Promise(res => setTimeout(res, delay));
+            }
+          } catch (err) {
+            console.error(`Upload failed for chunk ${chunkIndex} of ${file.name}`, err);
+            break; 
+          }
         }
-      } catch (err) {
-        console.error(`Upload failed for ${file.name}`, err);
+      } else {
+        setUploadProgress({ current: i + 1, total: files.length, filename: file.name });
+        
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("path", currentPath);
+
+        try {
+          await fetch("/api/upload", {
+            method: "POST",
+            body: formData,
+          });
+          
+          // Add dynamic delay between multiple file uploads
+          if (i < files.length - 1) {
+            const delay = getDynamicDelay(file.size);
+            await new Promise(res => setTimeout(res, delay));
+          }
+        } catch (err) {
+          console.error(`Upload failed for ${file.name}`, err);
+        }
       }
     }
     
@@ -160,15 +206,16 @@ export default function Dashboard() {
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (item: DriveItem) => {
     if (!confirm("Are you sure you want to delete this?")) return;
     try {
+      const idsToDelete = (item as any).isChunked ? (item as any).chunkIds : [item.id];
       await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id }),
+        body: JSON.stringify({ ids: idsToDelete }),
       });
-      setItems((prev) => prev.filter((item) => item.id !== id));
+      setItems((prev) => prev.filter((i) => i.id !== item.id));
     } catch (e) {
       console.error("Delete failed", e);
     }
@@ -183,10 +230,11 @@ export default function Dashboard() {
     const currentName = moveContext.type === 'folder' ? moveContext.name : moveContext.filename;
     
     try {
+      const idsToMove = (moveContext as any).isChunked ? (moveContext as any).chunkIds : [moveContext.id];
       await fetch("/api/move", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: moveContext.id, filename: currentName, newPath }),
+        body: JSON.stringify({ ids: idsToMove, filename: currentName, newPath }),
       });
       setMoveContext(null);
       await fetchItems(currentPath);
@@ -209,11 +257,12 @@ export default function Dashboard() {
   const saveMetadata = async () => {
     if (!metadataContext) return;
     try {
+      const idsToUpdate = (metadataContext as any).isChunked ? (metadataContext as any).chunkIds : [metadataContext.id];
       await fetch("/api/metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
-          id: metadataContext.id, 
+          ids: idsToUpdate, 
           path: metadataContext.path,
           ...metaForm
         }),
@@ -242,7 +291,12 @@ export default function Dashboard() {
     if (item.type === 'folder') return;
     const filename = item.filename || item.name || 'download';
     const link = document.createElement('a');
-    link.href = `/api/stream?id=${item.id}&download=true&filename=${encodeURIComponent(filename)}`;
+
+    const streamUrl = (item as any).isChunked && (item as any).chunkIds
+      ? `/api/stream?ids=${(item as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(filename)}`
+      : `/api/stream?id=${item.id}&download=true&filename=${encodeURIComponent(filename)}`;
+
+    link.href = streamUrl;
     link.download = filename;
     document.body.appendChild(link);
     link.click();
@@ -432,7 +486,7 @@ export default function Dashboard() {
                     <button className={styles.actionBtn} onClick={() => openMoveModal(item)} title="Move To">
                       <CornerUpRight size={16} />
                     </button>
-                    <button className={styles.actionBtn} onClick={() => handleDelete(item.id)} title="Delete">
+                    <button className={styles.actionBtn} onClick={() => handleDelete(item)} title="Delete">
                       <Trash2 size={16} />
                     </button>
                   </div>
@@ -559,18 +613,18 @@ export default function Dashboard() {
             </div>
             <div className={styles.viewerBody}>
               {viewerContext.mimeType?.startsWith('image/') ? (
-                <img src={`/api/stream?id=${viewerContext.id}`} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                <img src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
               ) : viewerContext.mimeType === 'application/epub+zip' ? (
                 <div style={{ width: '100%', height: '100%', background: 'white' }}>
-                  <EpubViewer url={`/api/stream?id=${viewerContext.id}`} />
+                  <EpubViewer url={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} />
                 </div>
               ) : viewerContext.mimeType === 'application/pdf' || viewerContext.mimeType?.startsWith('text/') ? (
-                <iframe src={`/api/stream?id=${viewerContext.id}`} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
+                <iframe src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
               ) : (
                 <div style={{ textAlign: 'center', color: '#888' }}>
                   <File size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
                   <p>No preview available for this file type.</p>
-                  <a href={`/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
+                  <a href={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}` : `/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
                 </div>
               )}
             </div>

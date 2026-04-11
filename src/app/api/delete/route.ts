@@ -4,10 +4,12 @@ import { Api } from "telegram";
 
 export async function POST(req: Request) {
   try {
-    const { id } = await req.json();
+    const { id, ids } = await req.json();
     const groupId = process.env.TELEGRAM_GROUP_ID;
 
-    if (!groupId || !id) {
+    const idsToDelete = ids || (id ? [id] : []);
+
+    if (!groupId || idsToDelete.length === 0) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
@@ -15,7 +17,7 @@ export async function POST(req: Request) {
 
     await client.invoke(
       new Api.messages.DeleteMessages({
-        id: [id],
+        id: idsToDelete,
         revoke: true,
       })
     );
