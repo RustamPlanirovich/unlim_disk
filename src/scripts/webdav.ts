@@ -15,6 +15,45 @@ import { Readable } from 'stream';
 
 const API_BASE = 'http://localhost:3000/api';
 const PORT = 1900;
+const UPLOAD_DELAY_MS = 500;  // delay between sequential uploads
+const WEBDAV_UPLOAD_RETRIES = 2;
+
+// ─── Upload Queue (serializes concurrent PUTs to avoid overwhelming Telegram) ──
+interface QueuedUpload {
+  execute: () => Promise<boolean>;
+  resolve: (ok: boolean) => void;
+}
+const uploadQueue: QueuedUpload[] = [];
+let isProcessingQueue = false;
+
+async function enqueueUpload(execute: () => Promise<boolean>): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    uploadQueue.push({ execute, resolve });
+    processQueue();
+  });
+}
+
+async function processQueue() {
+  if (isProcessingQueue) return;
+  isProcessingQueue = true;
+
+  while (uploadQueue.length > 0) {
+    const job = uploadQueue.shift()!;
+    try {
+      const result = await job.execute();
+      job.resolve(result);
+    } catch (err) {
+      console.error('[WebDAV] Queue job error:', err);
+      job.resolve(false);
+    }
+    // Breathing room between uploads
+    if (uploadQueue.length > 0) {
+      await new Promise(r => setTimeout(r, UPLOAD_DELAY_MS));
+    }
+  }
+
+  isProcessingQueue = false;
+}
 
 // ─── Caching ───────────────────────────────────────────────────────────────────
 interface CacheEntry { items: any[]; time: number; }
@@ -264,29 +303,46 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        console.log(`[WebDAV] Uploading "${filename}" (${body.length} bytes) to path "${parentPath}"`);
+        const queueDepth = uploadQueue.length;
+        console.log(`[WebDAV] Queuing "${filename}" (${body.length} bytes) → "${parentPath}" [queue: ${queueDepth} pending]`);
 
-        const { body: multipartBody, contentType } = buildMultipart(
-          { path: parentPath },
-          'file',
-          body,
-          filename
-        );
+        const ok = await enqueueUpload(async () => {
+          const { body: multipartBody, contentType } = buildMultipart(
+            { path: parentPath },
+            'file',
+            body,
+            filename
+          );
 
-        const upRes = await fetch(`${API_BASE}/upload`, {
-          method: 'POST',
-          headers: { 'Content-Type': contentType },
-          body: multipartBody,
+          // Retry at the WebDAV layer too
+          for (let attempt = 1; attempt <= WEBDAV_UPLOAD_RETRIES; attempt++) {
+            try {
+              const upRes = await fetch(`${API_BASE}/upload`, {
+                method: 'POST',
+                headers: { 'Content-Type': contentType },
+                body: multipartBody,
+              });
+
+              if (upRes.ok) {
+                itemsCache.delete(parentPath);
+                console.log(`[WebDAV] ✓ Uploaded "${filename}"`);
+                return true;
+              }
+
+              const errText = await upRes.text();
+              console.error(`[WebDAV] Upload API error (attempt ${attempt}): ${upRes.status} ${errText}`);
+            } catch (err: any) {
+              console.error(`[WebDAV] Upload fetch error (attempt ${attempt}): ${err.message}`);
+            }
+
+            if (attempt < WEBDAV_UPLOAD_RETRIES) {
+              await new Promise(r => setTimeout(r, 1000 * attempt));
+            }
+          }
+          return false;
         });
 
-        if (upRes.ok) {
-          itemsCache.delete(parentPath);
-          res.writeHead(201);
-        } else {
-          const errText = await upRes.text();
-          console.error(`[WebDAV] Upload API error: ${upRes.status} ${errText}`);
-          res.writeHead(500);
-        }
+        res.writeHead(ok ? 201 : 500);
         res.end();
         break;
       }
@@ -297,14 +353,23 @@ const server = http.createServer(async (req, res) => {
         const folderName = segments[segments.length - 1];
         const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
 
-        const mkRes = await fetch(`${API_BASE}/create-folder`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: folderName, parentPath }),
+        console.log(`[WebDAV] Queuing MKCOL "${folderName}" in "${parentPath}"`);
+
+        const ok = await enqueueUpload(async () => {
+          const mkRes = await fetch(`${API_BASE}/create-folder`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: folderName, parentPath }),
+          });
+
+          itemsCache.delete(parentPath);
+          if (mkRes.ok) {
+            console.log(`[WebDAV] ✓ Created folder "${folderName}"`);
+          }
+          return mkRes.ok;
         });
 
-        itemsCache.delete(parentPath);
-        res.writeHead(mkRes.ok ? 201 : 500);
+        res.writeHead(ok ? 201 : 500);
         res.end();
         break;
       }

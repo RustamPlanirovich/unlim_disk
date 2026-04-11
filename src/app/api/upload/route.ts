@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { CustomFile } from "telegram/client/uploads";
 
+const MAX_RETRIES = 3;
+const RETRY_DELAY_MS = 2000;
+
+async function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function POST(req: Request) {
   try {
     const formData = await req.formData();
@@ -12,8 +19,6 @@ export async function POST(req: Request) {
     if (!file || !groupId) {
       return NextResponse.json({ error: "No file or group ID provided" }, { status: 400 });
     }
-
-    const client = await getTelegramClient();
     
     const chunkMetadataStr = formData.get('chunkMetadata') as string | null;
     
@@ -27,15 +32,36 @@ export async function POST(req: Request) {
     
     const buffer = Buffer.from(await file.arrayBuffer());
 
+    // Guard against empty buffers — Telegram's CustomFile requires data
+    if (buffer.length === 0) {
+      console.warn(`Skipping empty file: ${file.name}`);
+      return NextResponse.json({ error: "File is empty (0 bytes)" }, { status: 400 });
+    }
+
     const customFile = new CustomFile(file.name, buffer.length, "", buffer);
 
-    await client.sendFile(groupId, {
-      file: customFile,
-      caption: metadataStr,
-      forceDocument: true,
-    });
+    // Retry loop for transient Telegram errors (disconnections during bulk transfers)
+    let lastError: any;
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        const client = await getTelegramClient();
+        await client.sendFile(groupId, {
+          file: customFile,
+          caption: metadataStr,
+          forceDocument: true,
+        });
+        return NextResponse.json({ success: true });
+      } catch (err: any) {
+        lastError = err;
+        console.warn(`Upload attempt ${attempt}/${MAX_RETRIES} failed for "${file.name}": ${err.message}`);
+        if (attempt < MAX_RETRIES) {
+          await sleep(RETRY_DELAY_MS * attempt);
+        }
+      }
+    }
 
-    return NextResponse.json({ success: true });
+    console.error("Error uploading file after retries:", lastError);
+    return NextResponse.json({ error: lastError.message }, { status: 500 });
   } catch (error: any) {
     console.error("Error uploading file:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
