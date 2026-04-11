@@ -5,6 +5,8 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
+    const isDownload = searchParams.get('download') === 'true';
+    const filename = searchParams.get('filename') || 'file';
     const groupId = process.env.TELEGRAM_GROUP_ID;
 
     if (!id || !groupId) return new Response("Missing params", { status: 400 });
@@ -35,7 +37,7 @@ export async function GET(req: Request) {
 
     const headers: Record<string, string> = {
       'Content-Type': mimeType,
-      'Content-Disposition': `inline`,
+      'Content-Disposition': isDownload ? `attachment; filename="${encodeURIComponent(filename)}"` : `inline`,
       'Cache-Control': 'public, max-age=86400',
     };
     if (size) headers['Content-Length'] = size;

@@ -18,7 +18,8 @@ import {
   HardDrive,
   Edit2,
   LayoutGrid,
-  List
+  List,
+  Download
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 
@@ -222,6 +223,17 @@ export default function Dashboard() {
     setCurrentPath('/' + newParts.join('/'));
   };
 
+  const handleDownload = (item: DriveItem) => {
+    if (item.type === 'folder') return;
+    const filename = item.filename || item.name || 'download';
+    const link = document.createElement('a');
+    link.href = `/api/stream?id=${item.id}&download=true&filename=${encodeURIComponent(filename)}`;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   const formatSize = (bytes: number) => {
     if (bytes === 0) return '0 B';
     const k = 1024;
@@ -348,6 +360,11 @@ export default function Dashboard() {
                   </div>
 
                   <div className={styles.actions} onClick={e => e.stopPropagation()}>
+                    {item.type === 'file' && (
+                      <button className={styles.actionBtn} onClick={() => handleDownload(item)} title="Download">
+                        <Download size={16} />
+                      </button>
+                    )}
                     <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Edit Info">
                       <Info size={16} />
                     </button>
@@ -492,7 +509,7 @@ export default function Dashboard() {
                 <div style={{ textAlign: 'center', color: '#888' }}>
                   <File size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
                   <p>No preview available for this file type.</p>
-                  <a href={`/api/stream?id=${viewerContext.id}`} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
+                  <a href={`/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
                 </div>
               )}
             </div>
