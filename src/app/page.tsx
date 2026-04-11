@@ -19,7 +19,15 @@ import {
   Edit2,
   LayoutGrid,
   List,
-  Download
+  Download,
+  FileText,
+  FileAudio,
+  FileVideo,
+  FileArchive,
+  FileCode,
+  FileSpreadsheet,
+  FileJson,
+  FileIcon as LucideFileIcon
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 
@@ -249,15 +257,46 @@ export default function Dashboard() {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
+  const formatDate = (timestamp: number) => {
+    if (!timestamp) return 'Unknown date';
+    const date = new Date(timestamp * 1000);
+    return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+
   // Resolves the proper icon based on mimeType and metadata
   const getFileIcon = (item: DriveItem) => {
-    if (item.type === 'folder') return <FolderPlus size={40} />;
+    const iconSize = viewMode === 'grid' ? 64 : 24;
+    
+    if (item.type === 'folder') return <Folder size={iconSize} fill="currentColor" />;
     if (item.coverUrl) return <img src={item.coverUrl} className={styles.fileCover} alt="Cover" />;
     
-    if (item.mimeType?.startsWith('image/')) return <ImageIcon size={40} />;
-    if (item.mimeType === 'application/pdf' || item.mimeType === 'application/epub+zip') return <BookOpen size={40} />;
+    if (item.mimeType?.startsWith('image/')) return <ImageIcon size={iconSize} />;
+    if (item.mimeType?.startsWith('video/')) return <FileVideo size={iconSize} />;
+    if (item.mimeType?.startsWith('audio/')) return <FileAudio size={iconSize} />;
     
-    return <File size={40} />;
+    if (item.mimeType === 'application/pdf') return <FileText size={iconSize} />;
+    if (item.mimeType === 'application/epub+zip') return <BookOpen size={iconSize} />;
+    
+    if (item.mimeType === 'application/zip' || item.mimeType === 'application/x-rar-compressed') return <FileArchive size={iconSize} />;
+    if (item.mimeType === 'application/json') return <FileJson size={iconSize} />;
+    if (item.mimeType?.includes('spreadsheet') || item.mimeType?.includes('excel')) return <FileSpreadsheet size={iconSize} />;
+    if (item.mimeType === 'text/html' || item.mimeType === 'text/css' || item.mimeType === 'application/javascript') return <FileCode size={iconSize} />;
+    if (item.mimeType?.startsWith('text/')) return <FileText size={iconSize} />;
+    
+    // Check filename extension for fallback
+    if (item.filename) {
+      const ext = item.filename.split('.').pop()?.toLowerCase();
+      if (['pdf', 'doc', 'docx', 'txt'].includes(ext || '')) return <FileText size={iconSize} />;
+      if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext || '')) return <ImageIcon size={iconSize} />;
+      if (['epub', 'mobi'].includes(ext || '')) return <BookOpen size={iconSize} />;
+      if (['xls', 'xlsx', 'csv'].includes(ext || '')) return <FileSpreadsheet size={iconSize} />;
+      if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext || '')) return <FileArchive size={iconSize} />;
+      if (['mp4', 'mkv', 'avi', 'mov'].includes(ext || '')) return <FileVideo size={iconSize} />;
+      if (['mp3', 'wav', 'ogg', 'flac'].includes(ext || '')) return <FileAudio size={iconSize} />;
+      if (['html', 'css', 'js', 'ts', 'jsx', 'tsx'].includes(ext || '')) return <FileCode size={iconSize} />;
+    }
+    
+    return <LucideFileIcon size={iconSize} />;
   };
 
   const breadcrumbs = currentPath.split('/').filter(Boolean);
@@ -376,6 +415,7 @@ export default function Dashboard() {
                   
                   <div className={styles.fileInfo}>
                     <div className={styles.fileName}>{item.type === 'folder' ? item.name : item.filename}</div>
+                    <div className={styles.fileDate}>{formatDate(item.date)}</div>
                     {item.type === 'file' && <div className={styles.fileSize}>{formatSize(item.size || 0)}</div>}
                     {item.author && <div className={styles.fileAuthor}>{item.author} {item.year ? `(${item.year})` : ''}</div>}
                   </div>
