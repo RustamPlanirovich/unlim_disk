@@ -26,6 +26,11 @@
   display: flex;
   flex-direction: column;
   z-index: 10;
+  transition: width 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.sidebarCollapsed {
+  width: 70px;
 }
 
 .brand {
@@ -38,6 +43,15 @@
   color: #fff;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   text-shadow: 0 2px 10px rgba(255,255,255,0.2);
+  position: relative;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.sidebarCollapsed .brand {
+  padding: 24px 0;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .brandIcon {
@@ -50,6 +64,11 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  transition: all 0.3s ease;
+}
+
+.sidebarCollapsed .nav {
+  padding: 16px 4px;
 }
 
 .navItem {
@@ -62,6 +81,13 @@
   text-decoration: none;
   font-weight: 500;
   transition: all 0.3s ease;
+  justify-content: flex-start;
+}
+
+.sidebarCollapsed .navItem {
+  padding: 12px;
+  justify-content: center;
+  gap: 0;
 }
 
 .navItem:hover {
@@ -75,12 +101,53 @@
   border: 1px solid rgba(96, 165, 250, 0.2);
 }
 
+.collapseBtn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.6);
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  padding: 0;
+}
+
+.collapseBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  transform: translateY(-50%) scale(1.05);
+}
+
+.sidebarCollapsed .collapseBtn {
+  position: relative;
+  right: auto;
+  top: auto;
+  transform: none;
+}
+
+.sidebarCollapsed .collapseBtn:hover {
+  transform: scale(1.05);
+}
+
 .main {
   flex-grow: 1;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   z-index: 5;
+  transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.mainExpanded {
+  /* Main content naturally expands when sidebar collapses */
 }
 
 .header {
@@ -759,6 +826,14 @@
   .dropZoneContent h2 {
     font-size: 1.75rem;
   }
+
+  .sidebar {
+    width: 220px;
+  }
+
+  .sidebarCollapsed {
+    width: 70px;
+  }
 }
 
 /* ======================================
@@ -804,6 +879,15 @@
     padding: 8px 12px;
     font-size: 0.85rem;
     border-radius: 6px;
+  }
+
+  /* Hide collapse button on mobile */
+  .collapseBtn {
+    display: none;
+  }
+
+  .sidebarCollapsed {
+    width: 100%; /* On mobile, collapsed state is full width top bar */
   }
 
   /* --- Header: Stacked layout --- */

@@ -34,7 +34,9 @@ import {
   VolumeX,
   SkipBack,
   SkipForward,
-  Music
+  Music,
+  ChevronLeft,
+  ChevronRight as ChevronRightIcon
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 
@@ -119,6 +121,9 @@ export default function Dashboard() {
   // Drag and Drop State
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
+
+  // Sidebar State
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   
   // Forms
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
@@ -589,19 +594,34 @@ export default function Dashboard() {
 
   return (
     <div className={styles.container}>
-      <div className={styles.sidebar}>
+      <div className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ''}`}>
         <div className={styles.brand}>
-          <HardDrive className={styles.brandIcon} size={24} />
-          UnlimiDrive
+          {!sidebarCollapsed && (
+            <>
+              <HardDrive className={styles.brandIcon} size={24} />
+              <span>UnlimiDrive</span>
+            </>
+          )}
+          {sidebarCollapsed && (
+            <HardDrive className={styles.brandIcon} size={24} />
+          )}
+          <button 
+            className={styles.collapseBtn}
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {sidebarCollapsed ? <ChevronRightIcon size={18} /> : <ChevronLeft size={18} />}
+          </button>
         </div>
         <div className={styles.nav}>
           <a href="#" className={`${styles.navItem} ${currentPath === '/' && !searchQuery ? styles.active : ''}`} onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}>
-            <HardDrive size={18} /> My Drive
+            <HardDrive size={18} />
+            {!sidebarCollapsed && <span>My Drive</span>}
           </a>
         </div>
       </div>
 
-      <div className={styles.main}>
+      <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ''}`}>
         <div className={styles.header}>
           <div className={styles.searchBar}>
             <input 
