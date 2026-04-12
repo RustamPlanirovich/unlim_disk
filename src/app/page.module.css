@@ -213,6 +213,71 @@
   display: none;
 }
 
+/* Drop Zone Overlay */
+.dropZoneOverlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(59, 130, 246, 0.15);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 90;
+  animation: fadeIn 0.3s ease-out;
+  cursor: pointer;
+  border: 4px dashed rgba(59, 130, 246, 0.6);
+}
+
+.dropZoneContent {
+  background: rgba(20, 25, 40, 0.8);
+  backdrop-filter: blur(40px);
+  -webkit-backdrop-filter: blur(40px);
+  padding: 60px 80px;
+  border-radius: 24px;
+  border: 2px dashed rgba(96, 165, 250, 0.8);
+  box-shadow: 0 32px 64px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  animation: scaleIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dropZoneContent svg {
+  color: #60a5fa;
+  filter: drop-shadow(0 0 20px rgba(96, 165, 250, 0.6));
+  animation: bounce 1.5s ease-in-out infinite;
+}
+
+.dropZoneContent h2 {
+  font-size: 2rem;
+  font-weight: 700;
+  color: #fff;
+  margin: 0;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+.dropZoneContent p {
+  font-size: 1.1rem;
+  color: rgba(255, 255, 255, 0.7);
+  margin: 0;
+}
+
+@keyframes bounce {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-12px);
+  }
+}
+
+
 .content {
   flex-grow: 1;
   padding: 32px;
@@ -686,6 +751,14 @@
     grid-template-columns: 40px 2fr 1.5fr 1fr;
     padding: 10px 16px;
   }
+
+  .dropZoneContent {
+    padding: 40px 60px;
+  }
+
+  .dropZoneContent h2 {
+    font-size: 1.75rem;
+  }
 }
 
 /* ======================================
@@ -968,6 +1041,29 @@
   /* --- Modals: Full width, safe area aware --- */
   .uploadOverlay {
     align-items: flex-end; /* Slide up from bottom on mobile */
+  }
+
+  .dropZoneOverlay {
+    border-width: 3px;
+  }
+
+  .dropZoneContent {
+    padding: 40px 30px;
+    width: 90%;
+    max-width: 400px;
+  }
+
+  .dropZoneContent svg {
+    width: 48px;
+    height: 48px;
+  }
+
+  .dropZoneContent h2 {
+    font-size: 1.5rem;
+  }
+
+  .dropZoneContent p {
+    font-size: 0.95rem;
   }
 
   .uploadModal,

@@ -115,6 +115,10 @@ export default function Dashboard() {
   const [audioVolume, setAudioVolume] = useState(1);
   const [audioMuted, setAudioMuted] = useState(false);
   const [audioLoading, setAudioLoading] = useState(false);
+
+  // Drag and Drop State
+  const [isDragging, setIsDragging] = useState(false);
+  const dragCounterRef = useRef(0);
   
   // Forms
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
@@ -344,6 +348,63 @@ export default function Dashboard() {
       fileInputRef.current.value = '';
     }
   };
+
+  // Drag and Drop handlers
+  const handleDragEnter = useCallback((e: DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current++;
+    if (e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
+      setIsDragging(true);
+    }
+  }, []);
+
+  const handleDragOver = useCallback((e: DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  }, []);
+
+  const handleDragLeave = useCallback((e: DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current--;
+    if (dragCounterRef.current === 0) {
+      setIsDragging(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback(async (e: DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    setIsDragging(false);
+    dragCounterRef.current = 0;
+
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+
+    // Reuse the existing handleFileUpload logic by creating a synthetic event
+    const syntheticEvent = {
+      target: { files }
+    } as unknown as React.ChangeEvent<HTMLInputElement>;
+    
+    await handleFileUpload(syntheticEvent);
+  }, [handleFileUpload]);
+
+  // Register global drag-and-drop event listeners
+  useEffect(() => {
+    document.addEventListener('dragenter', handleDragEnter);
+    document.addEventListener('dragover', handleDragOver);
+    document.addEventListener('dragleave', handleDragLeave);
+    document.addEventListener('drop', handleDrop);
+
+    return () => {
+      document.removeEventListener('dragenter', handleDragEnter);
+      document.removeEventListener('dragover', handleDragOver);
+      document.removeEventListener('dragleave', handleDragLeave);
+      document.removeEventListener('drop', handleDrop);
+    };
+  }, [handleDragEnter, handleDragOver, handleDragLeave, handleDrop]);
 
   const handleCreateFolder = async () => {
     const folderName = prompt("Enter new folder name:");
@@ -667,6 +728,16 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      {isDragging && !uploading && (
+        <div className={styles.dropZoneOverlay} onClick={() => setIsDragging(false)}>
+          <div className={styles.dropZoneContent}>
+            <Upload size={64} />
+            <h2>Drop files here to upload</h2>
+            <p>Files will be uploaded to the current folder</p>
+          </div>
+        </div>
+      )}
 
       {uploading && (
          <div className={styles.uploadOverlay}>
