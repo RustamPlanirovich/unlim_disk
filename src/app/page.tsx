@@ -632,6 +632,10 @@ export default function Dashboard() {
             <HardDrive size={18} />
             {!sidebarCollapsed && <span>My Drive</span>}
           </a>
+          <a href="/books" className={styles.navItem}>
+            <BookOpen size={18} />
+            {!sidebarCollapsed && <span>My Library</span>}
+          </a>
         </div>
       </div>
 
