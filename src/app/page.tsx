@@ -200,6 +200,20 @@ export default function Dashboard() {
     setViewerContext(null);
   };
 
+  // Close viewer on Escape key press
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && viewerContext) {
+        closeViewer();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [viewerContext, closeViewer]);
+
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
       fetchItems(currentPath, searchQuery);
