@@ -36,7 +36,8 @@ import {
   SkipForward,
   Music,
   ChevronLeft,
-  ChevronRight as ChevronRightIcon
+  ChevronRight as ChevronRightIcon,
+  Menu
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 
@@ -124,6 +125,7 @@ export default function Dashboard() {
 
   // Sidebar State
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   
   // Forms
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
@@ -203,8 +205,13 @@ export default function Dashboard() {
   // Close viewer on Escape key press
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && viewerContext) {
-        closeViewer();
+      if (e.key === 'Escape') {
+        if (viewerContext) {
+          closeViewer();
+        }
+        if (mobileMenuOpen) {
+          setMobileMenuOpen(false);
+        }
       }
     };
 
@@ -212,7 +219,7 @@ export default function Dashboard() {
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [viewerContext, closeViewer]);
+  }, [viewerContext, closeViewer, mobileMenuOpen]);
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
@@ -608,7 +615,21 @@ export default function Dashboard() {
 
   return (
     <div className={styles.container}>
-      <div className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ''}`}>
+      {/* Mobile Menu Overlay */}
+      {mobileMenuOpen && (
+        <div className={styles.mobileMenuOverlay} onClick={() => setMobileMenuOpen(false)} />
+      )}
+      
+      {/* Sidebar */}
+      <div className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ''} ${mobileMenuOpen ? styles.mobileSidebarOpen : ''}`}>
+        {/* Mobile Close Button */}
+        <button 
+          className={styles.mobileCloseBtn}
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <X size={24} />
+        </button>
+        
         <div className={styles.brand}>
           {!sidebarCollapsed && (
             <>
@@ -641,6 +662,15 @@ export default function Dashboard() {
 
       <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ''}`}>
         <div className={styles.header}>
+          {/* Mobile Hamburger Menu */}
+          <button 
+            className={styles.hamburgerBtn}
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            title="Open menu"
+          >
+            <Menu size={24} />
+          </button>
+          
           <div className={styles.searchBar}>
             <input 
               type="text" 

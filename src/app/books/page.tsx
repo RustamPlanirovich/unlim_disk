@@ -26,7 +26,8 @@ import {
   SortDesc,
   Plus,
   Tag,
-  FolderOpen
+  FolderOpen,
+  Menu
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 
@@ -131,6 +132,7 @@ export default function LibraryPage() {
   const [categoryMap, setCategoryMap] = useState<Record<number, string>>({});
   const [coverSize, setCoverSize] = useState<'small' | 'medium' | 'large'>('medium');
   const [categoryFolders, setCategoryFolders] = useState<Record<string, boolean>>({});
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   
   // Modals
   const [bookDetail, setBookDetail] = useState<BookItem | null>(null);
@@ -348,12 +350,13 @@ export default function LibraryPage() {
         if (readerContext) setReaderContext(null);
         if (bookDetail) setBookDetail(null);
         if (uploadModalOpen) setUploadModalOpen(false);
+        if (mobileMenuOpen) setMobileMenuOpen(false);
       }
     };
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [readerContext, bookDetail, uploadModalOpen]);
+  }, [readerContext, bookDetail, uploadModalOpen, mobileMenuOpen]);
 
   // Search and sort
   const filteredBooks = books.filter(book => {
@@ -614,8 +617,21 @@ export default function LibraryPage() {
 
   return (
     <div className={styles.container}>
+      {/* Mobile Menu Overlay */}
+      {mobileMenuOpen && (
+        <div className={styles.mobileMenuOverlay} onClick={() => setMobileMenuOpen(false)} />
+      )}
+      
       {/* Sidebar */}
-      <div className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ''}`}>
+      <div className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ''} ${mobileMenuOpen ? styles.mobileSidebarOpen : ''}`}>
+        {/* Mobile Close Button */}
+        <button 
+          className={styles.mobileCloseBtn}
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <X size={24} />
+        </button>
+        
         <div className={styles.brand}>
           {!sidebarCollapsed && (
             <>
@@ -624,7 +640,7 @@ export default function LibraryPage() {
             </>
           )}
           {sidebarCollapsed && <BookOpen className={styles.brandIcon} size={24} />}
-          <button 
+          <button
             className={styles.collapseBtn}
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
             title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -693,6 +709,15 @@ export default function LibraryPage() {
         <div className={styles.contentWrapper}>
         {/* Header */}
         <div className={styles.header}>
+          {/* Mobile Hamburger Menu */}
+          <button 
+            className={styles.hamburgerBtn}
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            title="Open menu"
+          >
+            <Menu size={24} />
+          </button>
+          
           <div className={styles.searchBar}>
             <Search size={18} style={{ marginRight: '8px', opacity: 0.5 }} />
             <input
