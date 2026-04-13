@@ -24,7 +24,9 @@ import {
   User,
   SortAsc,
   SortDesc,
-  Plus
+  Plus,
+  Tag,
+  FolderOpen
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 
@@ -65,6 +67,7 @@ interface BookItem {
   author?: string;
   year?: string;
   coverUrl?: string;
+  category?: string;
   uploadId?: string;
   chunkIndex?: number;
   totalChunks?: number;
@@ -90,6 +93,28 @@ const BOOK_MIME_TYPES = [
 
 const BOOK_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'fb2', 'djvu', 'cbz', 'cbr'];
 
+// Predefined categories
+const CATEGORIES = [
+  { id: 'all', name: 'All Books', icon: '📚', color: '#60a5fa' },
+  { id: 'uncategorized', name: 'Uncategorized', icon: '📁', color: '#9ca3af' },
+  { id: 'classics', name: 'Classics', icon: '📜', color: '#f59e0b' },
+  { id: 'novels', name: 'Novels', icon: '📖', color: '#10b981' },
+  { id: 'fantasy', name: 'Fantasy', icon: '🧙', color: '#8b5cf6' },
+  { id: 'mystery', name: 'Mystery & Thriller', icon: '🔍', color: '#ef4444' },
+  { id: 'romance', name: 'Romance', icon: '❤️', color: '#ec4899' },
+  { id: 'scifi', name: 'Science Fiction', icon: '🚀', color: '#06b6d4' },
+  { id: 'business', name: 'Business', icon: '💼', color: '#f97316' },
+  { id: 'science', name: 'Science', icon: '🔬', color: '#14b8a6' },
+  { id: 'history', name: 'History', icon: '🏛️', color: '#a855f7' },
+  { id: 'biography', name: 'Biography', icon: '👤', color: '#84cc16' },
+  { id: 'selfhelp', name: 'Self-Help', icon: '🌟', color: '#eab308' },
+  { id: 'philosophy', name: 'Philosophy', icon: '🤔', color: '#6366f1' },
+  { id: 'poetry', name: 'Poetry', icon: '✒️', color: '#d946ef' },
+  { id: 'education', name: 'Education', icon: '🎓', color: '#0ea5e9' },
+  { id: 'technology', name: 'Technology', icon: '💻', color: '#06b6d4' },
+  { id: 'other', name: 'Other', icon: '📦', color: '#64748b' },
+];
+
 export default function LibraryPage() {
   const router = useRouter();
   const [books, setBooks] = useState<BookItem[]>([]);
@@ -101,6 +126,11 @@ export default function LibraryPage() {
   const [sortBy, setSortBy] = useState<'title' | 'author' | 'year' | 'date' | 'size'>('title');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [showCategories, setShowCategories] = useState(true);
+  const [categoryMap, setCategoryMap] = useState<Record<number, string>>({});
+  const [coverSize, setCoverSize] = useState<'small' | 'medium' | 'large'>('medium');
+  const [categoryFolders, setCategoryFolders] = useState<Record<string, boolean>>({});
   
   // Modals
   const [bookDetail, setBookDetail] = useState<BookItem | null>(null);
@@ -112,6 +142,108 @@ export default function LibraryPage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Load category map from localStorage
+  useEffect(() => {
+    const saved = localStorage.getItem('bookCategories');
+    if (saved) {
+      try {
+        setCategoryMap(JSON.parse(saved));
+      } catch (e) {
+        console.error('Failed to load category map', e);
+      }
+    }
+    
+    // Load category folders tracking
+    const savedFolders = localStorage.getItem('categoryFolders');
+    if (savedFolders) {
+      try {
+        setCategoryFolders(JSON.parse(savedFolders));
+      } catch (e) {
+        console.error('Failed to load category folders', e);
+      }
+    }
+  }, []);
+
+  // Save category map to localStorage
+  const saveCategoryMap = (newMap: Record<number, string>) => {
+    setCategoryMap(newMap);
+    localStorage.setItem('bookCategories', JSON.stringify(newMap));
+  };
+
+  // Save category folders tracking
+  const saveCategoryFolders = (newFolders: Record<string, boolean>) => {
+    setCategoryFolders(newFolders);
+    localStorage.setItem('categoryFolders', JSON.stringify(newFolders));
+  };
+
+  // Assign category to a book and create folder if needed
+  const assignCategory = async (bookId: number, category: string) => {
+    // Check if this is the first book in this category
+    const booksInCategory = Object.entries(categoryMap).filter(
+      ([id, cat]) => cat === category
+    ).length;
+    
+    const isFirstInCategory = !categoryFolders[category] && booksInCategory === 0;
+    
+    // Create folder if this is the first book
+    if (isFirstInCategory && category !== 'uncategorized') {
+      try {
+        const categoryInfo = CATEGORIES.find(c => c.id === category);
+        if (categoryInfo) {
+          // Create folder at root with category name
+          await fetch("/api/create-folder", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ 
+              name: categoryInfo.name, 
+              path: "/" 
+            }),
+          });
+          
+          // Mark folder as created
+          const newFolders = { ...categoryFolders, [category]: true };
+          saveCategoryFolders(newFolders);
+          
+          // Wait a moment for Telegram to process
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+      } catch (error) {
+        console.error(`Failed to create folder for category ${category}:`, error);
+      }
+    }
+    
+    // Move book to category folder if it exists, otherwise keep at root
+    const book = books.find(b => b.id === bookId);
+    if (book) {
+      const targetPath = (isFirstInCategory && category !== 'uncategorized') 
+        ? `/${CATEGORIES.find(c => c.id === category)?.name}` 
+        : categoryFolders[category] 
+          ? `/${CATEGORIES.find(c => c.id === category)?.name}` 
+          : '/';
+      
+      try {
+        await fetch("/api/move", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ 
+            ids: [bookId], 
+            filename: book.filename, 
+            newPath: targetPath 
+          }),
+        });
+      } catch (error) {
+        console.error(`Failed to move book to ${targetPath}:`, error);
+      }
+    }
+    
+    // Update category mapping
+    const newMap = { ...categoryMap, [bookId]: category };
+    saveCategoryMap(newMap);
+    
+    // Refresh books to show updated paths
+    await fetchBooks(true);
+  };
 
   // Check if file is a book
   const isBook = useCallback((item: { mimeType?: string; filename?: string }): boolean => {
@@ -151,28 +283,59 @@ export default function LibraryPage() {
     return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  // Fetch books
+  // Fetch books from root and all category folders
   const fetchBooks = useCallback(async (bustCache: boolean = false) => {
     setLoading(true);
     try {
       const bustParam = bustCache ? '&bust=true' : '';
+      
+      // Fetch from root
       const res = await fetch(`/api/files?path=/${bustParam}`);
       if (res.status === 401) {
         router.push('/setup');
         return;
       }
       const data = await res.json();
+      
+      let allBookItems: BookItem[] = [];
+      
       if (data.items) {
-        // Filter to only book types
         const allItems = data.items as BookItem[];
         const bookItems = allItems.filter(item => item.type === 'file' && isBook(item));
-        setBooks(bookItems);
+        allBookItems = allBookItems.concat(bookItems);
       }
+      
+      // Fetch from each category folder that exists
+      const existingCategoryFolders = Object.entries(categoryFolders)
+        .filter(([_, exists]) => exists)
+        .map(([category, _]) => category);
+      
+      for (const category of existingCategoryFolders) {
+        const categoryInfo = CATEGORIES.find(c => c.id === category);
+        if (categoryInfo) {
+          const folderPath = `/${categoryInfo.name}`;
+          try {
+            const folderRes = await fetch(`/api/files?path=${encodeURIComponent(folderPath)}${bustParam}`);
+            if (folderRes.status === 200) {
+              const folderData = await folderRes.json();
+              if (folderData.items) {
+                const folderItems = folderData.items as BookItem[];
+                const folderBooks = folderItems.filter(item => item.type === 'file' && isBook(item));
+                allBookItems = allBookItems.concat(folderBooks);
+              }
+            }
+          } catch (err) {
+            console.error(`Failed to load books from ${folderPath}:`, err);
+          }
+        }
+      }
+      
+      setBooks(allBookItems);
     } catch (e) {
       console.error("Failed to load books", e);
     }
     setLoading(false);
-  }, [router, isBook]);
+  }, [router, isBook, categoryFolders]);
 
   useEffect(() => {
     fetchBooks();
@@ -194,6 +357,17 @@ export default function LibraryPage() {
 
   // Search and sort
   const filteredBooks = books.filter(book => {
+    // Category filter
+    if (selectedCategory !== 'all') {
+      const bookCategory = categoryMap[book.id] || 'uncategorized';
+      if (selectedCategory === 'uncategorized') {
+        if (bookCategory !== 'uncategorized') return false;
+      } else {
+        if (bookCategory !== selectedCategory) return false;
+      }
+    }
+    
+    // Search filter
     if (!searchQuery) return true;
     const query = searchQuery.toLowerCase();
     return (
@@ -409,6 +583,16 @@ export default function LibraryPage() {
   };
 
   // Get book icon/cover
+  // Get book cover/cover container size class
+  const getCoverSizeClass = () => {
+    switch (coverSize) {
+      case 'small': return styles.bookCoverContainerSmall;
+      case 'medium': return styles.bookCoverContainerMedium;
+      case 'large': return styles.bookCoverContainerLarge;
+      default: return styles.bookCoverContainerMedium;
+    }
+  };
+
   const getBookCover = (book: BookItem) => {
     if (book.coverUrl) {
       return <img src={book.coverUrl} className={styles.bookCover} alt="Cover" />;
@@ -422,6 +606,11 @@ export default function LibraryPage() {
   // Stats
   const totalAuthors = new Set(books.filter(b => b.author).map(b => b.author)).size;
   const totalSize = books.reduce((sum, b) => sum + (b.size || 0), 0);
+  const booksInCategory = selectedCategory === 'all' 
+    ? books.length 
+    : selectedCategory === 'uncategorized'
+      ? books.filter(b => !categoryMap[b.id]).length
+      : books.filter(b => categoryMap[b.id] === selectedCategory).length;
 
   return (
     <div className={styles.container}>
@@ -457,6 +646,51 @@ export default function LibraryPage() {
 
       {/* Main Content */}
       <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ''}`}>
+        {/* Category Sidebar */}
+        {!sidebarCollapsed && showCategories && (
+          <div className={styles.categorySidebar}>
+            <div className={styles.categoryHeader}>
+              <FolderOpen size={18} />
+              <h3>Categories</h3>
+              <button 
+                className={styles.toggleCategoriesBtn}
+                onClick={() => setShowCategories(false)}
+                title="Hide categories"
+              >
+                −
+              </button>
+            </div>
+            
+            <div className={styles.categoryList}>
+              {CATEGORIES.map(cat => {
+                const count = cat.id === 'all' 
+                  ? books.length 
+                  : cat.id === 'uncategorized'
+                    ? books.filter(b => !categoryMap[b.id]).length
+                    : books.filter(b => categoryMap[b.id] === cat.id).length;
+                
+                if (count === 0 && cat.id !== 'all') return null;
+                
+                return (
+                  <button
+                    key={cat.id}
+                    className={`${styles.categoryItem} ${selectedCategory === cat.id ? styles.categoryActive : ''}`}
+                    onClick={() => setSelectedCategory(cat.id)}
+                  >
+                    <span className={styles.categoryIcon}>{cat.icon}</span>
+                    <span className={styles.categoryName}>{cat.name}</span>
+                    <span className={styles.categoryCount} style={{ backgroundColor: cat.color }}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        
+        {/* Main Content Area */}
+        <div className={styles.contentWrapper}>
         {/* Header */}
         <div className={styles.header}>
           <div className={styles.searchBar}>
@@ -470,7 +704,7 @@ export default function LibraryPage() {
           </div>
           <div className={styles.headerActions}>
             <div className={styles.stats}>
-              <BookMarked size={16} /> {books.length} books · <User size={14} /> {totalAuthors} authors · {formatSize(totalSize)}
+              <BookMarked size={16} /> {booksInCategory} of {books.length} books · <User size={14} /> {totalAuthors} authors · {formatSize(totalSize)}
             </div>
             
             <div className={styles.viewToggle}>
@@ -485,6 +719,35 @@ export default function LibraryPage() {
                 title="List View"
               ><List size={18} /></button>
             </div>
+
+            <div className={styles.coverSizeToggle}>
+              <button
+                className={`${styles.coverSizeBtn} ${coverSize === 'small' ? styles.active : ''}`}
+                onClick={() => setCoverSize('small')}
+                title="Small covers"
+              >S</button>
+              <button
+                className={`${styles.coverSizeBtn} ${coverSize === 'medium' ? styles.active : ''}`}
+                onClick={() => setCoverSize('medium')}
+                title="Medium covers"
+              >M</button>
+              <button
+                className={`${styles.coverSizeBtn} ${coverSize === 'large' ? styles.active : ''}`}
+                onClick={() => setCoverSize('large')}
+                title="Large covers"
+              >L</button>
+            </div>
+
+            {!sidebarCollapsed && (
+              <button
+                className={styles.showCategoriesBtn}
+                onClick={() => setShowCategories(!showCategories)}
+                title={showCategories ? 'Hide categories' : 'Show categories'}
+              >
+                <FolderOpen size={16} />
+                <span>Categories</span>
+              </button>
+            )}
 
             <div className={styles.sortControls}>
               <select 
@@ -552,8 +815,8 @@ export default function LibraryPage() {
                   className={viewMode === 'grid' ? styles.bookCard : styles.bookListRow}
                 >
                   {/* Book Cover/Icon */}
-                  <div 
-                    className={viewMode === 'grid' ? styles.bookCoverContainer : styles.bookListCover}
+                  <div
+                    className={viewMode === 'grid' ? `${styles.bookCoverContainer} ${getCoverSizeClass()}` : styles.bookListCover}
                     onClick={() => openBookDetail(book)}
                   >
                     {getBookCover(book)}
@@ -603,7 +866,8 @@ export default function LibraryPage() {
             </div>
           )}
         </div>
-      </div>
+        </div> {/* Close contentWrapper */}
+      </div> {/* Close main */}
 
       {/* Drag and Drop Overlay */}
       {isDragging && !uploading && (
@@ -674,6 +938,23 @@ export default function LibraryPage() {
               </div>
 
               <div className={styles.bookMetaForm}>
+                <div>
+                  <label className={styles.formLabel}>
+                    <Tag size={14} /> Category
+                  </label>
+                  <select
+                    className={styles.inputField}
+                    value={categoryMap[bookDetail.id] || 'uncategorized'}
+                    onChange={(e) => assignCategory(bookDetail.id, e.target.value)}
+                  >
+                    {CATEGORIES.filter(c => c.id !== 'all').map(cat => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.icon} {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
                   <label className={styles.formLabel}>
                     <BookMarked size={14} /> Title
@@ -787,6 +1068,6 @@ export default function LibraryPage() {
           </div>
         </div>
       )}
-    </div>
-  );
+      </div>
+  )
 }

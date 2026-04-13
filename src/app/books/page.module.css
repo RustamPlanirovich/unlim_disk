@@ -133,7 +133,7 @@
 .main {
   flex-grow: 1;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   overflow: hidden;
   z-index: 5;
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
@@ -141,6 +141,129 @@
 
 .mainExpanded {
   /* Main content naturally expands when sidebar collapses */
+}
+
+/* Content Wrapper - holds header + content */
+.contentWrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0; /* Allow flex shrinking */
+}
+
+/* Category Sidebar */
+.categorySidebar {
+  width: 240px;
+  background: rgba(15, 23, 42, 0.4);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  transition: all 0.3s ease;
+}
+
+.categoryHeader {
+  padding: 20px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+}
+
+.categoryHeader h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+  margin: 0;
+  flex: 1;
+}
+
+.toggleCategoriesBtn {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.7);
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.toggleCategoriesBtn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+}
+
+.categoryList {
+  padding: 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.categoryItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+  text-align: left;
+  width: 100%;
+}
+
+.categoryItem:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.categoryItem.categoryActive {
+  background: rgba(96, 165, 250, 0.15);
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
+.categoryIcon {
+  font-size: 18px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.categoryName {
+  flex: 1;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.categoryActive .categoryName {
+  color: #60a5fa;
+}
+
+.categoryCount {
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: white;
+  min-width: 24px;
+  text-align: center;
+  flex-shrink: 0;
 }
 
 /* Header */
@@ -230,6 +353,59 @@
   background: rgba(255, 255, 255, 0.15);
   color: white;
   box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+}
+
+.coverSizeToggle {
+  display: flex;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 8px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  gap: 2px;
+}
+
+.coverSizeBtn {
+  background: transparent;
+  border: none;
+  color: rgba(255,255,255,0.5);
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-weight: 600;
+  font-size: 0.85rem;
+  min-width: 32px;
+}
+
+.coverSizeBtn:hover {
+  color: white;
+}
+
+.coverSizeBtn.active {
+  background: rgba(255, 255, 255, 0.15);
+  color: white;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+}
+
+.showCategoriesBtn {
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255,255,255,0.8);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 0.9rem;
+}
+
+.showCategoriesBtn:hover {
+  background: rgba(255,255,255,0.1);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.2);
 }
 
 .sortControls {
@@ -380,6 +556,12 @@
   pointer-events: none;
 }
 
+.bookCardContent {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
 .bookCoverContainer {
   height: 240px;
   display: flex;
@@ -406,6 +588,19 @@
 
 .bookCoverContainer svg {
   color: rgba(255, 255, 255, 0.3);
+}
+
+/* Three cover size variants */
+.bookCoverContainerSmall {
+  height: 160px !important;
+}
+
+.bookCoverContainerMedium {
+  height: 240px !important;
+}
+
+.bookCoverContainerLarge {
+  height: 320px !important;
 }
 
 .bookInfo {
@@ -530,56 +725,86 @@
   gap: 16px;
 }
 
-/* Actions */
-.actions {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  display: flex;
-  gap: 6px;
-  opacity: 0;
-  transition: opacity 0.2s, transform 0.2s;
-  background: rgba(15, 23, 42, 0.6);
-  padding: 6px;
-  border-radius: 12px;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255,255,255,0.1);
-  transform: translateY(-4px);
-}
-
+/* List view actions */
 .bookListRow .actions {
-  top: 50%;
-  transform: translateY(-50%) translateX(10px);
+  position: static;
+  margin-top: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  gap: 6px;
+  justify-content: flex-end;
 }
 
-.bookCard:hover .actions, .bookListRow:hover .actions {
-  opacity: 1;
-  transform: translateY(0);
+.bookListRow .actionBtn {
+  min-width: 40px;
+  height: 40px;
+  padding: 8px;
 }
 
-.bookListRow:hover .actions {
-  transform: translateY(-50%) translateX(0);
+/* Actions - Redesigned for grid view */
+.actions {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+  margin-top: 8px;
+  background: rgba(0, 0, 0, 0.2);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  justify-content: space-around;
+  align-items: center;
 }
 
 .actionBtn {
   background: transparent;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   color: rgba(255,255,255,0.7);
-  padding: 6px;
+  padding: 8px;
   border-radius: 6px;
   cursor: pointer;
   transition: all 0.2s;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: 0.85rem;
+  flex: 1;
+  min-width: 36px;
+  height: 36px;
 }
 
 .actionBtn:hover {
   color: #fff;
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.2);
+  transform: translateY(-1px);
+}
+
+.actionBtn:active {
+  transform: translateY(0);
+}
+
+/* Color-coded action buttons */
+.actionBtn:first-child:hover {
+  background: rgba(96, 165, 250, 0.2);
+  border-color: rgba(96, 165, 250, 0.4);
+  color: #60a5fa;
+}
+
+.actionBtn:nth-child(2):hover {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #10b981;
+}
+
+.actionBtn:nth-child(3):hover {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #f59e0b;
+}
+
+.actionBtn:last-child:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #ef4444;
 }
 
 /* Drag and Drop Overlay */
@@ -1043,6 +1268,21 @@ textarea.inputField {
     width: 100%;
   }
 
+  /* Hide category sidebar on mobile, show as overlay instead */
+  .categorySidebar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    width: 280px;
+    z-index: 50;
+    box-shadow: 4px 0 16px rgba(0, 0, 0, 0.5);
+  }
+
+  .main {
+    flex-direction: column;
+  }
+
   .header {
     flex-direction: column;
     height: auto;
@@ -1098,27 +1338,20 @@ textarea.inputField {
     height: 180px;
   }
 
+  .bookCoverContainerSmall {
+    height: 120px !important;
+  }
+
+  .bookCoverContainerMedium {
+    height: 180px !important;
+  }
+
+  .bookCoverContainerLarge {
+    height: 240px !important;
+  }
+
   .bookCard:hover {
     transform: none;
-  }
-
-  .bookCard .actions {
-    position: static;
-    opacity: 1;
-    transform: none;
-    margin-top: 8px;
-    padding: 4px;
-    border-radius: 8px;
-    background: rgba(0, 0, 0, 0.25);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    justify-content: center;
-    gap: 2px;
-  }
-
-  .bookCard .actionBtn {
-    padding: 6px;
-    min-width: 28px;
-    min-height: 28px;
   }
 
   .bookListRow {
@@ -1131,15 +1364,6 @@ textarea.inputField {
 
   .bookListRow:hover {
     transform: none;
-  }
-
-  .bookListRow .actions {
-    position: static;
-    transform: none;
-    opacity: 1;
-    background: transparent;
-    border: none;
-    padding: 0;
   }
 
   .uploadOverlay {
