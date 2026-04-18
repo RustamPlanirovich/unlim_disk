@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { CustomFile } from "telegram/client/uploads";
 import { addCachedMessages } from "@/lib/messageCache";
+import { getRateLimiter } from "@/lib/rateLimiter";
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
@@ -41,6 +42,11 @@ export async function POST(req: Request) {
 
     const customFile = new CustomFile(file.name, buffer.length, "", buffer);
 
+    // Apply rate limiting before upload
+    const rateLimiter = getRateLimiter();
+    const fileSizeMB = buffer.length / (1024 * 1024);
+    await rateLimiter.waitForToken(fileSizeMB);
+
     // Retry loop for transient Telegram errors (disconnections during bulk transfers)
     let lastError: any;
     let sentMessage: any = null;
@@ -61,6 +67,17 @@ export async function POST(req: Request) {
         return NextResponse.json({ success: true });
       } catch (err: any) {
         lastError = err;
+
+        // Handle FloodWaitError from Telegram
+        if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
+          const waitSeconds = err.seconds || 60;
+          console.warn(`[Upload] FloodWaitError: waiting ${waitSeconds}s before retry`);
+          rateLimiter.applyBackoff(waitSeconds);
+          await sleep(waitSeconds * 1000);
+          // Retry immediately after waiting
+          continue;
+        }
+
         console.warn(`Upload attempt ${attempt}/${MAX_RETRIES} failed for "${file.name}": ${err.message}`);
         if (attempt < MAX_RETRIES) {
           await sleep(RETRY_DELAY_MS * attempt);

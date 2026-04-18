@@ -1,0 +1,98 @@
+import { NextResponse } from "next/server";
+import { getUploadQueue } from "@/lib/uploadQueue";
+import { getUploadWorker } from "@/lib/uploadWorker";
+import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+
+const TEMP_DIR = path.join(process.cwd(), 'data', 'temp-uploads');
+
+export async function POST(req: Request) {
+  try {
+    const formData = await req.formData();
+    const uploadPath = formData.get('path') as string || '/';
+
+    // Ensure temp directory exists
+    if (!fs.existsSync(TEMP_DIR)) {
+      fs.mkdirSync(TEMP_DIR, { recursive: true });
+    }
+
+    const files: Array<{
+      filename: string;
+      path: string;
+      size: number;
+      mimeType: string;
+      tempPath: string;
+    }> = [];
+
+    const batchId = crypto.randomUUID();
+
+    // Process all files from FormData
+    for (const [key, value] of formData.entries()) {
+      if (key.startsWith('file') && value instanceof File) {
+        const file = value as File;
+
+        // Save file temporarily
+        const tempFilename = `${batchId}_${crypto.randomUUID()}_${file.name}`;
+        const tempPath = path.join(TEMP_DIR, tempFilename);
+
+        const buffer = Buffer.from(await file.arrayBuffer());
+        fs.writeFileSync(tempPath, buffer);
+
+        files.push({
+          filename: file.name,
+          path: uploadPath,
+          size: file.size,
+          mimeType: file.type || 'application/octet-stream',
+          tempPath,
+        });
+      }
+    }
+
+    if (files.length === 0) {
+      return NextResponse.json({ error: "No files provided" }, { status: 400 });
+    }
+
+    // Add files to queue
+    const queue = getUploadQueue();
+    const queueItems = files.map(f => ({
+      filename: f.filename,
+      path: f.path,
+      size: f.size,
+      mimeType: f.mimeType,
+      priority: 0,
+    }));
+
+    const ids = queue.addToQueue(queueItems, batchId);
+
+    // Store temp file paths mapping
+    const mappingPath = path.join(TEMP_DIR, `${batchId}_mapping.json`);
+    const mapping: Record<string, string> = {};
+    ids.forEach((id, index) => {
+      mapping[id] = files[index].tempPath;
+    });
+    fs.writeFileSync(mappingPath, JSON.stringify(mapping, null, 2));
+
+    // Ensure worker is running (in development mode)
+    if (process.env.NODE_ENV !== 'production') {
+      const worker = getUploadWorker();
+      const status = worker.getStatus();
+      if (!status.isRunning) {
+        worker.start().catch(err => {
+          console.error('[BulkUpload] Failed to start worker:', err);
+        });
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      batchId,
+      filesAdded: files.length,
+      fileIds: ids,
+    });
+
+  } catch (error: any) {
+    console.error("Error in bulk upload:", error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}

@@ -1,0 +1,177 @@
+import fs from 'fs';
+import path from 'path';
+
+/**
+ * Token Bucket Rate Limiter with adaptive backoff for Telegram API
+ *
+ * Strategy:
+ * - Capacity: 20 tokens (files)
+ * - Refill rate: 1 token every 2 seconds (30 files/minute)
+ * - Dynamic cost: 1 + Math.floor(fileSizeMB / 10)
+ * - Adaptive backoff on FloodWaitError: reduces rate by 50%
+ */
+
+interface RateLimiterState {
+  tokens: number;
+  lastRefill: number;
+  refillRate: number; // tokens per second
+  backoffUntil: number; // timestamp when backoff ends
+}
+
+const DATA_DIR = path.join(process.cwd(), 'data');
+const STATE_FILE = path.join(DATA_DIR, 'rate-limiter-state.json');
+
+const DEFAULT_CAPACITY = 20;
+const DEFAULT_REFILL_RATE = 0.5; // 1 token every 2 seconds
+const MIN_REFILL_RATE = 0.1; // minimum during backoff
+
+class RateLimiter {
+  private state: RateLimiterState;
+  private capacity: number;
+
+  constructor() {
+    this.capacity = DEFAULT_CAPACITY;
+    this.state = this.loadState();
+  }
+
+  private loadState(): RateLimiterState {
+    try {
+      if (fs.existsSync(STATE_FILE)) {
+        const data = fs.readFileSync(STATE_FILE, 'utf-8');
+        const state = JSON.parse(data) as RateLimiterState;
+
+        // Refill tokens based on time elapsed since last refill
+        const now = Date.now();
+        const elapsedSeconds = (now - state.lastRefill) / 1000;
+        const tokensToAdd = elapsedSeconds * state.refillRate;
+        state.tokens = Math.min(this.capacity, state.tokens + tokensToAdd);
+        state.lastRefill = now;
+
+        return state;
+      }
+    } catch (err) {
+      console.warn('Failed to load rate limiter state:', err);
+    }
+
+    return {
+      tokens: this.capacity,
+      lastRefill: Date.now(),
+      refillRate: DEFAULT_REFILL_RATE,
+      backoffUntil: 0,
+    };
+  }
+
+  private saveState(): void {
+    try {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+
+      const tempFile = STATE_FILE + '.tmp';
+      fs.writeFileSync(tempFile, JSON.stringify(this.state, null, 2), 'utf-8');
+      fs.renameSync(tempFile, STATE_FILE);
+    } catch (err) {
+      console.error('Failed to save rate limiter state:', err);
+    }
+  }
+
+  private refillTokens(): void {
+    const now = Date.now();
+    const elapsedSeconds = (now - this.state.lastRefill) / 1000;
+
+    // Check if backoff period has ended
+    if (this.state.backoffUntil > 0 && now >= this.state.backoffUntil) {
+      this.state.refillRate = DEFAULT_REFILL_RATE;
+      this.state.backoffUntil = 0;
+      console.log('[RateLimiter] Backoff ended, restored normal rate');
+    }
+
+    const tokensToAdd = elapsedSeconds * this.state.refillRate;
+    this.state.tokens = Math.min(this.capacity, this.state.tokens + tokensToAdd);
+    this.state.lastRefill = now;
+  }
+
+  /**
+   * Calculate token cost based on file size
+   * Larger files consume more tokens to prevent API overload
+   */
+  private calculateCost(fileSizeMB: number): number {
+    return 1 + Math.floor(fileSizeMB / 10);
+  }
+
+  /**
+   * Wait for available tokens before proceeding
+   * Returns immediately if tokens are available, otherwise waits
+   */
+  async waitForToken(fileSizeMB: number): Promise<void> {
+    const cost = this.calculateCost(fileSizeMB);
+
+    while (true) {
+      this.refillTokens();
+
+      if (this.state.tokens >= cost) {
+        this.state.tokens -= cost;
+        this.saveState();
+        return;
+      }
+
+      // Calculate wait time until enough tokens are available
+      const tokensNeeded = cost - this.state.tokens;
+      const waitMs = (tokensNeeded / this.state.refillRate) * 1000;
+
+      console.log(`[RateLimiter] Waiting ${Math.ceil(waitMs / 1000)}s for ${cost} tokens (file: ${fileSizeMB.toFixed(1)}MB)`);
+
+      await new Promise(resolve => setTimeout(resolve, Math.min(waitMs, 5000)));
+    }
+  }
+
+  /**
+   * Apply backoff when FloodWaitError is received
+   * Reduces refill rate by 50% for the specified duration
+   */
+  applyBackoff(waitSeconds: number): void {
+    const now = Date.now();
+    this.state.refillRate = Math.max(MIN_REFILL_RATE, this.state.refillRate * 0.5);
+    this.state.backoffUntil = now + (waitSeconds * 1000);
+
+    console.log(`[RateLimiter] Applied backoff: rate reduced to ${this.state.refillRate.toFixed(3)} tokens/s for ${waitSeconds}s`);
+
+    this.saveState();
+  }
+
+  /**
+   * Get current rate limiter status
+   */
+  getStatus(): { tokens: number; capacity: number; refillRate: number; inBackoff: boolean } {
+    this.refillTokens();
+    return {
+      tokens: Math.floor(this.state.tokens * 10) / 10,
+      capacity: this.capacity,
+      refillRate: this.state.refillRate,
+      inBackoff: this.state.backoffUntil > Date.now(),
+    };
+  }
+
+  /**
+   * Reset rate limiter to default state (for testing)
+   */
+  reset(): void {
+    this.state = {
+      tokens: this.capacity,
+      lastRefill: Date.now(),
+      refillRate: DEFAULT_REFILL_RATE,
+      backoffUntil: 0,
+    };
+    this.saveState();
+  }
+}
+
+// Singleton instance
+let rateLimiterInstance: RateLimiter | null = null;
+
+export function getRateLimiter(): RateLimiter {
+  if (!rateLimiterInstance) {
+    rateLimiterInstance = new RateLimiter();
+  }
+  return rateLimiterInstance;
+}

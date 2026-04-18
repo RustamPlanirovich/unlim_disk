@@ -1,0 +1,94 @@
+import { NextResponse } from "next/server";
+import { getUploadQueue } from "@/lib/uploadQueue";
+import { getUploadWorker } from "@/lib/uploadWorker";
+import { getRateLimiter } from "@/lib/rateLimiter";
+
+export async function GET(req: Request) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const batchId = searchParams.get('batchId');
+
+    const queue = getUploadQueue();
+    const worker = getUploadWorker();
+    const rateLimiter = getRateLimiter();
+
+    // Get queue statistics
+    const stats = queue.getStats();
+
+    // Get worker status
+    const workerStatus = worker.getStatus();
+
+    // Get rate limiter status
+    const rateLimiterStatus = rateLimiter.getStatus();
+
+    // If batchId is provided, get specific batch items
+    let batchItems = null;
+    if (batchId) {
+      batchItems = queue.getByBatchId(batchId);
+    }
+
+    return NextResponse.json({
+      stats,
+      worker: {
+        isRunning: workerStatus.isRunning,
+        currentFile: workerStatus.currentItem ? {
+          id: workerStatus.currentItem.id,
+          filename: workerStatus.currentItem.filename,
+          size: workerStatus.currentItem.size,
+          status: workerStatus.currentItem.status,
+        } : null,
+      },
+      rateLimiter: {
+        tokens: rateLimiterStatus.tokens,
+        capacity: rateLimiterStatus.capacity,
+        refillRate: rateLimiterStatus.refillRate,
+        inBackoff: rateLimiterStatus.inBackoff,
+      },
+      batchItems: batchItems ? batchItems.map(item => ({
+        id: item.id,
+        filename: item.filename,
+        size: item.size,
+        status: item.status,
+        retryCount: item.retryCount,
+        errorMessage: item.errorMessage,
+        createdAt: item.createdAt,
+        startedAt: item.startedAt,
+        completedAt: item.completedAt,
+      })) : null,
+    });
+
+  } catch (error: any) {
+    console.error("Error getting upload status:", error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json();
+    const { action } = body;
+
+    const queue = getUploadQueue();
+
+    if (action === 'retry-failed') {
+      const retried = queue.retryFailed();
+      return NextResponse.json({ success: true, retried });
+    }
+
+    if (action === 'clear-completed') {
+      const cleared = queue.clearCompleted();
+      return NextResponse.json({ success: true, cleared });
+    }
+
+    if (action === 'cancel' && body.itemId) {
+      const removed = queue.removeItem(body.itemId);
+      return NextResponse.json({ success: removed });
+    }
+
+    return NextResponse.json({ error: "Invalid action" }, { status: 400 });
+
+  } catch (error: any) {
+    console.error("Error in upload status action:", error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
