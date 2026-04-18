@@ -94,7 +94,7 @@ export default function EpubViewerCore({ url, darkMode = false }: EpubViewerProp
           if (!mounted) return;
 
           const currentLocation = renditionInstance.currentLocation();
-          if (currentLocation && currentLocation.start && bookInstance.locations) {
+          if (currentLocation && currentLocation.start && bookInstance.locations && bookInstance.locations.total) {
             try {
               const percentage = bookInstance.locations.percentageFromCfi(currentLocation.start.cfi);
               if (percentage !== undefined && percentage !== null) {
@@ -108,9 +108,11 @@ export default function EpubViewerCore({ url, darkMode = false }: EpubViewerProp
 
         // Generate locations for pagination
         try {
-          await bookInstance.locations.generate(1024);
-          if (mounted && bookInstance.locations && bookInstance.locations.length) {
-            setTotalPages(bookInstance.locations.length);
+          if (bookInstance.locations) {
+            await bookInstance.locations.generate(1024);
+            if (mounted && bookInstance.locations.total) {
+              setTotalPages(bookInstance.locations.total);
+            }
           }
           setLocationsReady(true);
         } catch (err) {
