@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import styles from "./page.module.css";
 import {
   Upload,
-  File,
+  File as FileIcon,
   Folder,
   Trash2,
   FolderPlus,
@@ -301,7 +301,7 @@ export default function Dashboard() {
           const chunkBlob = file.slice(start, end);
 
           const formData = new FormData();
-          const chunkFile = new (File as any)([chunkBlob], `${file.name}.part${chunkIndex}`);
+          const chunkFile = new File([chunkBlob], `${file.name}.part${chunkIndex}`);
           formData.append("file", chunkFile);
           formData.append("path", currentPath);
           
@@ -1420,7 +1420,7 @@ export default function Dashboard() {
                   <iframe src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
                 ) : (
                   <div style={{ textAlign: 'center', color: '#888' }}>
-                    <File size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
+                    <FileIcon size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
                     <p>No preview available for this file type.</p>
                     <a href={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}` : `/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
                   </div>
