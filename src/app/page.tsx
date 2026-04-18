@@ -425,8 +425,64 @@ export default function Dashboard() {
     setIsDragging(false);
     dragCounterRef.current = 0;
 
-    const items = e.dataTransfer?.items;
-    if (!items || items.length === 0) return;
+    const dataTransferItems = e.dataTransfer?.items;
+    if (!dataTransferItems || dataTransferItems.length === 0) return;
+
+    // Check if dropping a folder
+    const firstItem = dataTransferItems[0].webkitGetAsEntry();
+    if (firstItem && firstItem.isDirectory) {
+      let folderName = firstItem.name;
+
+      // Check if folder already exists in current directory
+      const existingFolder = items.find(item =>
+        item.type === 'folder' && item.name === folderName
+      );
+
+      if (existingFolder) {
+        const newName = prompt(
+          `Папка "${folderName}" уже существует. Введите новое имя:`,
+          folderName
+        );
+
+        if (!newName) return; // User cancelled
+        folderName = newName;
+      }
+
+      // Collect files with folder name
+      const allFiles: File[] = [];
+
+      const traverseFileTree = async (item: any, path = ''): Promise<void> => {
+        return new Promise((resolve) => {
+          if (item.isFile) {
+            item.file((file: File) => {
+              const newFile = new File([file], path + file.name, { type: file.type });
+              allFiles.push(newFile);
+              resolve();
+            });
+          } else if (item.isDirectory) {
+            const dirReader = item.createReader();
+            dirReader.readEntries(async (entries: any[]) => {
+              const currentPath = item === firstItem ? folderName + '/' : path + item.name + '/';
+              for (const entry of entries) {
+                await traverseFileTree(entry, currentPath);
+              }
+              resolve();
+            });
+          }
+        });
+      };
+
+      await traverseFileTree(firstItem);
+
+      if (allFiles.length === 0) return;
+
+      const syntheticEvent = {
+        target: { files: allFiles }
+      } as unknown as React.ChangeEvent<HTMLInputElement>;
+
+      await handleFileUpload(syntheticEvent);
+      return;
+    }
 
     // Collect all files from dropped items (including folders)
     const allFiles: File[] = [];
@@ -454,8 +510,8 @@ export default function Dashboard() {
 
     // Process all dropped items
     const promises: Promise<void>[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i].webkitGetAsEntry();
+    for (let i = 0; i < dataTransferItems.length; i++) {
+      const item = dataTransferItems[i].webkitGetAsEntry();
       if (item) {
         promises.push(traverseFileTree(item));
       }
@@ -471,7 +527,7 @@ export default function Dashboard() {
     } as unknown as React.ChangeEvent<HTMLInputElement>;
 
     await handleFileUpload(syntheticEvent);
-  }, [handleFileUpload]);
+  }, [handleFileUpload, items]);
 
   // Register global drag-and-drop event listeners
   useEffect(() => {

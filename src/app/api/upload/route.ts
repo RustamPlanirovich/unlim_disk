@@ -21,15 +21,29 @@ export async function POST(req: Request) {
     if (!file || !groupId) {
       return NextResponse.json({ error: "No file or group ID provided" }, { status: 400 });
     }
-    
+
     const chunkMetadataStr = formData.get('chunkMetadata') as string | null;
-    
+
+    // Extract folder path and filename from file.name (handles drag-and-drop folders)
+    let finalPath = path;
+    let finalFilename = file.name;
+
+    if (file.name.includes('/')) {
+      const parts = file.name.split('/');
+      finalFilename = parts.pop() || file.name;
+      const folderPath = parts.join('/');
+      finalPath = path === '/' ? `/${folderPath}` : `${path}/${folderPath}`;
+    }
+
     // Prepare metadata
     let metadataStr = "";
     if (chunkMetadataStr) {
-      metadataStr = chunkMetadataStr;
+      const chunkMeta = JSON.parse(chunkMetadataStr);
+      chunkMeta.filename = finalFilename;
+      chunkMeta.path = finalPath;
+      metadataStr = JSON.stringify(chunkMeta);
     } else {
-      metadataStr = JSON.stringify({ filename: file.name, path });
+      metadataStr = JSON.stringify({ filename: finalFilename, path: finalPath });
     }
     
     const buffer = Buffer.from(await file.arrayBuffer());
