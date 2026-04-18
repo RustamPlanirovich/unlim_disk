@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/messageCache";
+import { validatePath, validateFilename, ValidationError } from "@/lib/validation";
 
 export async function POST(req: Request) {
   try {
@@ -14,6 +15,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
+    const validatedFilename = validateFilename(filename);
+    const validatedPath = validatePath(newPath);
+
     const client = await getTelegramClient();
 
     const messages = await client.getMessages(groupId, { ids: idsToMove });
@@ -23,16 +27,16 @@ export async function POST(req: Request) {
       try {
         if (msg.message) parsed = JSON.parse(msg.message);
       } catch (e) {
-        parsed = { filename };
+        parsed = { filename: validatedFilename };
       }
-      
-      parsed.path = newPath;
-      // Only set filename if it's not a chunk, or if you want to alter the chunk's filename too. 
+
+      parsed.path = validatedPath;
+      // Only set filename if it's not a chunk, or if you want to alter the chunk's filename too.
       // Actually we just retain filename. If it's a chunk, its `originalFilename` might be the one we want to edit.
       if (parsed.uploadId) {
-         parsed.originalFilename = filename;
+         parsed.originalFilename = validatedFilename;
       } else {
-         parsed.filename = filename;
+         parsed.filename = validatedFilename;
       }
 
       await client.invoke(
@@ -46,8 +50,12 @@ export async function POST(req: Request) {
 
     invalidateMessageCache();
     return NextResponse.json({ success: true });
-  } catch (error: any) {
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("Error moving file:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

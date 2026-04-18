@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/messageCache";
+import { validateFolderName, validatePath, ValidationError } from "@/lib/validation";
 
 export async function POST(req: Request) {
   try {
@@ -12,9 +13,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
+    const validatedName = validateFolderName(name);
+    const validatedPath = validatePath(path);
+
     const client = await getTelegramClient();
 
-    const metadata = JSON.stringify({ type: "folder", name, path });
+    const metadata = JSON.stringify({ type: "folder", name: validatedName, path: validatedPath });
 
     // Send a regular text message to act as a folder
     await client.invoke(
@@ -25,9 +29,13 @@ export async function POST(req: Request) {
     );
 
     invalidateMessageCache();
-    return NextResponse.json({ success: true, folder: { name, path } });
-  } catch (error: any) {
+    return NextResponse.json({ success: true, folder: { name: validatedName, path: validatedPath } });
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("Error creating folder:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

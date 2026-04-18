@@ -281,9 +281,10 @@ export default function Dashboard() {
           const start = chunkIndex * CHUNK_SIZE;
           const end = Math.min(start + CHUNK_SIZE, file.size);
           const chunkBlob = file.slice(start, end);
-          
+
           const formData = new FormData();
-          formData.append("file", new File([chunkBlob], `${file.name}.part${chunkIndex}`));
+          const chunkFile = new (File as any)([chunkBlob], `${file.name}.part${chunkIndex}`);
+          formData.append("file", chunkFile);
           formData.append("path", currentPath);
           
           const chunkMetadata = {

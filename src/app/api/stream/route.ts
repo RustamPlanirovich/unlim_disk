@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
+import { ValidationError } from "@/lib/validation";
 
 export async function GET(req: Request) {
   try {
@@ -63,12 +64,13 @@ export async function GET(req: Request) {
         try {
           for (const msg of orderedMessages) {
             if (!msg.media) continue;
-            for await (const chunk of client.iterDownload({ file: msg.media })) {
+            for await (const chunk of client.iterDownload({ file: msg.media } as any)) {
               controller.enqueue(chunk);
             }
           }
           controller.close();
         } catch (e) {
+          console.error("Stream error:", e);
           controller.error(e);
         }
       }
@@ -76,15 +78,16 @@ export async function GET(req: Request) {
 
     const headers: Record<string, string> = {
       'Content-Type': mimeType,
-      'Content-Disposition': isDownload ? `attachment; filename="${encodeURIComponent(filename)}"` : `inline`,
+      'Content-Disposition': isDownload ? `attachment; filename*=UTF-8''${encodeURIComponent(filename)}` : `inline`,
       'Cache-Control': 'public, max-age=86400',
     };
     if (totalSize > 0) headers['Content-Length'] = totalSize.toString();
 
     return new Response(stream, { headers });
 
-  } catch (error: any) {
+  } catch (error) {
     console.error("Stream Error:", error);
-    return new Response(error.message, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    return new Response(message, { status: 500 });
   }
 }

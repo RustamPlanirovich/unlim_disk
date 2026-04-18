@@ -1,0 +1,162 @@
+const MAX_FILENAME_LENGTH = 255;
+const MAX_PATH_LENGTH = 4096;
+const MAX_DESCRIPTION_LENGTH = 5000;
+const MIN_YEAR = 1900;
+const MAX_YEAR = 2100;
+const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2GB
+
+export class ValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ValidationError';
+  }
+}
+
+export function validatePath(path: string): string {
+  if (!path) {
+    throw new ValidationError('Path is required');
+  }
+
+  if (!path.startsWith('/')) {
+    throw new ValidationError('Path must start with /');
+  }
+
+  if (path.length > MAX_PATH_LENGTH) {
+    throw new ValidationError(`Path exceeds maximum length of ${MAX_PATH_LENGTH}`);
+  }
+
+  if (path.includes('..')) {
+    throw new ValidationError('Path traversal detected');
+  }
+
+  if (/[<>:"|?*\x00-\x1f]/.test(path)) {
+    throw new ValidationError('Path contains invalid characters');
+  }
+
+  const normalized = path.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
+  return normalized;
+}
+
+export function validateFilename(filename: string): string {
+  if (!filename || filename.trim().length === 0) {
+    throw new ValidationError('Filename is required');
+  }
+
+  const trimmed = filename.trim();
+
+  if (trimmed.length > MAX_FILENAME_LENGTH) {
+    throw new ValidationError(`Filename exceeds maximum length of ${MAX_FILENAME_LENGTH}`);
+  }
+
+  if (/[<>:"|?*\x00-\x1f]/.test(trimmed)) {
+    throw new ValidationError('Filename contains invalid characters');
+  }
+
+  if (trimmed === '.' || trimmed === '..') {
+    throw new ValidationError('Invalid filename');
+  }
+
+  if (trimmed.includes('/') || trimmed.includes('\\')) {
+    throw new ValidationError('Filename cannot contain path separators');
+  }
+
+  return trimmed;
+}
+
+export function validateFolderName(name: string): string {
+  if (!name || name.trim().length === 0) {
+    throw new ValidationError('Folder name is required');
+  }
+
+  const trimmed = name.trim();
+
+  if (trimmed.length > MAX_FILENAME_LENGTH) {
+    throw new ValidationError(`Folder name exceeds maximum length of ${MAX_FILENAME_LENGTH}`);
+  }
+
+  if (/[<>:"|?*\x00-\x1f/\\]/.test(trimmed)) {
+    throw new ValidationError('Folder name contains invalid characters');
+  }
+
+  if (trimmed === '.' || trimmed === '..') {
+    throw new ValidationError('Invalid folder name');
+  }
+
+  return trimmed;
+}
+
+export function validateMetadata(metadata: {
+  filename?: string;
+  description?: string;
+  author?: string;
+  year?: number | string;
+  coverUrl?: string;
+}): void {
+  if (metadata.filename !== undefined) {
+    validateFilename(metadata.filename);
+  }
+
+  if (metadata.description !== undefined && typeof metadata.description === 'string') {
+    if (metadata.description.length > MAX_DESCRIPTION_LENGTH) {
+      throw new ValidationError(`Description exceeds maximum length of ${MAX_DESCRIPTION_LENGTH}`);
+    }
+  }
+
+  if (metadata.author !== undefined && typeof metadata.author === 'string') {
+    if (metadata.author.length > 500) {
+      throw new ValidationError('Author name exceeds maximum length of 500');
+    }
+  }
+
+  if (metadata.year !== undefined) {
+    const year = typeof metadata.year === 'string' ? parseInt(metadata.year, 10) : metadata.year;
+    if (isNaN(year) || year < MIN_YEAR || year > MAX_YEAR) {
+      throw new ValidationError(`Year must be between ${MIN_YEAR} and ${MAX_YEAR}`);
+    }
+  }
+
+  if (metadata.coverUrl !== undefined && typeof metadata.coverUrl === 'string') {
+    if (metadata.coverUrl.length > 2048) {
+      throw new ValidationError('Cover URL exceeds maximum length of 2048');
+    }
+    try {
+      new URL(metadata.coverUrl);
+    } catch {
+      throw new ValidationError('Invalid cover URL format');
+    }
+  }
+}
+
+export function validateFileSize(size: number): void {
+  if (size < 0) {
+    throw new ValidationError('File size cannot be negative');
+  }
+
+  if (size > MAX_FILE_SIZE) {
+    throw new ValidationError(`File size exceeds maximum of ${MAX_FILE_SIZE / (1024 * 1024 * 1024)}GB`);
+  }
+}
+
+export function validateSearchQuery(query: string): string {
+  if (!query) return '';
+
+  if (query.length > 500) {
+    throw new ValidationError('Search query too long');
+  }
+
+  return query.trim();
+}
+
+export function sanitizeMetadata(metadata: Record<string, any>): Record<string, any> {
+  const allowed = ['type', 'filename', 'name', 'path', 'description', 'author', 'year', 'coverUrl', 'category', 'uploadId', 'originalFilename', 'originalSize', 'mimeType', 'chunkIndex', 'totalChunks'];
+
+  const sanitized: Record<string, any> = {};
+
+  for (const key of allowed) {
+    if (key in metadata) {
+      sanitized[key] = metadata[key];
+    }
+  }
+
+  return sanitized;
+}

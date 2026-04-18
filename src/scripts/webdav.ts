@@ -320,7 +320,7 @@ const server = http.createServer(async (req, res) => {
               const upRes = await fetch(`${API_BASE}/upload`, {
                 method: 'POST',
                 headers: { 'Content-Type': contentType },
-                body: multipartBody,
+                body: multipartBody as any,
               });
 
               if (upRes.ok) {

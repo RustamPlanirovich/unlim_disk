@@ -5,8 +5,16 @@
  * The cache is shared across all API routes within the same Node.js process.
  */
 
+interface TelegramMessage {
+  id: number;
+  message?: string;
+  media?: unknown;
+  date: number;
+  [key: string]: unknown;
+}
+
 interface MessageCache {
-  messages: any[];
+  messages: TelegramMessage[];
   totalCount: number;
   timestamp: number;
 }
@@ -20,7 +28,7 @@ export function getCachedMessages(): MessageCache | null {
   return messageCache;
 }
 
-export function setCachedMessages(messages: any[], totalCount: number): void {
+export function setCachedMessages(messages: TelegramMessage[], totalCount: number): void {
   messageCache = { messages, totalCount, timestamp: Date.now() };
 }
 
@@ -32,7 +40,7 @@ export function invalidateMessageCache(): void {
  * Update specific messages in cache by their IDs
  * This allows incremental updates without refetching all messages
  */
-export function updateCachedMessages(updatedMessages: any[]): void {
+export function updateCachedMessages(updatedMessages: TelegramMessage[]): void {
   if (!messageCache) return;
 
   const updatedIds = new Set(updatedMessages.map(m => m.id));
@@ -53,7 +61,7 @@ export function updateCachedMessages(updatedMessages: any[]): void {
  * Add new messages to the cache (for uploads)
  * New messages are prepended since Telegram returns newest first
  */
-export function addCachedMessages(newMessages: any[]): void {
+export function addCachedMessages(newMessages: TelegramMessage[]): void {
   if (!messageCache) return;
 
   // Prepend new messages (newest first in Telegram)

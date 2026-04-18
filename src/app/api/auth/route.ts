@@ -37,9 +37,9 @@ export async function POST(req: Request) {
         })
       );
 
-      return NextResponse.json({ 
-        phoneCodeHash: result.phoneCodeHash, 
-        tempSession: client.session.save() 
+      return NextResponse.json({
+        phoneCodeHash: (result as any).phoneCodeHash,
+        tempSession: client.session.save()
       });
     }
 
@@ -83,17 +83,19 @@ export async function POST(req: Request) {
             onError: (e: Error) => { throw e; }
           }
         );
-        
-        const sessionString = client.session.save() || tempSession;
+
+        const sessionString = client.session.save() as unknown as string;
         return NextResponse.json({ finalSession: sessionString });
-      } catch (err: any) {
-        return NextResponse.json({ error: err.message }, { status: 500 });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unknown error';
+        return NextResponse.json({ error: message }, { status: 500 });
       }
     }
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Auth Error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

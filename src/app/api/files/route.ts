@@ -2,12 +2,13 @@ import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { Api } from "telegram";
 import { getCachedMessages, setCachedMessages } from "@/lib/messageCache";
+import { validatePath, validateSearchQuery, ValidationError } from "@/lib/validation";
 
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
-    const targetPath = searchParams.get('path') || '/';
-    const searchQuery = searchParams.get('search')?.toLowerCase() || '';
+    const targetPath = validatePath(searchParams.get('path') || '/');
+    const searchQuery = validateSearchQuery(searchParams.get('search') || '').toLowerCase();
     const bustCache = searchParams.get('bust') === 'true';
     
     const groupId = process.env.TELEGRAM_GROUP_ID;
@@ -215,8 +216,12 @@ export async function GET(req: Request) {
     const totalSize = items.filter((item: any) => item.type === 'file').reduce((sum: number, item: any) => sum + (item.size || 0), 0);
 
     return NextResponse.json({ items: activeItems, totalCount, totalSize, allPaths });
-  } catch (error: any) {
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("Error fetching files:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    const message = error instanceof Error ? error.message : 'Unknown error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

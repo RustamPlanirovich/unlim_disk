@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import ePub from 'epubjs';
+import type { TocItem } from '@/types';
 
 interface EpubViewerProps {
   url: string;
@@ -17,7 +18,7 @@ export default function EpubViewer({ url, darkMode = false }: EpubViewerProps) {
   const [currentPage, setCurrentPage] = useState(1);
   const [fontSize, setFontSize] = useState(100);
   const [theme, setTheme] = useState<'light' | 'sepia' | 'dark'>('light');
-  const [toc, setToc] = useState<Array<{ href: string; label: string }>>([]);
+  const [toc, setToc] = useState<TocItem[]>([]);
   const [showToc, setShowToc] = useState(false);
 
   useEffect(() => {
@@ -35,40 +36,45 @@ export default function EpubViewer({ url, darkMode = false }: EpubViewerProps) {
     });
 
     // Get TOC once book is ready
-    newBook.loaded.navigation.then((toc: any) => {
-      if (toc && toc.toc) {
-        setToc(toc.toc.slice(0, 50)); // Limit to first 50 items
+    newBook.loaded.navigation.then((nav: any) => {
+      if (nav && nav.toc) {
+        setToc(nav.toc.slice(0, 50));
       }
+    }).catch((err: Error) => {
+      console.error('Failed to load TOC:', err);
     });
 
     // Get location changes
-    newRendition.on('relocated', (loc: any) => {
-      setLocation(loc.start?.cfi);
-      // Estimate page number
-      newBook.locations.load(newBook.locations.generate(1024));
-      const currentLoc = newRendition.currentLocation();
-      if (currentLoc && currentLoc.start) {
-        const location_str = newBook.locations.percentageFromCfi(currentLoc.start);
-        if (location_str) {
-          setCurrentPage(Math.floor(location_str * 100) + 1);
+    const handleRelocated = (loc: any) => {
+      setLocation(loc.start?.cfi || null);
+      const currentLoc = newRendition.currentLocation?.() as any;
+      if (currentLoc && currentLoc.start && newBook.locations) {
+        const percentage = newBook.locations.percentageFromCfi?.(currentLoc.start.cfi);
+        if (percentage !== undefined) {
+          setCurrentPage(Math.floor(percentage * 100) + 1);
         }
       }
-    });
+    };
+
+    newRendition.on('relocated', handleRelocated);
 
     // Get total pages estimate
     newBook.ready.then(() => {
-      newBook.locations.generate(1024).then(() => {
-        const locations = newBook.locations;
-        if (locations.length) {
-          setTotalPages(locations.length);
-        }
-      });
+      return newBook.locations.generate(1024);
+    }).then(() => {
+      const locations = newBook.locations;
+      if (locations && locations.length) {
+        setTotalPages(locations.length);
+      }
+    }).catch((err: Error) => {
+      console.error('Failed to generate locations:', err);
     });
 
     newRendition.display();
     setRendition(newRendition);
 
     return () => {
+      newRendition.off('relocated', handleRelocated);
       newBook.destroy();
     };
   }, [url]);
