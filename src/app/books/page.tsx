@@ -236,7 +236,7 @@ export default function LibraryPage() {
     }
 
     // Refresh books to show updated paths and metadata
-    await fetchBooks(true);
+    await fetchBooks();
   };
 
   // Check if file is a book
@@ -443,8 +443,8 @@ export default function LibraryPage() {
 
     setUploadProgress(null);
     setUploading(false);
-    await fetchBooks(true);
-    
+    await fetchBooks();
+
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -538,7 +538,7 @@ export default function LibraryPage() {
         }),
       });
       setBookDetail(null);
-      await fetchBooks(true);
+      await fetchBooks();
     } catch (e) {
       console.error("Metadata save failed", e);
     }

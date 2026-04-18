@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram";
 import { CustomFile } from "telegram/client/uploads";
-import { invalidateMessageCache } from "@/lib/messageCache";
+import { addCachedMessages } from "@/lib/messageCache";
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
@@ -43,15 +43,21 @@ export async function POST(req: Request) {
 
     // Retry loop for transient Telegram errors (disconnections during bulk transfers)
     let lastError: any;
+    let sentMessage: any = null;
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       try {
         const client = await getTelegramClient();
-        await client.sendFile(groupId, {
+        sentMessage = await client.sendFile(groupId, {
           file: customFile,
           caption: metadataStr,
           forceDocument: true,
         });
-        invalidateMessageCache();
+
+        // Add the new message to cache instead of invalidating
+        if (sentMessage) {
+          addCachedMessages([sentMessage]);
+        }
+
         return NextResponse.json({ success: true });
       } catch (err: any) {
         lastError = err;
