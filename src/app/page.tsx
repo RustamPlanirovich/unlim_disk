@@ -40,7 +40,6 @@ import {
   Menu
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
-import BulkUploadModal from "@/components/BulkUploadModal";
 
 const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
   return new Promise<void>((resolve, reject) => {
@@ -128,9 +127,6 @@ export default function Dashboard() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Bulk Upload Modal State
-  const [bulkUploadModalOpen, setBulkUploadModalOpen] = useState(false);
-  
   // Forms
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
   
@@ -704,13 +700,6 @@ export default function Dashboard() {
             <button className={styles.newFolderBtn} onClick={handleCreateFolder}>
               <FolderPlus size={18} /> New Folder
             </button>
-            <button
-              className={styles.newFolderBtn}
-              onClick={() => setBulkUploadModalOpen(true)}
-              style={{ marginRight: '8px' }}
-            >
-              <Upload size={18} /> Bulk Upload
-            </button>
             <input
               type="file"
               multiple
@@ -1066,15 +1055,6 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Bulk Upload Modal */}
-      <BulkUploadModal
-        isOpen={bulkUploadModalOpen}
-        onClose={() => setBulkUploadModalOpen(false)}
-        currentPath={currentPath}
-        onUploadComplete={() => {
-          fetchFiles();
-        }}
-      />
     </div>
   );
 }
