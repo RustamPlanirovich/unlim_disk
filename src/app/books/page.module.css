@@ -309,6 +309,19 @@
   color: rgba(255,255,255,0.4);
 }
 
+/* Hide mobile menu buttons on desktop */
+.hamburgerBtn {
+  display: none;
+}
+
+.mobileCloseBtn {
+  display: none;
+}
+
+.mobileMenuOverlay {
+  display: none;
+}
+
 .headerActions {
   display: flex;
   align-items: center;
@@ -1183,6 +1196,23 @@ textarea.inputField {
   font-size: 1.1rem;
 }
 
+/* Category Modal for Mobile */
+.categoryModalOverlay {
+  display: none;
+}
+
+.categoryModal {
+  display: none;
+}
+
+.categoryModalHeader {
+  display: none;
+}
+
+.categoryModalList {
+  display: none;
+}
+
 /* Responsive: Tablet */
 @media (max-width: 1024px) {
   .sidebar {
@@ -1346,15 +1376,82 @@ textarea.inputField {
     width: 280px;
   }
 
-  /* Hide category sidebar on mobile, show as overlay instead */
+  /* Hide category sidebar on mobile by default */
   .categorySidebar {
-    position: absolute;
+    display: none;
+  }
+
+  /* Show category modal on mobile */
+  .categoryModalOverlay {
+    display: flex;
+    position: fixed;
     top: 0;
     left: 0;
-    height: 100%;
-    width: 280px;
-    z-index: 50;
-    box-shadow: 4px 0 16px rgba(0, 0, 0, 0.5);
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    z-index: 101;
+    animation: fadeIn 0.2s ease-out;
+    align-items: flex-end;
+  }
+
+  .categoryModal {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-height: 70vh;
+    background: rgba(20, 25, 40, 0.95);
+    backdrop-filter: blur(40px);
+    -webkit-backdrop-filter: blur(40px);
+    border-radius: 20px 20px 0 0;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-bottom: none;
+    box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.5);
+    animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    overflow: hidden;
+  }
+
+  .categoryModalHeader {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 20px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(0, 0, 0, 0.2);
+  }
+
+  .categoryModalHeader h3 {
+    flex: 1;
+    font-size: 1.2rem;
+    font-weight: 600;
+    margin: 0;
+  }
+
+  .categoryModalList {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  @keyframes slideUp {
+    from {
+      opacity: 0;
+      transform: translateY(100%);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* Show categories button on mobile */
+  .showCategoriesBtn {
+    display: flex !important;
   }
 
   .main {

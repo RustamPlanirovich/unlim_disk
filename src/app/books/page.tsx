@@ -648,15 +648,62 @@ export default function LibraryPage() {
         </div>
       </div>
 
+      {/* Category Modal for Mobile */}
+      {showCategories && (
+        <div className={styles.categoryModalOverlay} onClick={() => setShowCategories(false)}>
+          <div className={styles.categoryModal} onClick={e => e.stopPropagation()}>
+            <div className={styles.categoryModalHeader}>
+              <FolderOpen size={18} />
+              <h3>Categories</h3>
+              <button
+                className={styles.closeBtn}
+                onClick={() => setShowCategories(false)}
+              >
+                <X size={24} />
+              </button>
+            </div>
+
+            <div className={styles.categoryModalList}>
+              {CATEGORIES.map(cat => {
+                const count = cat.id === 'all'
+                  ? books.length
+                  : cat.id === 'uncategorized'
+                    ? books.filter(b => !b.category || b.category === 'uncategorized').length
+                    : books.filter(b => b.category === cat.id).length;
+
+                if (count === 0 && cat.id !== 'all') return null;
+
+                return (
+                  <button
+                    key={cat.id}
+                    className={`${styles.categoryItem} ${selectedCategory === cat.id ? styles.categoryActive : ''}`}
+                    onClick={() => {
+                      setSelectedCategory(cat.id);
+                      setShowCategories(false);
+                    }}
+                  >
+                    <span className={styles.categoryIcon}>{cat.icon}</span>
+                    <span className={styles.categoryName}>{cat.name}</span>
+                    <span className={styles.categoryCount} style={{ backgroundColor: cat.color }}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ''}`}>
-        {/* Category Sidebar */}
+        {/* Category Sidebar - Desktop Only */}
         {!sidebarCollapsed && showCategories && (
           <div className={styles.categorySidebar}>
             <div className={styles.categoryHeader}>
               <FolderOpen size={18} />
               <h3>Categories</h3>
-              <button 
+              <button
                 className={styles.toggleCategoriesBtn}
                 onClick={() => setShowCategories(false)}
                 title="Hide categories"
@@ -664,7 +711,7 @@ export default function LibraryPage() {
                 −
               </button>
             </div>
-            
+
             <div className={styles.categoryList}>
               {CATEGORIES.map(cat => {
                 const count = cat.id === 'all'

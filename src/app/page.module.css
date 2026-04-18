@@ -192,6 +192,19 @@
   color: rgba(255,255,255,0.4);
 }
 
+/* Hide mobile menu buttons on desktop */
+.hamburgerBtn {
+  display: none;
+}
+
+.mobileCloseBtn {
+  display: none;
+}
+
+.mobileMenuOverlay {
+  display: none;
+}
+
 .headerActions {
   display: flex;
   align-items: center;
