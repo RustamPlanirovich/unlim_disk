@@ -104,14 +104,10 @@ export async function GET(req: Request) {
     };
     if (totalSize > 0) headers['Content-Length'] = totalSize.toString();
 
-    console.log('[Stream API] Sending response with headers:', headers);
     return new Response(stream, { headers });
 
   } catch (error) {
     console.error("[Stream API] Error:", error);
-    if (error instanceof Error) {
-      console.error("[Stream API] Error stack:", error.stack);
-    }
     const message = error instanceof Error ? error.message : 'Unknown error';
     return new Response(JSON.stringify({ error: message }), {
       status: 500,
