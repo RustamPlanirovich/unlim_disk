@@ -403,18 +403,55 @@ export default function Dashboard() {
   const handleDrop = useCallback(async (e: DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    
+
     setIsDragging(false);
     dragCounterRef.current = 0;
 
-    const files = e.dataTransfer?.files;
-    if (!files || files.length === 0) return;
+    const items = e.dataTransfer?.items;
+    if (!items || items.length === 0) return;
 
-    // Reuse the existing handleFileUpload logic by creating a synthetic event
+    // Collect all files from dropped items (including folders)
+    const allFiles: File[] = [];
+
+    const traverseFileTree = async (item: any, path = ''): Promise<void> => {
+      return new Promise((resolve) => {
+        if (item.isFile) {
+          item.file((file: File) => {
+            // Create a new File object with the full path
+            const newFile = new File([file], path + file.name, { type: file.type });
+            allFiles.push(newFile);
+            resolve();
+          });
+        } else if (item.isDirectory) {
+          const dirReader = item.createReader();
+          dirReader.readEntries(async (entries: any[]) => {
+            for (const entry of entries) {
+              await traverseFileTree(entry, path + item.name + '/');
+            }
+            resolve();
+          });
+        }
+      });
+    };
+
+    // Process all dropped items
+    const promises: Promise<void>[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i].webkitGetAsEntry();
+      if (item) {
+        promises.push(traverseFileTree(item));
+      }
+    }
+
+    await Promise.all(promises);
+
+    if (allFiles.length === 0) return;
+
+    // Create a synthetic event with collected files
     const syntheticEvent = {
-      target: { files }
+      target: { files: allFiles }
     } as unknown as React.ChangeEvent<HTMLInputElement>;
-    
+
     await handleFileUpload(syntheticEvent);
   }, [handleFileUpload]);
 
