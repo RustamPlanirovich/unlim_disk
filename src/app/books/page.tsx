@@ -14,7 +14,6 @@ import {
   Info,
   X,
   Edit2,
-  FileText,
   FileArchive,
   HardDrive,
   ChevronLeft,
@@ -30,6 +29,7 @@ import {
   Menu
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
+import PdfCover from "@/components/PdfCover";
 
 const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
   return new Promise<void>((resolve, reject) => {
@@ -593,9 +593,20 @@ export default function LibraryPage() {
     if (book.coverUrl) {
       return <img src={book.coverUrl} className={styles.bookCover} alt="Cover" />;
     }
-    
-    if (book.mimeType === 'application/epub+zip') return <BookOpen size={48} />;
-    if (book.mimeType === 'application/pdf') return <FileText size={48} />;
+
+    // If no coverUrl, try to extract cover from file
+    if (book.mimeType === 'application/epub+zip') {
+      return <img src={`/api/extract-cover?id=${book.id}`} className={styles.bookCover} alt="Cover" onError={(e) => {
+        // Fallback to icon if extraction fails
+        e.currentTarget.style.display = 'none';
+        e.currentTarget.parentElement!.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>';
+      }} />;
+    }
+    if (book.mimeType === 'application/pdf') {
+      return <PdfCover url={`/api/extract-cover?id=${book.id}`} className={styles.bookCover} onError={() => {
+        // Fallback handled by PdfCover component
+      }} />;
+    }
     return <BookMarked size={48} />;
   };
 
@@ -995,6 +1006,24 @@ export default function LibraryPage() {
               <div className={styles.bookDetailCover}>
                 {bookDetail.coverUrl ? (
                   <img src={bookDetail.coverUrl} alt="Cover" />
+                ) : bookDetail.mimeType === 'application/epub+zip' ? (
+                  <img src={`/api/extract-cover?id=${bookDetail.id}`} alt="Cover" onError={(e) => {
+                    const placeholder = document.createElement('div');
+                    placeholder.className = styles.bookCoverPlaceholder;
+                    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                    icon.setAttribute('width', '48');
+                    icon.setAttribute('height', '48');
+                    icon.setAttribute('viewBox', '0 0 24 24');
+                    icon.setAttribute('fill', 'none');
+                    icon.setAttribute('stroke', 'currentColor');
+                    icon.innerHTML = '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>';
+                    placeholder.appendChild(icon);
+                    e.currentTarget.parentElement!.replaceChild(placeholder, e.currentTarget);
+                  }} />
+                ) : bookDetail.mimeType === 'application/pdf' ? (
+                  <PdfCover url={`/api/extract-cover?id=${bookDetail.id}`} onError={() => {
+                    // Fallback handled by component
+                  }} />
                 ) : (
                   <div className={styles.bookCoverPlaceholder}>
                     {getBookCover(bookDetail)}
