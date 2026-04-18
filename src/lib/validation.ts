@@ -108,14 +108,14 @@ export function validateMetadata(metadata: {
     }
   }
 
-  if (metadata.year !== undefined) {
+  if (metadata.year !== undefined && metadata.year !== '') {
     const year = typeof metadata.year === 'string' ? parseInt(metadata.year, 10) : metadata.year;
     if (isNaN(year) || year < MIN_YEAR || year > MAX_YEAR) {
       throw new ValidationError(`Year must be between ${MIN_YEAR} and ${MAX_YEAR}`);
     }
   }
 
-  if (metadata.coverUrl !== undefined && typeof metadata.coverUrl === 'string') {
+  if (metadata.coverUrl !== undefined && typeof metadata.coverUrl === 'string' && metadata.coverUrl !== '') {
     if (metadata.coverUrl.length > 2048) {
       throw new ValidationError('Cover URL exceeds maximum length of 2048');
     }
