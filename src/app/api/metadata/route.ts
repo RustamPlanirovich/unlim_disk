@@ -24,20 +24,38 @@ export async function POST(req: Request) {
         if (msg.message) parsed = JSON.parse(msg.message);
       } catch (e) {}
 
+      // Check if metadata actually changed
+      const originalMessage = JSON.stringify(parsed);
+      
       // If it's a chunk, "filename" in the form is actually the "originalFilename"
       if (parsed.uploadId && metadata.filename) {
          metadata.originalFilename = metadata.filename;
       }
 
       Object.assign(parsed, metadata);
+      const newMessage = JSON.stringify(parsed);
 
-      await client.invoke(
-        new Api.messages.EditMessage({
-          peer: groupId,
-          id: msg.id,
-          message: JSON.stringify(parsed),
-        })
-      );
+      // Skip if nothing changed
+      if (originalMessage === newMessage) {
+        continue;
+      }
+
+      try {
+        await client.invoke(
+          new Api.messages.EditMessage({
+            peer: groupId,
+            id: msg.id,
+            message: newMessage,
+          })
+        );
+      } catch (editError: any) {
+        // Ignore MESSAGE_NOT_MODIFIED errors (happens when content is the same)
+        if (editError.errorMessage?.includes('MESSAGE_NOT_MODIFIED')) {
+          console.log(`Message ${msg.id} not modified, skipping`);
+        } else {
+          throw editError;
+        }
+      }
     }
 
     invalidateMessageCache();

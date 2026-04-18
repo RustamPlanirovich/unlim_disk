@@ -129,9 +129,7 @@ export default function LibraryPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [showCategories, setShowCategories] = useState(true);
-  const [categoryMap, setCategoryMap] = useState<Record<number, string>>({});
   const [coverSize, setCoverSize] = useState<'small' | 'medium' | 'large'>('medium');
-  const [categoryFolders, setCategoryFolders] = useState<Record<string, boolean>>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   
   // Modals
@@ -145,105 +143,99 @@ export default function LibraryPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Load category map from localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem('bookCategories');
-    if (saved) {
-      try {
-        setCategoryMap(JSON.parse(saved));
-      } catch (e) {
-        console.error('Failed to load category map', e);
-      }
-    }
-    
-    // Load category folders tracking
-    const savedFolders = localStorage.getItem('categoryFolders');
-    if (savedFolders) {
-      try {
-        setCategoryFolders(JSON.parse(savedFolders));
-      } catch (e) {
-        console.error('Failed to load category folders', e);
-      }
-    }
-  }, []);
-
-  // Save category map to localStorage
-  const saveCategoryMap = (newMap: Record<number, string>) => {
-    setCategoryMap(newMap);
-    localStorage.setItem('bookCategories', JSON.stringify(newMap));
-  };
-
-  // Save category folders tracking
-  const saveCategoryFolders = (newFolders: Record<string, boolean>) => {
-    setCategoryFolders(newFolders);
-    localStorage.setItem('categoryFolders', JSON.stringify(newFolders));
-  };
-
-  // Assign category to a book and create folder if needed
+  // Assign category to a book and save to Telegram metadata
   const assignCategory = async (bookId: number, category: string) => {
-    // Check if this is the first book in this category
-    const booksInCategory = Object.entries(categoryMap).filter(
-      ([id, cat]) => cat === category
-    ).length;
-    
-    const isFirstInCategory = !categoryFolders[category] && booksInCategory === 0;
-    
-    // Create folder if this is the first book
-    if (isFirstInCategory && category !== 'uncategorized') {
+    // Find the book
+    const book = books.find(b => b.id === bookId);
+    if (!book) return;
+
+    // Determine target path and folder name
+    const categoryName = CATEGORIES.find(c => c.id === category)?.name;
+    const targetPath = category !== 'uncategorized' && categoryName
+      ? `/${categoryName}`
+      : '/';
+
+    // Step 1: Create folder if it doesn't exist (check by fetching files API)
+    if (category !== 'uncategorized' && categoryName) {
       try {
-        const categoryInfo = CATEGORIES.find(c => c.id === category);
-        if (categoryInfo) {
-          // Create folder at root with category name
+        // Check if folder already exists by trying to fetch it
+        const checkRes = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}`);
+        const checkData = await checkRes.json();
+
+        // If folder doesn't exist (no items or error), create it
+        if (!checkData.items || checkData.items.length === 0) {
           await fetch("/api/create-folder", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ 
-              name: categoryInfo.name, 
-              path: "/" 
+            body: JSON.stringify({
+              name: categoryName,
+              path: "/"
             }),
           });
-          
-          // Mark folder as created
-          const newFolders = { ...categoryFolders, [category]: true };
-          saveCategoryFolders(newFolders);
-          
-          // Wait a moment for Telegram to process
-          await new Promise(resolve => setTimeout(resolve, 1000));
+
+          // Wait for Telegram to process
+          await new Promise(resolve => setTimeout(resolve, 1500));
         }
       } catch (error) {
-        console.error(`Failed to create folder for category ${category}:`, error);
+        console.error(`Failed to check/create folder for ${category}:`, error);
       }
     }
-    
-    // Move book to category folder if it exists, otherwise keep at root
-    const book = books.find(b => b.id === bookId);
-    if (book) {
-      const targetPath = (isFirstInCategory && category !== 'uncategorized') 
-        ? `/${CATEGORIES.find(c => c.id === category)?.name}` 
-        : categoryFolders[category] 
-          ? `/${CATEGORIES.find(c => c.id === category)?.name}` 
-          : '/';
-      
+
+    // Step 2: Move book to category folder FIRST (before metadata)
+    if (targetPath !== book.path) {
       try {
         await fetch("/api/move", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ 
-            ids: [bookId], 
-            filename: book.filename, 
-            newPath: targetPath 
+          body: JSON.stringify({
+            ids: [bookId],
+            filename: book.filename,
+            newPath: targetPath
           }),
         });
+
+        // Wait for move to complete
+        await new Promise(resolve => setTimeout(resolve, 500));
       } catch (error) {
         console.error(`Failed to move book to ${targetPath}:`, error);
       }
     }
-    
-    // Update category mapping
-    const newMap = { ...categoryMap, [bookId]: category };
-    saveCategoryMap(newMap);
-    
-    // Refresh books to show updated paths
+
+    // Step 3: Update category in Telegram metadata LAST (so it's not overwritten)
+    try {
+      const response = await fetch("/api/metadata", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ids: [bookId],
+          path: targetPath,
+          category: category,
+          filename: book.filename || '',
+          author: book.author || '',
+          year: book.year || '',
+          description: book.description || '',
+          coverUrl: book.coverUrl || ''
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to update metadata');
+      }
+    } catch (error) {
+      console.error(`Failed to update category for book ${bookId}:`, error);
+    }
+
+    // Update bookDetail state if this book is currently being viewed
+    if (bookDetail && bookDetail.id === bookId) {
+      setBookDetail({
+        ...bookDetail,
+        category: category,
+        path: targetPath
+      });
+    }
+
+    // Refresh books to show updated paths and metadata
     await fetchBooks(true);
   };
 
@@ -307,12 +299,8 @@ export default function LibraryPage() {
         allBookItems = allBookItems.concat(bookItems);
       }
       
-      // Fetch from each category folder that exists
-      const existingCategoryFolders = Object.entries(categoryFolders)
-        .filter(([_, exists]) => exists)
-        .map(([category, _]) => category);
-      
-      for (const category of existingCategoryFolders) {
+      // Fetch from each category folder
+      for (const category of CATEGORIES.filter(c => c.id !== 'all' && c.id !== 'uncategorized').map(c => c.id)) {
         const categoryInfo = CATEGORIES.find(c => c.id === category);
         if (categoryInfo) {
           const folderPath = `/${categoryInfo.name}`;
@@ -337,7 +325,7 @@ export default function LibraryPage() {
       console.error("Failed to load books", e);
     }
     setLoading(false);
-  }, [router, isBook, categoryFolders]);
+  }, [router, isBook]);
 
   useEffect(() => {
     fetchBooks();
@@ -362,7 +350,7 @@ export default function LibraryPage() {
   const filteredBooks = books.filter(book => {
     // Category filter
     if (selectedCategory !== 'all') {
-      const bookCategory = categoryMap[book.id] || 'uncategorized';
+      const bookCategory = book.category || 'uncategorized';
       if (selectedCategory === 'uncategorized') {
         if (bookCategory !== 'uncategorized') return false;
       } else {
@@ -609,11 +597,11 @@ export default function LibraryPage() {
   // Stats
   const totalAuthors = new Set(books.filter(b => b.author).map(b => b.author)).size;
   const totalSize = books.reduce((sum, b) => sum + (b.size || 0), 0);
-  const booksInCategory = selectedCategory === 'all' 
-    ? books.length 
+  const booksInCategory = selectedCategory === 'all'
+    ? books.length
     : selectedCategory === 'uncategorized'
-      ? books.filter(b => !categoryMap[b.id]).length
-      : books.filter(b => categoryMap[b.id] === selectedCategory).length;
+      ? books.filter(b => !b.category || b.category === 'uncategorized').length
+      : books.filter(b => b.category === selectedCategory).length;
 
   return (
     <div className={styles.container}>
@@ -679,14 +667,14 @@ export default function LibraryPage() {
             
             <div className={styles.categoryList}>
               {CATEGORIES.map(cat => {
-                const count = cat.id === 'all' 
-                  ? books.length 
+                const count = cat.id === 'all'
+                  ? books.length
                   : cat.id === 'uncategorized'
-                    ? books.filter(b => !categoryMap[b.id]).length
-                    : books.filter(b => categoryMap[b.id] === cat.id).length;
-                
+                    ? books.filter(b => !b.category || b.category === 'uncategorized').length
+                    : books.filter(b => b.category === cat.id).length;
+
                 if (count === 0 && cat.id !== 'all') return null;
-                
+
                 return (
                   <button
                     key={cat.id}
@@ -969,7 +957,7 @@ export default function LibraryPage() {
                   </label>
                   <select
                     className={styles.inputField}
-                    value={categoryMap[bookDetail.id] || 'uncategorized'}
+                    value={bookDetail.category || 'uncategorized'}
                     onChange={(e) => assignCategory(bookDetail.id, e.target.value)}
                   >
                     {CATEGORIES.filter(c => c.id !== 'all').map(cat => (
@@ -1039,7 +1027,7 @@ export default function LibraryPage() {
 
               <div className={styles.bookDetailActions}>
                 <button className={styles.btnSecondary} onClick={() => setBookDetail(null)}>Cancel</button>
-                <button className={styles.btnPrimary} onClick={openReader}>
+                <button className={styles.btnPrimary} onClick={() => openReader(bookDetail)}>
                   <BookOpen size={16} /> Read Now
                 </button>
                 <button className={styles.btnPrimary} onClick={saveMetadata}>
