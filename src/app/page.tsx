@@ -127,6 +127,12 @@ export default function Dashboard() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Selection State
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [selectionMode, setSelectionMode] = useState(false);
+  const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [draggedItems, setDraggedItems] = useState<DriveItem[]>([]);
+
   // Forms
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
   
@@ -202,16 +208,27 @@ export default function Dashboard() {
     setViewerContext(null);
   };
 
-  // Close viewer on Escape key press
+  // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (viewerContext) {
           closeViewer();
-        }
-        if (mobileMenuOpen) {
+        } else if (selectionMode) {
+          clearSelection();
+        } else if (mobileMenuOpen) {
           setMobileMenuOpen(false);
         }
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === 'a' && !searchQuery) {
+        e.preventDefault();
+        selectAll();
+      }
+
+      if (e.key === 'Delete' && selectedIds.size > 0) {
+        e.preventDefault();
+        handleBulkDelete();
       }
     };
 
@@ -219,7 +236,7 @@ export default function Dashboard() {
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [viewerContext, closeViewer, mobileMenuOpen]);
+  }, [viewerContext, closeViewer, mobileMenuOpen, selectionMode, selectedIds, searchQuery]);
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
@@ -249,6 +266,7 @@ export default function Dashboard() {
       console.error("Failed to load files", e);
     }
     setLoading(false);
+    clearSelection(); // Clear selection when navigating
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -507,8 +525,15 @@ export default function Dashboard() {
 
   const executeMove = async (newPath: string) => {
     if (!moveContext) return;
+
+    if ((moveContext as any).type === 'bulk' && (moveContext as any).ids) {
+      await executeBulkMove((moveContext as any).ids, newPath);
+      setMoveContext(null);
+      return;
+    }
+
     const currentName = moveContext.type === 'folder' ? moveContext.name : moveContext.filename;
-    
+
     try {
       const idsToMove = (moveContext as any).isChunked ? (moveContext as any).chunkIds : [moveContext.id];
       await fetch("/api/move", {
@@ -517,7 +542,8 @@ export default function Dashboard() {
         body: JSON.stringify({ ids: idsToMove, filename: currentName, newPath }),
       });
       setMoveContext(null);
-      await fetchItems(currentPath, '', true);
+      // Удаляем перемещенный элемент из списка без перезагрузки
+      setItems(prev => prev.filter(i => i.id !== moveContext.id));
     } catch (e) {
       console.error("Move failed", e);
     }
@@ -589,6 +615,204 @@ export default function Dashboard() {
     const sizes = ['B', 'KB', 'MB', 'GB'];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  };
+
+  // Selection helper functions
+  const toggleSelection = (id: number) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      if (next.size === 0) {
+        setSelectionMode(false);
+      }
+      return next;
+    });
+  };
+
+  const selectAll = () => {
+    setSelectedIds(new Set(items.map(item => item.id)));
+    setSelectionMode(true);
+  };
+
+  const clearSelection = () => {
+    setSelectedIds(new Set());
+    setSelectionMode(false);
+  };
+
+  // Long-press handlers for mobile
+  const handleLongPressStart = (id: number) => {
+    if (selectionMode) return;
+    longPressTimerRef.current = setTimeout(() => {
+      if (navigator.vibrate) {
+        navigator.vibrate(50);
+      }
+      setSelectionMode(true);
+      setSelectedIds(new Set([id]));
+    }, 500);
+  };
+
+  const handleLongPressCancel = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  // Drag & drop handlers for moving files
+  const handleDragStart = (e: React.DragEvent, item: DriveItem) => {
+    const itemsToDrag = selectedIds.has(item.id)
+      ? items.filter(i => selectedIds.has(i.id))
+      : [item];
+
+    setDraggedItems(itemsToDrag);
+
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-unlimidrive-items', JSON.stringify({
+      ids: itemsToDrag.map(i => i.id),
+      type: 'internal-move'
+    }));
+
+    const dragImage = document.createElement('div');
+    dragImage.className = styles.dragPreview;
+    dragImage.textContent = itemsToDrag.length > 1
+      ? `${itemsToDrag.length} элементов`
+      : (item.filename || item.name || 'Элемент');
+    document.body.appendChild(dragImage);
+    e.dataTransfer.setDragImage(dragImage, 0, 0);
+    setTimeout(() => document.body.removeChild(dragImage), 0);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedItems([]);
+  };
+
+  const handleFolderDragOver = (e: React.DragEvent, targetFolder: DriveItem) => {
+    if (targetFolder.type !== 'folder') return;
+
+    const dragData = e.dataTransfer.types.includes('application/x-unlimidrive-items');
+    if (!dragData) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+  };
+
+  const handleFolderDrop = async (e: React.DragEvent, targetFolder: DriveItem) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const dataStr = e.dataTransfer.getData('application/x-unlimidrive-items');
+    if (!dataStr) return;
+
+    const { ids, type } = JSON.parse(dataStr);
+    if (type !== 'internal-move') return;
+
+    const targetPath = targetFolder.path === '/'
+      ? `/${targetFolder.name}`
+      : `${targetFolder.path}/${targetFolder.name}`;
+
+    const itemsToMove = items.filter(i => ids.includes(i.id));
+    const hasInvalidMove = itemsToMove.some(item => {
+      if (item.type === 'folder') {
+        const folderPath = item.path === '/' ? `/${item.name}` : `${item.path}/${item.name}`;
+        return targetPath.startsWith(folderPath);
+      }
+      return false;
+    });
+
+    if (hasInvalidMove) {
+      alert("Невозможно переместить папку в саму себя или в подпапку");
+      return;
+    }
+
+    await executeBulkMove(ids, targetPath);
+    clearSelection();
+  };
+
+  // Bulk operations
+  const executeBulkMove = async (ids: number[], newPath: string) => {
+    try {
+      const itemsToMove = items.filter(i => ids.includes(i.id));
+
+      for (const item of itemsToMove) {
+        const filename = item.type === 'folder' ? item.name : item.filename;
+        const itemIds = (item as any).isChunked ? (item as any).chunkIds : [item.id];
+
+        await fetch("/api/move", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ids: itemIds,
+            filename,
+            newPath
+          }),
+        });
+      }
+
+      // Удаляем перемещенные элементы из текущего списка без перезагрузки
+      setItems(prev => prev.filter(i => !ids.includes(i.id)));
+    } catch (e) {
+      console.error("Bulk move failed", e);
+      alert("Не удалось переместить некоторые элементы. Попробуйте снова.");
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    const count = selectedIds.size;
+    if (!confirm(`Вы уверены, что хотите удалить ${count} элемент${count > 1 ? 'ов' : ''}?`)) return;
+
+    try {
+      const itemsToDelete = items.filter(i => selectedIds.has(i.id));
+      const allIds: number[] = [];
+
+      for (const item of itemsToDelete) {
+        if ((item as any).isChunked) {
+          allIds.push(...(item as any).chunkIds);
+        } else {
+          allIds.push(item.id);
+        }
+      }
+
+      await fetch("/api/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: allIds }),
+      });
+
+      setItems(prev => prev.filter(i => !selectedIds.has(i.id)));
+      clearSelection();
+    } catch (e) {
+      console.error("Bulk delete failed", e);
+      alert("Не удалось удалить некоторые элементы. Попробуйте снова.");
+    }
+  };
+
+  const handleBulkDownload = async () => {
+    const itemsToDownload = items.filter(i => selectedIds.has(i.id) && i.type === 'file');
+
+    if (itemsToDownload.length === 0) {
+      alert("Не выбрано файлов для скачивания");
+      return;
+    }
+
+    for (let i = 0; i < itemsToDownload.length; i++) {
+      const item = itemsToDownload[i];
+      handleDownload(item);
+
+      if (i < itemsToDownload.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    }
+
+    clearSelection();
+  };
+
+  const openBulkMoveModal = () => {
+    setMoveContext({ type: 'bulk', ids: Array.from(selectedIds) } as any);
   };
 
   const formatSpeed = (bps: number) => {
@@ -791,20 +1015,51 @@ export default function Dashboard() {
           ) : (
             <div className={viewMode === 'grid' ? styles.fileGrid : styles.fileList}>
               {items.map((item) => (
-                <div 
-                  key={item.id} 
+                <div
+                  key={item.id}
                   className={(viewMode === 'grid' ? styles.fileCard : styles.fileListRow) + ` ${styles['animate-fade-in']}`}
-                  onClick={() => {
-                    if (item.type === 'folder') navigateTo(item.name!);
-                    else setViewerContext(item);
+                  onClick={(e) => {
+                    if (selectionMode) {
+                      e.stopPropagation();
+                      toggleSelection(item.id);
+                    } else {
+                      if (item.type === 'folder') navigateTo(item.name!);
+                      else setViewerContext(item);
+                    }
                   }}
-                  style={item.type === 'folder' ? { cursor: 'pointer' } : { cursor: 'zoom-in' }}
+                  onTouchStart={() => handleLongPressStart(item.id)}
+                  onTouchMove={handleLongPressCancel}
+                  onTouchEnd={handleLongPressCancel}
+                  onTouchCancel={handleLongPressCancel}
+                  draggable={selectedIds.has(item.id) || selectionMode}
+                  onDragStart={(e) => handleDragStart(e, item)}
+                  onDragEnd={handleDragEnd}
+                  onDragOver={(e) => item.type === 'folder' && handleFolderDragOver(e, item)}
+                  onDrop={(e) => item.type === 'folder' && handleFolderDrop(e, item)}
+                  data-selected={selectedIds.has(item.id)}
+                  style={item.type === 'folder' ? { cursor: 'pointer' } : { cursor: selectionMode ? 'pointer' : 'zoom-in' }}
                 >
-                  
+                  {selectionMode && (
+                    <div
+                      className={styles.selectionCheckbox}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSelection(item.id);
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(item.id)}
+                        onChange={() => {}}
+                        className={styles.checkbox}
+                      />
+                    </div>
+                  )}
+
                   <div className={item.type === 'folder' ? styles.folderIcon : styles.fileIcon}>
                     {getFileIcon(item)}
                   </div>
-                  
+
                   <div className={styles.fileInfo}>
                     <div className={styles.fileName}>{item.type === 'folder' ? item.name : item.filename}</div>
                     <div className={styles.fileDate}>{formatDate(item.date)}</div>
@@ -812,28 +1067,87 @@ export default function Dashboard() {
                     {item.author && <div className={styles.fileAuthor}>{item.author} {item.year ? `(${item.year})` : ''}</div>}
                   </div>
 
-                  <div className={styles.actions} onClick={e => e.stopPropagation()}>
-                    {item.type === 'file' && (
-                      <button className={styles.actionBtn} onClick={() => handleDownload(item)} title="Download">
-                        <Download size={16} />
+                  {!selectionMode && (
+                    <div className={styles.actions} onClick={e => e.stopPropagation()}>
+                      {item.type === 'file' && (
+                        <button className={styles.actionBtn} onClick={() => handleDownload(item)} title="Download">
+                          <Download size={16} />
+                        </button>
+                      )}
+                      <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Edit Info">
+                        <Info size={16} />
                       </button>
-                    )}
-                    <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Edit Info">
-                      <Info size={16} />
-                    </button>
-                    <button className={styles.actionBtn} onClick={() => openMoveModal(item)} title="Move To">
-                      <CornerUpRight size={16} />
-                    </button>
-                    <button className={styles.actionBtn} onClick={() => handleDelete(item)} title="Delete">
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
+                      <button className={styles.actionBtn} onClick={() => openMoveModal(item)} title="Move To">
+                        <CornerUpRight size={16} />
+                      </button>
+                      <button className={styles.actionBtn} onClick={() => handleDelete(item)} title="Delete">
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
           )}
         </div>
       </div>
+
+      {/* Bulk Action Toolbar */}
+      {selectionMode && selectedIds.size > 0 && (
+        <div className={styles.bulkActionToolbar}>
+          <div className={styles.toolbarContent}>
+            <div className={styles.toolbarInfo}>
+              <span className={styles.selectedCount}>
+                {selectedIds.size} выбрано
+              </span>
+              <button
+                className={styles.toolbarBtn}
+                onClick={selectAll}
+                title="Выбрать все"
+              >
+                Все ({items.length})
+              </button>
+            </div>
+
+            <div className={styles.toolbarActions}>
+              <button
+                className={styles.toolbarActionBtn}
+                onClick={openBulkMoveModal}
+                title="Переместить выбранные"
+              >
+                <CornerUpRight size={18} />
+                <span>Переместить</span>
+              </button>
+
+              <button
+                className={styles.toolbarActionBtn}
+                onClick={handleBulkDelete}
+                title="Удалить выбранные"
+              >
+                <Trash2 size={18} />
+                <span>Удалить</span>
+              </button>
+
+              <button
+                className={styles.toolbarActionBtn}
+                onClick={handleBulkDownload}
+                title="Скачать выбранные"
+              >
+                <Download size={18} />
+                <span>Скачать</span>
+              </button>
+            </div>
+
+            <button
+              className={styles.toolbarCloseBtn}
+              onClick={clearSelection}
+              title="Отменить выбор"
+            >
+              <X size={20} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {isDragging && !uploading && (
         <div className={styles.dropZoneOverlay} onClick={() => setIsDragging(false)}>
@@ -885,18 +1199,43 @@ export default function Dashboard() {
         <div className={styles.uploadOverlay} onClick={() => setMoveContext(null)}>
           <div className={styles.moveModal} onClick={e => e.stopPropagation()}>
             <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px', textAlign: 'left' }}>
-              <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>Move Item</h2>
+              <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>
+                {(moveContext as any).type === 'bulk' ? 'Переместить элементы' : 'Переместить элемент'}
+              </h2>
               <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
-                Select a destination folder for <strong style={{ color: 'white' }}>{moveContext.type === 'folder' ? moveContext.name : moveContext.filename}</strong>
+                {(moveContext as any).type === 'bulk'
+                  ? `Перемещение ${(moveContext as any).ids?.length} элементов`
+                  : `Выберите папку назначения для ${moveContext.type === 'folder' ? moveContext.name : moveContext.filename}`
+                }
               </p>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '300px', overflowY: 'auto', paddingRight: '8px' }}>
-              {allPaths.map(path => (
-                <div key={path} className={styles.movePathItem} onClick={() => executeMove(path)}>
-                  <Folder size={18} style={{ display: 'inline', marginRight: '12px', verticalAlign: 'text-bottom', color: '#3b82f6' }} />
-                  <span style={{ fontWeight: 500 }}>{path === '/' ? 'My Drive (Root)' : path}</span>
-                </div>
-              ))}
+              {allPaths.map(path => {
+                let isInvalid = false;
+                if ((moveContext as any).type === 'bulk' && (moveContext as any).ids) {
+                  const itemsToMove = items.filter(i => (moveContext as any).ids.includes(i.id) && i.type === 'folder');
+                  isInvalid = itemsToMove.some(folder => {
+                    const folderPath = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
+                    return path.startsWith(folderPath);
+                  });
+                } else if (moveContext.type === 'folder') {
+                  const folderPath = moveContext.path === '/' ? `/${moveContext.name}` : `${moveContext.path}/${moveContext.name}`;
+                  isInvalid = path.startsWith(folderPath);
+                }
+
+                return (
+                  <div
+                    key={path}
+                    className={`${styles.movePathItem} ${isInvalid ? styles.movePathDisabled : ''}`}
+                    onClick={() => !isInvalid && executeMove(path)}
+                    style={{ cursor: isInvalid ? 'not-allowed' : 'pointer', opacity: isInvalid ? 0.5 : 1 }}
+                  >
+                    <Folder size={18} style={{ display: 'inline', marginRight: '12px', verticalAlign: 'text-bottom', color: '#3b82f6' }} />
+                    <span style={{ fontWeight: 500 }}>{path === '/' ? 'My Drive (Root)' : path}</span>
+                    {isInvalid && <span style={{ marginLeft: 'auto', color: '#ef4444', fontSize: '0.85rem' }}>Недопустимо</span>}
+                  </div>
+                );
+              })}
             </div>
             <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
               <button className={styles.modalBtnSecondary} onClick={() => setMoveContext(null)}>Cancel</button>
