@@ -537,6 +537,25 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 24px;
+  transition: all 0.3s ease;
+}
+
+/* Small size - compact OS-like view */
+.bookGrid[data-size="small"] {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+/* Medium size - current view with overlay buttons */
+.bookGrid[data-size="medium"] {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 20px;
+}
+
+/* Large size - informative cards */
+.bookGrid[data-size="large"] {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 28px;
 }
 
 .bookCard {
@@ -586,6 +605,7 @@
   cursor: pointer;
   overflow: hidden;
   transition: all 0.2s;
+  position: relative;
 }
 
 .bookCoverContainer:hover {
@@ -605,11 +625,12 @@
 
 /* Three cover size variants */
 .bookCoverContainerSmall {
-  height: 160px !important;
+  height: 120px !important;
+  margin-bottom: 8px !important;
 }
 
 .bookCoverContainerMedium {
-  height: 240px !important;
+  height: 200px !important;
 }
 
 .bookCoverContainerLarge {
@@ -623,6 +644,16 @@
   flex: 1;
 }
 
+/* Small size - minimal info */
+.bookGrid[data-size="small"] .bookInfo {
+  gap: 4px;
+}
+
+/* Large size - more spacing */
+.bookGrid[data-size="large"] .bookInfo {
+  gap: 10px;
+}
+
 .bookTitle {
   font-weight: 600;
   font-size: 0.95rem;
@@ -631,6 +662,25 @@
   text-overflow: ellipsis;
   cursor: pointer;
   transition: color 0.2s;
+}
+
+/* Small size - smaller title */
+.bookGrid[data-size="small"] .bookTitle {
+  font-size: 0.8rem;
+  line-height: 1.3;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* Large size - bigger title */
+.bookGrid[data-size="large"] .bookTitle {
+  font-size: 1.1rem;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .bookTitle:hover {
@@ -645,6 +695,16 @@
   gap: 4px;
 }
 
+/* Small size - hide author on small cards */
+.bookGrid[data-size="small"] .bookAuthor {
+  font-size: 0.7rem;
+}
+
+/* Large size - bigger author text */
+.bookGrid[data-size="large"] .bookAuthor {
+  font-size: 0.95rem;
+}
+
 .bookDescription {
   font-size: 0.8rem;
   color: rgba(255,255,255,0.5);
@@ -653,6 +713,18 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+/* Small size - hide description */
+.bookGrid[data-size="small"] .bookDescription {
+  display: none;
+}
+
+/* Large size - show more description */
+.bookGrid[data-size="large"] .bookDescription {
+  -webkit-line-clamp: 4;
+  font-size: 0.9rem;
+  line-height: 1.5;
 }
 
 .bookMeta {
@@ -664,14 +736,49 @@
   border-top: 1px solid rgba(255, 255, 255, 0.05);
 }
 
+/* Small size - minimal meta */
+.bookGrid[data-size="small"] .bookMeta {
+  padding-top: 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+/* Large size - more prominent meta */
+.bookGrid[data-size="large"] .bookMeta {
+  padding-top: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .bookSize {
   font-size: 0.8rem;
   color: rgba(255,255,255,0.6);
 }
 
+/* Small size - smaller meta text */
+.bookGrid[data-size="small"] .bookSize {
+  font-size: 0.7rem;
+}
+
+/* Large size - bigger meta text */
+.bookGrid[data-size="large"] .bookSize {
+  font-size: 0.85rem;
+}
+
 .bookDate {
   font-size: 0.75rem;
   color: rgba(255,255,255,0.5);
+}
+
+/* Small size - hide date */
+.bookGrid[data-size="small"] .bookDate {
+  font-size: 0.65rem;
+}
+
+/* Large size - bigger date text */
+.bookGrid[data-size="large"] .bookDate {
+  font-size: 0.8rem;
 }
 
 /* Book List View */
@@ -738,7 +845,20 @@
   gap: 16px;
 }
 
-/* List view actions */
+/* Small size - compact cards */
+.bookGrid[data-size="small"] .bookCard {
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.bookGrid[data-size="small"] .bookCard:hover {
+  transform: translateY(-2px);
+}
+
+/* Large size - spacious cards */
+.bookGrid[data-size="large"] .bookCard {
+  padding: 20px;
+}
 .bookListRow .actions {
   position: static;
   margin-top: 0;
@@ -766,6 +886,47 @@
   border: 1px solid rgba(255, 255, 255, 0.06);
   justify-content: space-around;
   align-items: center;
+  transition: all 0.3s ease;
+}
+
+/* Small size - compact actions */
+.bookGrid[data-size="small"] .actions {
+  padding: 4px;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+/* Medium size - overlay actions on hover */
+.bookGrid[data-size="medium"] .bookCard {
+  position: relative;
+}
+
+.bookGrid[data-size="medium"] .actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  left: 8px;
+  margin-top: 0;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.bookGrid[data-size="medium"] .bookCard:hover .actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: all;
+}
+
+/* Large size - prominent actions */
+.bookGrid[data-size="large"] .actions {
+  padding: 10px;
+  gap: 6px;
+  margin-top: 12px;
 }
 
 .actionBtn {
@@ -782,6 +943,30 @@
   flex: 1;
   min-width: 36px;
   height: 36px;
+}
+
+/* Small size - smaller buttons */
+.bookGrid[data-size="small"] .actionBtn {
+  min-width: 28px;
+  height: 28px;
+  padding: 6px;
+}
+
+.bookGrid[data-size="small"] .actionBtn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Large size - bigger buttons */
+.bookGrid[data-size="large"] .actionBtn {
+  min-width: 44px;
+  height: 44px;
+  padding: 10px;
+}
+
+.bookGrid[data-size="large"] .actionBtn svg {
+  width: 20px;
+  height: 20px;
 }
 
 .actionBtn:hover {
@@ -1507,6 +1692,21 @@ textarea.inputField {
     gap: 12px;
   }
 
+  .bookGrid[data-size="small"] {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  .bookGrid[data-size="medium"] {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+  }
+
+  .bookGrid[data-size="large"] {
+    grid-template-columns: repeat(1, 1fr);
+    gap: 16px;
+  }
+
   .bookCard {
     padding: 12px;
   }
@@ -1516,7 +1716,7 @@ textarea.inputField {
   }
 
   .bookCoverContainerSmall {
-    height: 120px !important;
+    height: 100px !important;
   }
 
   .bookCoverContainerMedium {
@@ -1575,8 +1775,35 @@ textarea.inputField {
     gap: 10px;
   }
 
+  .bookGrid[data-size="small"] {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .bookGrid[data-size="medium"] {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .bookGrid[data-size="large"] {
+    grid-template-columns: repeat(1, 1fr);
+    gap: 12px;
+  }
+
   .bookCoverContainer {
     height: 160px;
+  }
+
+  .bookCoverContainerSmall {
+    height: 90px !important;
+  }
+
+  .bookCoverContainerMedium {
+    height: 160px !important;
+  }
+
+  .bookCoverContainerLarge {
+    height: 220px !important;
   }
 
   .headerActions {

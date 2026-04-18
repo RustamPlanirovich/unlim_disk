@@ -873,7 +873,7 @@ export default function LibraryPage() {
               )}
             </div>
           ) : (
-            <div className={viewMode === 'grid' ? styles.bookGrid : styles.bookList}>
+            <div className={viewMode === 'grid' ? styles.bookGrid : styles.bookList} data-size={coverSize}>
               {filteredBooks.map((book) => (
                 <div
                   key={book.id}
