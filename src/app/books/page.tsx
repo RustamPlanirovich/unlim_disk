@@ -155,15 +155,20 @@ export default function LibraryPage() {
       ? `/${categoryName}`
       : '/';
 
-    // Step 1: Create folder if it doesn't exist (check by fetching files API)
+    // Step 1: Create folder if it doesn't exist (check by fetching root and looking for folder)
     if (category !== 'uncategorized' && categoryName) {
       try {
-        // Check if folder already exists by trying to fetch it
-        const checkRes = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}`);
+        // Check if folder already exists by fetching root directory
+        const checkRes = await fetch(`/api/files?path=/`);
         const checkData = await checkRes.json();
 
-        // If folder doesn't exist (no items or error), create it
-        if (!checkData.items || checkData.items.length === 0) {
+        // Look for existing folder with this name in root
+        const folderExists = checkData.items?.some(
+          (item: any) => item.type === 'folder' && item.name === categoryName && item.path === '/'
+        );
+
+        // Only create folder if it doesn't exist
+        if (!folderExists) {
           await fetch("/api/create-folder", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
