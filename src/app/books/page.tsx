@@ -38,6 +38,11 @@ const EpubViewer = dynamic(() => import("@/components/EpubViewer"), {
   loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>Loading reader...</div>
 });
 
+const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
+  ssr: false,
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>Loading PDF...</div>
+});
+
 const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -1140,10 +1145,7 @@ export default function LibraryPage() {
                   <EpubViewer url={`/api/stream?id=${readerContext.id}`} />
                 </div>
               ) : readerContext.mimeType === 'application/pdf' ? (
-                <iframe 
-                  src={`/api/stream?id=${readerContext.id}`} 
-                  className={styles.pdfViewer}
-                />
+                <PdfViewer url={`/api/stream?id=${readerContext.id}`} />
               ) : (
                 <div className={styles.noPreview}>
                   <BookMarked size={64} style={{ opacity: 0.5, marginBottom: '16px' }} />

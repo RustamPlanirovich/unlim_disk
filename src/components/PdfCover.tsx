@@ -18,17 +18,28 @@ export default function PdfCover({ url, className, onError }: PdfCoverProps) {
 
     async function renderPdf() {
       try {
+        console.log('[PdfCover] Loading PDF from:', url);
         const pdfjsLib = await import('pdfjs-dist');
 
         // Use local worker from public directory
         pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
 
+        console.log('[PdfCover] Creating loading task...');
         const loadingTask = pdfjsLib.getDocument(url);
+
+        loadingTask.onProgress = (progress: any) => {
+          console.log('[PdfCover] Loading progress:', progress.loaded, '/', progress.total);
+        };
+
+        console.log('[PdfCover] Waiting for PDF...');
         const pdf = await loadingTask.promise;
+        console.log('[PdfCover] PDF loaded, pages:', pdf.numPages);
 
         if (!mounted) return;
 
+        console.log('[PdfCover] Getting first page...');
         const page = await pdf.getPage(1);
+        console.log('[PdfCover] Page loaded');
 
         if (!mounted || !canvasRef.current) return;
 
@@ -48,13 +59,19 @@ export default function PdfCover({ url, className, onError }: PdfCoverProps) {
           viewport: viewport,
         };
 
+        console.log('[PdfCover] Rendering page...');
         await page.render(renderContext).promise;
+        console.log('[PdfCover] Page rendered successfully');
 
         if (mounted) {
           setLoading(false);
         }
       } catch (err) {
-        console.error('PDF rendering error:', err);
+        console.error('[PdfCover] PDF rendering error:', err);
+        if (err instanceof Error) {
+          console.error('[PdfCover] Error message:', err.message);
+          console.error('[PdfCover] Error stack:', err.stack);
+        }
         if (mounted) {
           setError(true);
           setLoading(false);
