@@ -40,7 +40,7 @@ const EpubViewer = dynamic(() => import("@/components/EpubViewer"), {
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
   ssr: false,
-  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>Loading PDF...</div>
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'white' }}>Loading PDF viewer...</div>
 });
 
 const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {

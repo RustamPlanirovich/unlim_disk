@@ -21,18 +21,11 @@ export default function PdfViewer({ url }: PdfViewerProps) {
 
     async function loadPdf() {
       try {
-        console.log('[PdfViewer] Loading PDF from:', url);
         const pdfjsLib = await import('pdfjs-dist');
         pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
 
         const loadingTask = pdfjsLib.getDocument(url);
-
-        loadingTask.onProgress = (progress: any) => {
-          console.log('[PdfViewer] Loading progress:', progress.loaded, '/', progress.total);
-        };
-
         const pdf = await loadingTask.promise;
-        console.log('[PdfViewer] PDF loaded, pages:', pdf.numPages);
 
         if (!mounted) return;
 
@@ -62,7 +55,6 @@ export default function PdfViewer({ url }: PdfViewerProps) {
 
     async function renderPage() {
       try {
-        console.log('[PdfViewer] Rendering page', currentPage);
         const page = await pdfDoc.getPage(currentPage);
 
         if (!mounted || !canvasRef.current) return;
@@ -84,7 +76,6 @@ export default function PdfViewer({ url }: PdfViewerProps) {
         };
 
         await page.render(renderContext).promise;
-        console.log('[PdfViewer] Page rendered successfully');
       } catch (err) {
         console.error('[PdfViewer] Error rendering page:', err);
         if (mounted) {

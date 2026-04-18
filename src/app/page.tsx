@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import styles from "./page.module.css";
 import {
   Upload,
@@ -40,6 +41,12 @@ import {
   Menu
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
+
+// Dynamically import PdfViewer to avoid SSR issues
+const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
+  ssr: false,
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'white' }}>Loading PDF viewer...</div>
+});
 
 const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
   return new Promise<void>((resolve, reject) => {
@@ -1472,7 +1479,9 @@ export default function Dashboard() {
                   <div style={{ width: '100%', height: '100%', background: 'white' }}>
                     <EpubViewer url={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} />
                   </div>
-                ) : viewerContext.mimeType === 'application/pdf' || viewerContext.mimeType?.startsWith('text/') ? (
+                ) : viewerContext.mimeType === 'application/pdf' ? (
+                  <PdfViewer url={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} />
+                ) : viewerContext.mimeType?.startsWith('text/') ? (
                   <iframe src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
                 ) : (
                   <div style={{ textAlign: 'center', color: '#888' }}>

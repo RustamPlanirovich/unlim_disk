@@ -4,6 +4,21 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // Allow framing for API stream endpoint (for PDF viewing)
+        source: '/api/stream',
+        headers: [
+          {
+            key: 'X-Frame-Options',
+            value: 'SAMEORIGIN',
+          },
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+        ],
+      },
+      {
+        // Deny framing for all other pages
         source: '/:path*',
         headers: [
           {
