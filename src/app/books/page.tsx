@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import styles from "./page.module.css";
 import {
   BookOpen,
@@ -28,8 +29,14 @@ import {
   FolderOpen,
   Menu
 } from "lucide-react";
-import EpubViewer from "@/components/EpubViewer";
 import PdfCover from "@/components/PdfCover";
+import EpubCover from "@/components/EpubCover";
+
+// Dynamically import EpubViewer to avoid SSR issues
+const EpubViewer = dynamic(() => import("@/components/EpubViewer"), {
+  ssr: false,
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>Loading reader...</div>
+});
 
 const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
   return new Promise<void>((resolve, reject) => {
@@ -596,10 +603,8 @@ export default function LibraryPage() {
 
     // If no coverUrl, try to extract cover from file
     if (book.mimeType === 'application/epub+zip') {
-      return <img src={`/api/extract-cover?id=${book.id}`} className={styles.bookCover} alt="Cover" onError={(e) => {
-        // Fallback to icon if extraction fails
-        e.currentTarget.style.display = 'none';
-        e.currentTarget.parentElement!.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>';
+      return <EpubCover url={`/api/extract-cover?id=${book.id}`} className={styles.bookCover} onError={() => {
+        // Fallback handled by EpubCover component
       }} />;
     }
     if (book.mimeType === 'application/pdf') {
@@ -1007,18 +1012,8 @@ export default function LibraryPage() {
                 {bookDetail.coverUrl ? (
                   <img src={bookDetail.coverUrl} alt="Cover" />
                 ) : bookDetail.mimeType === 'application/epub+zip' ? (
-                  <img src={`/api/extract-cover?id=${bookDetail.id}`} alt="Cover" onError={(e) => {
-                    const placeholder = document.createElement('div');
-                    placeholder.className = styles.bookCoverPlaceholder;
-                    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-                    icon.setAttribute('width', '48');
-                    icon.setAttribute('height', '48');
-                    icon.setAttribute('viewBox', '0 0 24 24');
-                    icon.setAttribute('fill', 'none');
-                    icon.setAttribute('stroke', 'currentColor');
-                    icon.innerHTML = '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>';
-                    placeholder.appendChild(icon);
-                    e.currentTarget.parentElement!.replaceChild(placeholder, e.currentTarget);
+                  <EpubCover url={`/api/extract-cover?id=${bookDetail.id}`} onError={() => {
+                    // Fallback handled by component
                   }} />
                 ) : bookDetail.mimeType === 'application/pdf' ? (
                   <PdfCover url={`/api/extract-cover?id=${bookDetail.id}`} onError={() => {
