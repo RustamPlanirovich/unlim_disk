@@ -663,7 +663,7 @@
   margin-top: 4px;
 }
 
-.uploadModal, .metadataModal, .moveModal, .textEditorModal {
+.uploadModal, .metadataModal, .moveModal {
   background: color-mix(in srgb, var(--md-sys-color-surface) 60%, transparent);
   backdrop-filter: blur(40px);
   -webkit-backdrop-filter: blur(40px);
@@ -682,7 +682,21 @@
 }
 
 .textEditorModal {
+  background: var(--surface-dark);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 40px;
+  border-radius: 24px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 30%, transparent);
+  box-shadow: 0 32px 64px color-mix(in srgb, var(--md-sys-color-shadow) 50%, transparent);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
   width: min(900px, 92vw);
+  max-width: 92vw;
+  max-height: 90vh;
+  overflow-y: auto;
   text-align: left;
 }
 
@@ -720,8 +734,8 @@
   min-height: 320px;
   width: 100%;
   resize: vertical;
-  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 18%, transparent);
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 14%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 50%, transparent);
   border-radius: 16px;
   color: var(--md-sys-color-on-surface);
   padding: 18px;
@@ -773,13 +787,13 @@
 }
 
 .viewerModal {
-  background: color-mix(in srgb, var(--md-sys-color-surface) 80%, transparent);
-  backdrop-filter: blur(40px);
-  -webkit-backdrop-filter: blur(40px);
+  background: var(--surface-dark);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   width: 90vw;
   height: 90vh;
   border-radius: 24px;
-  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 30%, transparent);
   display: flex;
   flex-direction: column;
   overflow: hidden;
