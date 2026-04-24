@@ -172,6 +172,8 @@ export default function Dashboard() {
   const [textEditorSaving, setTextEditorSaving] = useState(false);
   const [textEditorError, setTextEditorError] = useState<string | null>(null);
   const [savedTextFileId, setSavedTextFileId] = useState<number | null>(null);
+  const [editingTextFile, setEditingTextFile] = useState<DriveItem | null>(null);
+  const [textEditorLoading, setTextEditorLoading] = useState(false);
   const [textForm, setTextForm] = useState({ filename: '', content: '' });
 
   // Audio Player State
@@ -210,14 +212,17 @@ export default function Dashboard() {
   const resetTextEditor = useCallback(() => {
     setTextEditorOpen(false);
     setTextEditorSaving(false);
+    setTextEditorLoading(false);
     setTextEditorError(null);
     setSavedTextFileId(null);
+    setEditingTextFile(null);
     setTextForm({ filename: '', content: '' });
   }, []);
 
   const openTextEditor = useCallback(() => {
     setTextEditorError(null);
     setSavedTextFileId(null);
+    setEditingTextFile(null);
     setTextForm({ filename: '', content: '' });
     setTextEditorOpen(true);
   }, []);
@@ -350,6 +355,32 @@ export default function Dashboard() {
   };
 
 
+  const openTextFileEditor = useCallback(async (item: DriveItem) => {
+    setTextEditorOpen(true);
+    setTextEditorLoading(true);
+    setTextEditorSaving(false);
+    setTextEditorError(null);
+    setSavedTextFileId(item.id);
+    setEditingTextFile(item);
+
+    try {
+      const response = await fetch(getItemStreamUrl(item));
+      if (!response.ok) {
+        throw new Error('Не удалось загрузить текстовый файл.');
+      }
+
+      const text = await response.text();
+      setTextForm({
+        filename: item.filename || 'untitled.txt',
+        content: text,
+      });
+    } catch (error) {
+      setTextEditorError(error instanceof Error ? error.message : 'Не удалось загрузить текстовый файл.');
+    } finally {
+      setTextEditorLoading(false);
+    }
+  }, []);
+
   // Reset audio state when viewer closes
   const closeViewer = () => {
     if (audioRef.current) { audioRef.current.pause(); audioRef.current.src = ''; }
@@ -423,12 +454,13 @@ export default function Dashboard() {
     setTextEditorError(null);
 
     try {
-      const response = await fetch('/api/create-text', {
+      const response = await fetch(editingTextFile ? '/api/update-text' : '/api/create-text', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          id: editingTextFile?.id,
           filename: normalizedFilename,
-          path: currentPath,
+          path: editingTextFile?.path || currentPath,
           content: textForm.content,
         }),
       });
@@ -439,13 +471,14 @@ export default function Dashboard() {
       }
 
       setSavedTextFileId(data.file?.id ?? null);
+      setEditingTextFile(data.file ?? editingTextFile);
       await fetchItems(currentPath, '', true);
     } catch (error) {
       setTextEditorError(error instanceof Error ? error.message : 'Не удалось сохранить текстовый файл.');
     } finally {
       setTextEditorSaving(false);
     }
-  }, [currentPath, fetchItems, getNormalizedTextFilename, textForm]);
+  }, [currentPath, editingTextFile, fetchItems, getNormalizedTextFilename, textForm]);
 
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
@@ -1259,6 +1292,7 @@ export default function Dashboard() {
                       toggleSelection(item.id);
                     } else {
                       if (item.type === 'folder') navigateTo(item.name!);
+                      else if (item.mimeType?.startsWith('text/')) openTextFileEditor(item);
                       else setViewerContext(item);
                     }
                   }}
@@ -1484,9 +1518,11 @@ export default function Dashboard() {
           <div className={styles.textEditorModal} onClick={e => e.stopPropagation()}>
             <div className={styles.textEditorHeader}>
               <div>
-                <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>New Text File</h2>
+                <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{editingTextFile ? 'Edit Text File' : 'New Text File'}</h2>
                 <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
-                  Create a simple .txt file in {currentPath === '/' ? 'root' : currentPath}
+                  {editingTextFile
+                    ? `Editing ${editingTextFile.filename || 'text file'}`
+                    : `Create a simple .txt file in ${currentPath === '/' ? 'root' : currentPath}`}
                 </p>
               </div>
               <button className={styles.viewerCloseBtn} onClick={resetTextEditor}><X size={20} /></button>
@@ -1504,21 +1540,25 @@ export default function Dashboard() {
               </div>
 
               <div className={styles.textEditorMetaRow}>
-                <div className={styles.textEditorMetaChip}>Path: {currentPath}</div>
+                <div className={styles.textEditorMetaChip}>Path: {editingTextFile?.path || currentPath}</div>
                 <div className={styles.textEditorMetaChip}>Size: {new Blob([textForm.content]).size} B</div>
                 {savedTextFileId && <div className={styles.textEditorMetaChip}>Saved</div>}
               </div>
 
-              <textarea
-                className={styles.textEditorTextarea}
-                placeholder="Start typing..."
-                value={textForm.content}
-                onChange={(e) => {
-                  setSavedTextFileId(null);
-                  setTextEditorError(null);
-                  setTextForm({ ...textForm, content: e.target.value });
-                }}
-              />
+              {textEditorLoading ? (
+                <div className={styles.textPreviewStatus}>Loading text file...</div>
+              ) : (
+                <textarea
+                  className={styles.textEditorTextarea}
+                  placeholder="Start typing..."
+                  value={textForm.content}
+                  onChange={(e) => {
+                    setSavedTextFileId(null);
+                    setTextEditorError(null);
+                    setTextForm({ ...textForm, content: e.target.value });
+                  }}
+                />
+              )}
 
               {textEditorError && (
                 <div className={styles.textEditorError}>{textEditorError}</div>
@@ -1718,8 +1758,6 @@ export default function Dashboard() {
                   </div>
                 ) : viewerContext.mimeType === 'application/pdf' ? (
                   <PdfViewer url={getItemStreamUrl(viewerContext)} />
-                ) : viewerContext.mimeType?.startsWith('text/') ? (
-                  <iframe src={getItemStreamUrl(viewerContext)} title={viewerContext.filename || 'text preview'} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
                 ) : (
                   <div style={{ textAlign: 'center', color: '#888' }}>
                     <FileIcon size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />

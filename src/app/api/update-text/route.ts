@@ -1,0 +1,75 @@
+import { NextResponse } from "next/server";
+import { Api } from "telegram";
+import { CustomFile } from "telegram/client/uploads";
+import { invalidateMessageCache } from "@/lib/messageCache";
+import { getTelegramClient } from "@/lib/telegram";
+import {
+  validateFilename,
+  validateFileSize,
+  validatePath,
+  ValidationError,
+} from "@/lib/validation";
+
+export async function POST(req: Request) {
+  try {
+    const { id, filename, path = "/", content = "" } = await req.json();
+    const groupId = process.env.TELEGRAM_GROUP_ID;
+
+    if (!groupId || !id) {
+      return NextResponse.json({ error: "Missing required params" }, { status: 400 });
+    }
+
+    const validatedFilename = validateFilename(
+      String(filename).endsWith(".txt") ? String(filename) : `${String(filename)}.txt`
+    );
+    const validatedPath = validatePath(String(path));
+    const textContent = typeof content === "string" ? content : String(content ?? "");
+    const buffer = Buffer.from(textContent, "utf-8");
+
+    validateFileSize(buffer.byteLength);
+
+    const metadata = JSON.stringify({
+      filename: validatedFilename,
+      path: validatedPath,
+      mimeType: "text/plain",
+      size: buffer.byteLength,
+      shareType: "text",
+    });
+
+    const client = await getTelegramClient();
+    const customFile = new CustomFile(validatedFilename, buffer.byteLength, "", buffer);
+    const sentMessage = await client.sendFile(groupId, {
+      file: customFile,
+      caption: metadata,
+      forceDocument: true,
+    });
+
+    await client.invoke(
+      new Api.channels.DeleteMessages({
+        channel: groupId,
+        id: [Number(id)],
+      })
+    );
+
+    invalidateMessageCache();
+
+    return NextResponse.json({
+      success: true,
+      file: {
+        id: sentMessage?.id,
+        filename: validatedFilename,
+        path: validatedPath,
+        size: buffer.byteLength,
+        mimeType: "text/plain",
+      },
+    });
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+
+    console.error("Error updating text file:", error);
+    const message = error instanceof Error ? error.message : "Unknown error";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
