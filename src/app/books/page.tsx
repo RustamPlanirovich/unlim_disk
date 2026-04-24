@@ -881,6 +881,29 @@ export default function LibraryPage() {
           </div>
         </div>
 
+        {/* Mobile Category Chips */}
+        <div className={styles.mobileCategoryChips}>
+          {CATEGORIES.map(cat => {
+            const count = cat.id === 'all'
+              ? books.length
+              : cat.id === 'uncategorized'
+                ? books.filter(b => !b.category || b.category === 'uncategorized').length
+                : books.filter(b => b.category === cat.id).length;
+            if (count === 0 && cat.id !== 'all') return null;
+            return (
+              <button
+                key={cat.id}
+                className={`${styles.mobileCategoryChip} ${selectedCategory === cat.id ? styles.mobileCategoryChipActive : ''}`}
+                onClick={() => setSelectedCategory(cat.id)}
+              >
+                <span>{cat.icon}</span>
+                <span>{cat.name}</span>
+                <span className={styles.mobileCategoryChipCount}>{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Content Area */}
         <div className={styles.content}>
           {loading ? (
@@ -1163,6 +1186,39 @@ export default function LibraryPage() {
           </div>
         </div>
       )}
+      {/* ====== MOBILE CATEGORY CHIPS ====== */}
+      {/* Rendered inside contentWrapper, before content */}
+
+      {/* ====== MOBILE FAB ====== */}
+      <div className={styles.fab}>
+        <button
+          className={styles.fabMain}
+          onClick={() => fileInputRef.current?.click()}
+          aria-label="Upload book"
+        >
+          <Upload size={24} />
+        </button>
+      </div>
+
+      {/* ====== MOBILE BOTTOM NAV ====== */}
+      <nav className={styles.mobileBottomNav}>
+        <Link href="/" className={styles.mobileNavItem}>
+          <HardDrive size={22} />
+          <span>Drive</span>
+        </Link>
+        <Link href="/books" className={`${styles.mobileNavItem} ${styles.mobileNavActive}`}>
+          <BookOpen size={22} />
+          <span>Library</span>
+        </Link>
+        <button
+          className={styles.mobileNavItem}
+          onClick={() => setMobileMenuOpen(true)}
+        >
+          <Menu size={22} />
+          <span>Menu</span>
+        </button>
+      </nav>
+
       </div>
   )
 }

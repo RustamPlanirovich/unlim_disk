@@ -198,9 +198,12 @@ export default function Dashboard() {
   const [selectionMode, setSelectionMode] = useState(false);
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  // FAB speed dial state
+  const [fabOpen, setFabOpen] = useState(false);
+
   // Forms
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
-  
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const getNormalizedTextFilename = useCallback((filename: string) => {
@@ -1770,6 +1773,76 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+
+      {/* ====== MOBILE FAB ====== */}
+      {/* Backdrop */}
+      {fabOpen && (
+        <div className={styles.fabBackdrop} onClick={() => setFabOpen(false)} />
+      )}
+
+      <div className={`${styles.fab} ${fabOpen ? styles.fabOpen : ''}`}>
+        {/* Speed dial options */}
+        <div className={styles.fabOptions}>
+          <div className={styles.fabOption}>
+            <span className={styles.fabOptionLabel}>New Text File</span>
+            <button
+              className={`${styles.fabOptionBtn} ${styles.fabOptionBtnText}`}
+              onClick={() => { setFabOpen(false); openTextEditor(); }}
+            >
+              <FileText size={20} />
+            </button>
+          </div>
+          <div className={styles.fabOption}>
+            <span className={styles.fabOptionLabel}>New Folder</span>
+            <button
+              className={`${styles.fabOptionBtn} ${styles.fabOptionBtnFolder}`}
+              onClick={() => { setFabOpen(false); handleCreateFolder(); }}
+            >
+              <FolderPlus size={20} />
+            </button>
+          </div>
+          <div className={styles.fabOption}>
+            <span className={styles.fabOptionLabel}>Upload Files</span>
+            <button
+              className={`${styles.fabOptionBtn} ${styles.fabOptionBtnUpload}`}
+              onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }}
+            >
+              <Upload size={20} />
+            </button>
+          </div>
+        </div>
+
+        {/* Main FAB button */}
+        <button
+          className={styles.fabMain}
+          onClick={() => setFabOpen(!fabOpen)}
+          aria-label="Actions"
+        >
+          <Plus size={24} />
+        </button>
+      </div>
+
+      {/* ====== MOBILE BOTTOM NAV ====== */}
+      <nav className={styles.mobileBottomNav}>
+        <button
+          className={`${styles.mobileNavItem} ${currentPath === '/' && !searchQuery ? styles.mobileNavActive : ''}`}
+          onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}
+        >
+          <HardDrive size={22} />
+          <span>Drive</span>
+        </button>
+        <Link href="/books" className={styles.mobileNavItem}>
+          <BookOpen size={22} />
+          <span>Library</span>
+        </Link>
+        <button
+          className={styles.mobileNavItem}
+          onClick={() => setMobileMenuOpen(true)}
+        >
+          <Menu size={22} />
+          <span>Menu</span>
+        </button>
+      </nav>
 
     </div>
   );

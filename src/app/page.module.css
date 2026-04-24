@@ -1960,7 +1960,7 @@
 /* Mobile adjustments */
 @media (max-width: 768px) {
   .bulkActionToolbar {
-    bottom: 16px;
+    bottom: 80px; /* above bottom nav */
     left: 16px;
     right: 16px;
     transform: none;
@@ -1984,5 +1984,231 @@
   .toolbarInfo {
     width: 100%;
     justify-content: space-between;
+  }
+}
+
+/* ======================================
+   MOBILE BOTTOM NAVIGATION BAR
+   ====================================== */
+.mobileBottomNav {
+  display: none;
+}
+
+.mobileNavItem {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 4px;
+  background: transparent;
+  border: none;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 65%, transparent);
+  cursor: pointer;
+  transition: color 0.2s;
+  font-size: 0.65rem;
+  font-weight: 500;
+  text-decoration: none;
+  min-height: 56px;
+}
+
+.mobileNavItem.mobileNavActive {
+  color: var(--md-sys-color-primary);
+}
+
+.mobileNavItem:active {
+  opacity: 0.7;
+}
+
+.mobileNavIndicator {
+  width: 32px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--md-sys-color-primary);
+  margin-bottom: 2px;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.mobileNavActive .mobileNavIndicator {
+  opacity: 1;
+}
+
+/* ======================================
+   FAB (Floating Action Button) – speed dial
+   ====================================== */
+.fab {
+  display: none;
+}
+
+.fabBackdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* Show bottom nav */
+  .mobileBottomNav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 64px;
+    background: color-mix(in srgb, var(--md-sys-color-surface) 96%, transparent);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 20%, transparent);
+    z-index: 40;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-shadow: 0 -4px 20px color-mix(in srgb, var(--md-sys-color-shadow) 10%, transparent);
+  }
+
+  /* Offset content so it doesn't hide behind the nav */
+  .main {
+    padding-bottom: 64px;
+  }
+
+  /* FAB container */
+  .fab {
+    display: block;
+    position: fixed;
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    right: 20px;
+    z-index: 50;
+  }
+
+  /* Speed-dial options */
+  .fabOptions {
+    position: absolute;
+    bottom: 64px;
+    right: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 12px;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(16px);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+
+  .fabOpen .fabOptions {
+    opacity: 1;
+    pointer-events: all;
+    transform: translateY(0);
+  }
+
+  .fabOption {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    justify-content: flex-end;
+  }
+
+  .fabOptionLabel {
+    background: color-mix(in srgb, var(--md-sys-color-surface) 95%, transparent);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 20%, transparent);
+    color: var(--md-sys-color-on-surface);
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--md-sys-color-shadow) 20%, transparent);
+  }
+
+  .fabOptionBtn {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    box-shadow: 0 4px 16px color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent);
+    flex-shrink: 0;
+  }
+
+  .fabOptionBtn:active {
+    transform: scale(0.92);
+  }
+
+  .fabOptionBtnUpload {
+    background: linear-gradient(135deg, var(--md-sys-color-primary), color-mix(in srgb, var(--md-sys-color-tertiary) 55%, var(--md-sys-color-primary)));
+    color: var(--md-sys-color-on-primary);
+  }
+
+  .fabOptionBtnFolder {
+    background: color-mix(in srgb, var(--md-sys-color-tertiary-container) 80%, transparent);
+    color: var(--md-sys-color-on-tertiary-container);
+    border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 15%, transparent);
+  }
+
+  .fabOptionBtnText {
+    background: color-mix(in srgb, var(--md-sys-color-primary-container) 80%, transparent);
+    color: var(--md-sys-color-on-primary-container);
+    border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 15%, transparent);
+  }
+
+  /* Main FAB button */
+  .fabMain {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--md-sys-color-primary), color-mix(in srgb, var(--md-sys-color-tertiary) 55%, var(--md-sys-color-primary)));
+    color: var(--md-sys-color-on-primary);
+    border: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 6px 24px color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
+    transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+    position: relative;
+    z-index: 1;
+  }
+
+  .fabMain:active {
+    transform: scale(0.92);
+  }
+
+  .fabOpen .fabMain {
+    transform: rotate(45deg);
+    background: color-mix(in srgb, var(--md-sys-color-error) 80%, transparent);
+    box-shadow: 0 6px 24px color-mix(in srgb, var(--md-sys-color-error) 40%, transparent);
+  }
+
+  /* Backdrop when FAB is open */
+  .fabBackdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: color-mix(in srgb, var(--md-sys-color-scrim, var(--md-sys-color-shadow)) 30%, transparent);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    animation: fadeIn 0.15s ease-out;
+  }
+
+  /* Hide desktop header actions on mobile — replaced by FAB */
+  .headerActions .newFolderBtn,
+  .headerActions .newTextBtn,
+  .headerActions .uploadBtn {
+    display: none;
+  }
+
+  /* Keep view toggle and theme toggle visible in header */
+  .headerActions {
+    gap: 8px;
+  }
+
+  /* Content padding at bottom so FAB doesn't block last item */
+  .content {
+    padding-bottom: 80px;
   }
 }
