@@ -8,12 +8,65 @@
   --border-color: rgba(255, 255, 255, 0.1);
   --glass-bg: rgba(26, 28, 35, 0.6);
   --glass-border: rgba(255, 255, 255, 0.08);
+
+  --md-sys-color-primary: #6750A4;
+  --md-sys-color-on-primary: #FFFFFF;
+  --md-sys-color-primary-container: #EADDFF;
+  --md-sys-color-on-primary-container: #21005D;
+  --md-sys-color-secondary: #625B71;
+  --md-sys-color-on-secondary: #FFFFFF;
+  --md-sys-color-secondary-container: #E8DEF8;
+  --md-sys-color-on-secondary-container: #1D192B;
+  --md-sys-color-tertiary: #7D5260;
+  --md-sys-color-on-tertiary: #FFFFFF;
+  --md-sys-color-tertiary-container: #FFD8E4;
+  --md-sys-color-on-tertiary-container: #31111D;
+  --md-sys-color-error: #B3261E;
+  --md-sys-color-on-error: #FFFFFF;
+  --md-sys-color-error-container: #F9DEDC;
+  --md-sys-color-on-error-container: #410E0B;
+  --md-sys-color-background: #FFFBFE;
+  --md-sys-color-on-background: #1C1B1F;
+  --md-sys-color-surface: #FFFBFE;
+  --md-sys-color-on-surface: #1C1B1F;
+  --md-sys-color-surface-variant: #E7E0EC;
+  --md-sys-color-on-surface-variant: #49454F;
+  --md-sys-color-outline: #79747E;
+  --md-sys-color-outline-variant: #CAC4D0;
+  --md-sys-color-shadow: #000000;
+  --md-sys-color-scrim: #000000;
+  --md-sys-color-inverse-surface: #313033;
+  --md-sys-color-inverse-on-surface: #F4EFF4;
+  --md-sys-color-inverse-primary: #D0BCFF;
+
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+[data-theme="light"] {
+  --background-dark: #fefbff;
+  --surface-dark: #fef7ff;
+  --text-main: #1d1b20;
+  --text-muted: #49454f;
+  --border-color: rgba(0, 0, 0, 0.1);
+  --glass-bg: rgba(254, 251, 255, 0.8);
+  --glass-border: rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="dark"] {
+  --background-dark: #141218;
+  --surface-dark: #1d1b20;
+  --text-main: #e6e0e9;
+  --text-muted: #cac4d0;
+  --border-color: rgba(255, 255, 255, 0.1);
+  --glass-bg: rgba(26, 28, 35, 0.6);
+  --glass-border: rgba(255, 255, 255, 0.08);
 }
 
 * {
   box-sizing: border-box;
   padding: 0;
   margin: 0;
+  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
 }
 
 html,

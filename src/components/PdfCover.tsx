@@ -46,6 +46,7 @@ export default function PdfCover({ url, className, onError }: PdfCoverProps) {
         const renderContext = {
           canvasContext: context,
           viewport: viewport,
+          canvas: canvas,
         };
 
         await page.render(renderContext).promise;

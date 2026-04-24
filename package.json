@@ -10,6 +10,9 @@
     "mount": "tsx src/scripts/webdav.ts"
   },
   "dependencies": {
+    "@material/material-color-utilities": "^0.4.0",
+    "@types/react-virtualized-auto-sizer": "^1.0.4",
+    "@types/react-window": "^1.8.8",
     "busboy": "^1.6.0",
     "dotenv": "^17.4.1",
     "epubjs": "^0.3.93",
@@ -22,6 +25,9 @@
     "pdfjs-dist": "^5.6.205",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "react-virtualized-auto-sizer": "^2.0.3",
+    "react-window": "^2.2.7",
+    "react-window-infinite-loader": "^2.0.1",
     "telegram": "^2.26.22",
     "tsx": "^4.21.0",
     "webdav-server": "^2.6.2"

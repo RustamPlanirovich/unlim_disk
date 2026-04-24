@@ -3,6 +3,8 @@
  *
  * This prevents the flood-wait bans caused by rapid messages.GetHistory calls.
  * The cache is shared across all API routes within the same Node.js process.
+ *
+ * Now includes LRU (Least Recently Used) eviction strategy to prevent memory bloat.
  */
 
 interface TelegramMessage {
@@ -19,21 +21,129 @@ interface MessageCache {
   timestamp: number;
 }
 
-let messageCache: MessageCache | null = null;
+interface CacheEntry {
+  data: MessageCache;
+  lastAccessed: number;
+}
+
+// LRU Cache implementation
+const MAX_CACHE_SIZE = 1000; // Max 1000 messages in memory
 const MESSAGE_CACHE_TTL = 30_000; // 30 seconds
+const CLEANUP_INTERVAL = 60_000; // Cleanup every 60 seconds
+
+let messageCache: MessageCache | null = null;
+let cacheAccessLog: Map<number, number> = new Map(); // messageId -> lastAccessTime
+
+// Periodic cleanup of old entries
+let cleanupTimer: NodeJS.Timeout | null = null;
+
+function startCleanupTimer() {
+  if (cleanupTimer) return;
+
+  cleanupTimer = setInterval(() => {
+    if (!messageCache) return;
+
+    const now = Date.now();
+    const oldestAllowed = now - MESSAGE_CACHE_TTL;
+
+    // Remove messages that haven't been accessed recently
+    const accessedIds = new Set<number>();
+    cacheAccessLog.forEach((lastAccess, id) => {
+      if (lastAccess >= oldestAllowed) {
+        accessedIds.add(id);
+      }
+    });
+
+    // Keep only recently accessed messages
+    if (messageCache.messages.length > MAX_CACHE_SIZE) {
+      const sortedByAccess = Array.from(cacheAccessLog.entries())
+        .sort((a, b) => b[1] - a[1]) // Sort by lastAccess descending
+        .slice(0, MAX_CACHE_SIZE)
+        .map(([id]) => id);
+
+      const keepIds = new Set(sortedByAccess);
+      messageCache.messages = messageCache.messages.filter(msg => keepIds.has(msg.id));
+
+      // Update access log
+      cacheAccessLog = new Map(sortedByAccess.map(id => [id, cacheAccessLog.get(id)!]));
+    }
+
+    // Clear access log for removed messages
+    const currentIds = new Set(messageCache.messages.map(m => m.id));
+    cacheAccessLog.forEach((_, id) => {
+      if (!currentIds.has(id)) {
+        cacheAccessLog.delete(id);
+      }
+    });
+  }, CLEANUP_INTERVAL);
+}
+
+function stopCleanupTimer() {
+  if (cleanupTimer) {
+    clearInterval(cleanupTimer);
+    cleanupTimer = null;
+  }
+}
 
 export function getCachedMessages(): MessageCache | null {
   if (!messageCache) return null;
-  if (Date.now() - messageCache.timestamp > MESSAGE_CACHE_TTL) return null;
+  if (Date.now() - messageCache.timestamp > MESSAGE_CACHE_TTL) {
+    invalidateMessageCache();
+    return null;
+  }
+
+  // Update access time for all messages in cache
+  const now = Date.now();
+  messageCache.messages.forEach(msg => {
+    cacheAccessLog.set(msg.id, now);
+  });
+
   return messageCache;
 }
 
 export function setCachedMessages(messages: TelegramMessage[], totalCount: number): void {
-  messageCache = { messages, totalCount, timestamp: Date.now() };
+  // Enforce size limit with LRU eviction
+  let messagesToCache = messages;
+
+  if (messages.length > MAX_CACHE_SIZE) {
+    // Keep only the most recent messages
+    messagesToCache = messages.slice(0, MAX_CACHE_SIZE);
+  }
+
+  messageCache = {
+    messages: messagesToCache,
+    totalCount,
+    timestamp: Date.now()
+  };
+
+  // Initialize access log for all messages
+  const now = Date.now();
+  cacheAccessLog.clear();
+  messagesToCache.forEach(msg => {
+    cacheAccessLog.set(msg.id, now);
+  });
+
+  // Start cleanup timer if not already running
+  startCleanupTimer();
 }
 
 export function invalidateMessageCache(): void {
   messageCache = null;
+  cacheAccessLog.clear();
+  stopCleanupTimer();
+}
+
+/**
+ * Get cache statistics for monitoring
+ */
+export function getCacheStats() {
+  return {
+    cachedMessageCount: messageCache?.messages.length ?? 0,
+    totalCount: messageCache?.totalCount ?? 0,
+    cacheAge: messageCache ? Date.now() - messageCache.timestamp : 0,
+    accessLogSize: cacheAccessLog.size,
+    isValid: messageCache ? Date.now() - messageCache.timestamp <= MESSAGE_CACHE_TTL : false
+  };
 }
 
 /**

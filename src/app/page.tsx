@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import styles from "./page.module.css";
@@ -41,11 +42,12 @@ import {
   Menu
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
+import ThemeToggle from "@/components/ThemeToggle";
 
 // Dynamically import PdfViewer to avoid SSR issues
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
   ssr: false,
-  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'white' }}>Loading PDF viewer...</div>
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Loading PDF viewer...</div>
 });
 
 const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
@@ -978,10 +980,10 @@ export default function Dashboard() {
             <HardDrive size={18} />
             {!sidebarCollapsed && <span>My Drive</span>}
           </a>
-          <a href="/books" className={styles.navItem}>
+          <Link href="/books" className={styles.navItem}>
             <BookOpen size={18} />
             {!sidebarCollapsed && <span>My Library</span>}
-          </a>
+          </Link>
         </div>
       </div>
 
@@ -1021,6 +1023,7 @@ export default function Dashboard() {
             <div className={styles.totalCount}>
               Total Media: {totalCount} items · {formatSize(totalSize)}
             </div>
+            <ThemeToggle />
             <button className={styles.newFolderBtn} onClick={handleCreateFolder}>
               <FolderPlus size={18} /> New Folder
             </button>
@@ -1050,13 +1053,13 @@ export default function Dashboard() {
               </span>
               {searchQuery ? (
                 <div style={{ display: 'flex', alignItems: 'center' }}>
-                  <ChevronRight size={20} style={{ margin: '0 8px', color: '#666' }} />
+                  <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} />
                   <span className={styles.active}>Search Results</span>
                 </div>
               ) : (
                 breadcrumbs.map((crumb, idx) => (
                   <div key={idx} style={{ display: 'flex', alignItems: 'center' }}>
-                    <ChevronRight size={20} style={{ margin: '0 8px', color: '#666' }} />
+                    <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} />
                     <span 
                       onClick={() => navigateUp(breadcrumbs.length - 1 - idx)}
                       className={idx === breadcrumbs.length - 1 ? styles.active : ''}
@@ -1070,9 +1073,9 @@ export default function Dashboard() {
           </div>
 
           {loading ? (
-            <div style={{ padding: '40px', color: 'rgba(255,255,255,0.6)' }}>Loading files...</div>
+            <div style={{ padding: '40px', color: 'var(--md-sys-color-on-surface-variant)' }}>Loading files...</div>
           ) : items.length === 0 ? (
-            <div style={{ padding: '40px', color: 'rgba(255,255,255,0.6)' }}>
+            <div style={{ padding: '40px', color: 'var(--md-sys-color-on-surface-variant)' }}>
               {searchQuery ? "No matching files found." : "This folder is empty."}
             </div>
           ) : (

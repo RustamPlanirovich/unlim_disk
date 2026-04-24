@@ -51,11 +51,12 @@ export default function EpubViewerCore({ url, darkMode = false }: EpubViewerProp
         }
 
         const blob = await response.blob();
+        const arrayBuffer = await blob.arrayBuffer();
 
         if (!mounted || !viewerRef.current) return;
 
         // Create book instance
-        bookInstance = ePub(blob);
+        bookInstance = ePub(arrayBuffer);
 
         // Wait for book to be ready
         await bookInstance.ready;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import styles from "./page.module.css";
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import PdfCover from "@/components/PdfCover";
 import EpubCover from "@/components/EpubCover";
+import ThemeToggle from "@/components/ThemeToggle";
 
 // Dynamically import EpubViewer to avoid SSR issues
 const EpubViewer = dynamic(() => import("@/components/EpubViewer"), {
@@ -663,14 +665,14 @@ export default function LibraryPage() {
           </button>
         </div>
         <div className={styles.nav}>
-          <a href="/" className={styles.navItem}>
+          <Link href="/" className={styles.navItem}>
             <HardDrive size={18} />
             {!sidebarCollapsed && <span>My Drive</span>}
-          </a>
-          <a href="/books" className={`${styles.navItem} ${styles.active}`}>
+          </Link>
+          <Link href="/books" className={`${styles.navItem} ${styles.active}`}>
             <BookOpen size={18} />
             {!sidebarCollapsed && <span>My Library</span>}
-          </a>
+          </Link>
         </div>
       </div>
 
@@ -824,6 +826,8 @@ export default function LibraryPage() {
               >L</button>
             </div>
 
+            <ThemeToggle />
+
             {!sidebarCollapsed && (
               <button
                 className={styles.showCategoriesBtn}
@@ -883,7 +887,7 @@ export default function LibraryPage() {
             <div className={styles.loadingState}>Loading your library...</div>
           ) : filteredBooks.length === 0 ? (
             <div className={styles.emptyState}>
-              <BookOpen size={64} style={{ opacity: 0.3, marginBottom: '16px' }} />
+              <BookOpen size={64} style={{ opacity: 0.3, marginBottom: '16px', color: 'var(--md-sys-color-primary)' }} />
               <h3>{searchQuery ? "No books found" : "Your library is empty"}</h3>
               <p>{searchQuery ? "Try adjusting your search" : "Upload books to get started"}</p>
               {!searchQuery && (
@@ -973,10 +977,10 @@ export default function LibraryPage() {
             <h2>Uploading books...</h2>
             {uploadProgress ? (
               <div style={{ marginTop: '16px' }}>
-                <p style={{ color: '#888', marginBottom: '8px' }}>
+                <p style={{ color: 'var(--md-sys-color-on-surface-variant)', marginBottom: '8px' }}>
                   Uploading book {uploadProgress.current} of {uploadProgress.total}
                 </p>
-                <p style={{ color: 'white', fontWeight: 500, marginBottom: '16px' }}>
+                <p style={{ color: 'var(--md-sys-color-on-surface)', fontWeight: 500, marginBottom: '16px' }}>
                   {uploadProgress.filename}
                 </p>
                 {uploadProgress.progressPercent !== undefined && (
@@ -995,7 +999,7 @@ export default function LibraryPage() {
                 )}
               </div>
             ) : (
-              <p style={{ color: '#888' }}>Starting upload...</p>
+              <p style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>Starting upload...</p>
             )}
           </div>
         </div>

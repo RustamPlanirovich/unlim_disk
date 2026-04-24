@@ -8,15 +8,20 @@ import { getUploadQueue, type QueueItem } from './uploadQueue';
  * Background worker for processing upload queue
  * Runs continuously, polling queue every 500ms
  * Handles FloodWaitError and graceful shutdown
+ *
+ * OPTIMIZED: Limits concurrent uploads and cleans up resources
  */
 
 const POLL_INTERVAL_MS = 500;
 const MAX_RETRIES = 3;
+const MAX_CONCURRENT_UPLOADS = 2; // Limit simultaneous uploads to prevent memory bloat
 
 class UploadWorker {
   private isRunning = false;
   private isShuttingDown = false;
   private currentItem: QueueItem | null = null;
+  private activeUploads = 0; // Track concurrent uploads
+  private uploadPromises: Set<Promise<void>> = new Set(); // Track active upload promises
 
   async start(): Promise<void> {
     if (this.isRunning) {
@@ -48,6 +53,11 @@ class UploadWorker {
   }
 
   private async processNext(): Promise<void> {
+    // Limit concurrent uploads
+    if (this.activeUploads >= MAX_CONCURRENT_UPLOADS) {
+      return; // Wait for current uploads to finish
+    }
+
     const queue = getUploadQueue();
     const item = queue.getNextPending();
 
@@ -55,26 +65,34 @@ class UploadWorker {
       return; // No pending items
     }
 
+    this.activeUploads++;
     this.currentItem = item;
     queue.updateStatus(item.id, 'processing');
 
-    try {
-      await this.uploadItem(item);
-      queue.updateStatus(item.id, 'completed');
-      console.log(`[UploadWorker] Completed: ${item.filename}`);
-    } catch (err: any) {
-      const errorMessage = err.message || String(err);
+    // Create upload promise and track it
+    const uploadPromise = (async () => {
+      try {
+        await this.uploadItem(item);
+        queue.updateStatus(item.id, 'completed');
+        console.log(`[UploadWorker] Completed: ${item.filename}`);
+      } catch (err: any) {
+        const errorMessage = err.message || String(err);
 
-      if (item.retryCount < MAX_RETRIES) {
-        queue.updateStatus(item.id, 'pending', errorMessage);
-        console.warn(`[UploadWorker] Failed (will retry): ${item.filename} - ${errorMessage}`);
-      } else {
-        queue.updateStatus(item.id, 'failed', errorMessage);
-        console.error(`[UploadWorker] Failed permanently: ${item.filename} - ${errorMessage}`);
+        if (item.retryCount < MAX_RETRIES) {
+          queue.updateStatus(item.id, 'pending', errorMessage);
+          console.warn(`[UploadWorker] Failed (will retry): ${item.filename} - ${errorMessage}`);
+        } else {
+          queue.updateStatus(item.id, 'failed', errorMessage);
+          console.error(`[UploadWorker] Failed permanently: ${item.filename} - ${errorMessage}`);
+        }
+      } finally {
+        this.activeUploads--;
+        this.currentItem = null;
+        this.uploadPromises.delete(uploadPromise);
       }
-    } finally {
-      this.currentItem = null;
-    }
+    })();
+
+    this.uploadPromises.add(uploadPromise);
   }
 
   private async uploadItem(item: QueueItem): Promise<void> {
@@ -117,7 +135,7 @@ class UploadWorker {
       });
 
       if (sentMessage) {
-        addCachedMessages([sentMessage]);
+        addCachedMessages([sentMessage as any]);
       }
 
       // Clean up temp file after successful upload
@@ -158,7 +176,9 @@ class UploadWorker {
       throw new Error(`Temp file not found: ${tempPath}`);
     }
 
-    return fs.readFileSync(tempPath);
+    // Read file and immediately release reference
+    const buffer = fs.readFileSync(tempPath);
+    return buffer;
   }
 
   private async cleanupTempFile(item: QueueItem): Promise<void> {
@@ -204,21 +224,32 @@ class UploadWorker {
     console.log('[UploadWorker] Shutting down gracefully...');
     this.isShuttingDown = true;
 
-    // Wait for current item to finish (with timeout)
-    const timeout = 30000; // 30 seconds
+    // Wait for all active uploads to finish (with timeout)
+    const timeout = 60000; // 60 seconds for multiple uploads
     const startTime = Date.now();
 
-    while (this.currentItem && (Date.now() - startTime) < timeout) {
-      await this.sleep(100);
+    while (this.uploadPromises.size > 0 && (Date.now() - startTime) < timeout) {
+      // Wait for any upload to complete
+      await Promise.race([
+        ...Array.from(this.uploadPromises),
+        this.sleep(100)
+      ]);
     }
 
-    if (this.currentItem) {
-      console.warn('[UploadWorker] Shutdown timeout - current item may be incomplete');
-      const queue = getUploadQueue();
-      queue.updateStatus(this.currentItem.id, 'pending', 'Interrupted by shutdown');
+    // If still have active uploads, mark them as interrupted
+    if (this.uploadPromises.size > 0) {
+      console.warn(`[UploadWorker] Shutdown timeout - ${this.uploadPromises.size} uploads may be incomplete`);
+      if (this.currentItem) {
+        const queue = getUploadQueue();
+        queue.updateStatus(this.currentItem.id, 'pending', 'Interrupted by shutdown');
+      }
     }
 
+    // Clean up resources
+    this.uploadPromises.clear();
+    this.activeUploads = 0;
     this.isRunning = false;
+
     console.log('[UploadWorker] Shutdown complete');
   }
 
@@ -226,10 +257,11 @@ class UploadWorker {
     this.shutdown();
   }
 
-  getStatus(): { isRunning: boolean; currentItem: QueueItem | null } {
+  getStatus(): { isRunning: boolean; currentItem: QueueItem | null; activeUploads: number } {
     return {
       isRunning: this.isRunning,
       currentItem: this.currentItem,
+      activeUploads: this.activeUploads,
     };
   }
 

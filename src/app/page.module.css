@@ -1,8 +1,8 @@
 .container {
   display: flex;
   height: 100vh;
-  background: #0f172a;
-  color: #fff;
+  background: var(--md-sys-color-background);
+  color: var(--md-sys-color-on-background);
   overflow: hidden;
   position: relative;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -10,19 +10,19 @@
 
 /* Glassmorphism helpers */
 .glassPanel {
-  background: rgba(255, 255, 255, 0.03);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 3%, transparent);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 8%, transparent);
+  box-shadow: 0 8px 32px 0 color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent);
 }
 
 .sidebar {
   width: 260px;
-  background: rgba(15, 23, 42, 0.3);
+  background: var(--md-sys-color-surface);
   backdrop-filter: blur(30px);
   -webkit-backdrop-filter: blur(30px);
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  border-right: 1px solid var(--md-sys-color-outline-variant);
   display: flex;
   flex-direction: column;
   z-index: 10;
@@ -40,9 +40,9 @@
   gap: 12px;
   font-size: 1.25rem;
   font-weight: 600;
-  color: #fff;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  text-shadow: 0 2px 10px rgba(255,255,255,0.2);
+  color: var(--md-sys-color-on-surface);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  text-shadow: 0 2px 10px color-mix(in srgb, var(--md-sys-color-on-surface) 20%, transparent);
   position: relative;
   justify-content: center;
   overflow: hidden;
@@ -55,8 +55,8 @@
 }
 
 .brandIcon {
-  color: #60a5fa;
-  filter: drop-shadow(0 0 8px rgba(96, 165, 250, 0.5));
+  color: var(--md-sys-color-primary);
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent));
 }
 
 .nav {
@@ -77,7 +77,7 @@
   gap: 12px;
   padding: 12px 16px;
   border-radius: 8px;
-  color: rgba(255,255,255,0.7);
+  color: var(--md-sys-color-on-surface-variant);
   text-decoration: none;
   font-weight: 500;
   transition: all 0.3s ease;
@@ -91,14 +91,14 @@
 }
 
 .navItem:hover {
-  background-color: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background-color: var(--md-sys-color-surface-variant);
+  color: var(--md-sys-color-on-surface);
 }
 
 .navItem.active {
-  background-color: rgba(96, 165, 250, 0.15);
-  color: #60a5fa;
-  border: 1px solid rgba(96, 165, 250, 0.2);
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
 }
 
 .collapseBtn {
@@ -106,9 +106,9 @@
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.6);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 60%, transparent);
   width: 28px;
   height: 28px;
   border-radius: 6px;
@@ -121,8 +121,8 @@
 }
 
 .collapseBtn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent);
+  color: var(--md-sys-color-on-surface);
   transform: translateY(-50%) scale(1.05);
 }
 
@@ -156,8 +156,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 32px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(15, 23, 42, 0.2);
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
   backdrop-filter: blur(20px);
   z-index: 10;
 }
@@ -166,30 +166,30 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  background-color: rgba(0, 0, 0, 0.2);
+  background-color: var(--md-sys-color-surface-variant);
   padding: 10px 16px;
   border-radius: 24px;
   width: 400px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--md-sys-color-outline);
   transition: border-color 0.2s, background-color 0.2s;
-  box-shadow: inset 0 2px 4px rgba(0,0,0,0.2);
+  box-shadow: inset 0 2px 4px color-mix(in srgb, var(--md-sys-color-background) 10%, transparent);
 }
 
 .searchBar:focus-within {
-  border-color: rgba(96, 165, 250, 0.5);
-  background-color: rgba(0, 0, 0, 0.3);
+  border-color: var(--md-sys-color-primary);
+  background-color: var(--md-sys-color-surface);
 }
 
 .searchBar input {
   background: transparent;
   border: none;
-  color: #fff;
+  color: var(--md-sys-color-on-surface);
   outline: none;
   width: 100%;
 }
 
 .searchBar input::placeholder {
-  color: rgba(255,255,255,0.4);
+  color: var(--md-sys-color-outline);
 }
 
 /* Hide mobile menu buttons on desktop */
@@ -209,29 +209,32 @@
   display: flex;
   align-items: center;
   gap: 16px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .totalCount {
-  padding: 8px 16px;
-  background-color: rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
+  padding: 10px 16px;
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container) 18%, transparent);
+  border-radius: 16px;
   font-size: 0.9rem;
-  color: rgba(255,255,255,0.8);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  color: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 18%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--md-sys-color-surface) 25%, transparent);
 }
 
 .viewToggle {
   display: flex;
-  background: rgba(0, 0, 0, 0.3);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 30%, transparent);
   border-radius: 8px;
   padding: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
 }
 
 .viewBtn {
   background: transparent;
   border: none;
-  color: rgba(255,255,255,0.5);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 50%, transparent);
   padding: 6px;
   border-radius: 6px;
   cursor: pointer;
@@ -239,54 +242,55 @@
 }
 
 .viewBtn:hover {
-  color: white;
+  color: var(--md-sys-color-on-surface);
 }
 
 .viewBtn.active {
-  background: rgba(255, 255, 255, 0.15);
-  color: white;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container) 15%, transparent);
+  color: var(--md-sys-color-on-secondary-container);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--md-sys-color-shadow) 20%, transparent);
 }
 
 .uploadBtn {
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
-  color: white;
+  background: linear-gradient(135deg, var(--md-sys-color-primary), color-mix(in srgb, var(--md-sys-color-tertiary) 55%, var(--md-sys-color-primary)));
+  color: var(--md-sys-color-on-primary);
   border: none;
   padding: 10px 20px;
-  border-radius: 8px;
-  font-weight: 600;
+  border-radius: 18px;
+  font-weight: 700;
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: pointer;
   transition: all 0.2s;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
-  border: 1px solid rgba(255,255,255,0.1);
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
 }
 
 .uploadBtn:hover {
   transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(59, 130, 246, 0.6);
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--md-sys-color-primary) 60%, transparent);
   filter: brightness(1.1);
 }
 
 .newFolderBtn {
-  background: rgba(255, 255, 255, 0.05);
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, var(--md-sys-color-tertiary-container) 55%, transparent);
+  color: var(--md-sys-color-on-tertiary-container);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 20%, transparent);
   padding: 10px 20px;
-  border-radius: 8px;
-  font-weight: 600;
+  border-radius: 18px;
+  font-weight: 700;
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: pointer;
   transition: all 0.2s;
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--md-sys-color-tertiary) 16%, transparent);
 }
 
 .newFolderBtn:hover {
-  background: rgba(255,255,255,0.1);
-  border-color: rgba(255, 255, 255, 0.4);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent);
+  border-color: color-mix(in srgb, var(--md-sys-color-outline) 40%, transparent);
 }
 
 .uploadInput {
@@ -300,7 +304,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(59, 130, 246, 0.15);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 15%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   display: flex;
@@ -309,17 +313,17 @@
   z-index: 90;
   animation: fadeIn 0.3s ease-out;
   cursor: pointer;
-  border: 4px dashed rgba(59, 130, 246, 0.6);
+  border: 4px dashed color-mix(in srgb, var(--md-sys-color-primary) 60%, transparent);
 }
 
 .dropZoneContent {
-  background: rgba(20, 25, 40, 0.8);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 80%, transparent);
   backdrop-filter: blur(40px);
   -webkit-backdrop-filter: blur(40px);
   padding: 60px 80px;
   border-radius: 24px;
-  border: 2px dashed rgba(96, 165, 250, 0.8);
-  box-shadow: 0 32px 64px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  border: 2px dashed color-mix(in srgb, var(--md-sys-color-primary) 80%, transparent);
+  box-shadow: 0 32px 64px color-mix(in srgb, var(--md-sys-color-shadow) 50%, transparent), inset 0 1px 0 color-mix(in srgb, var(--md-sys-color-outline-variant) 10%, transparent);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -329,22 +333,22 @@
 }
 
 .dropZoneContent svg {
-  color: #60a5fa;
-  filter: drop-shadow(0 0 20px rgba(96, 165, 250, 0.6));
+  color: var(--md-sys-color-primary);
+  filter: drop-shadow(0 0 20px color-mix(in srgb, var(--md-sys-color-primary) 60%, transparent));
   animation: bounce 1.5s ease-in-out infinite;
 }
 
 .dropZoneContent h2 {
   font-size: 2rem;
   font-weight: 700;
-  color: #fff;
+  color: var(--md-sys-color-on-surface);
   margin: 0;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  text-shadow: 0 2px 10px color-mix(in srgb, var(--md-sys-color-shadow) 50%, transparent);
 }
 
 .dropZoneContent p {
   font-size: 1.1rem;
-  color: rgba(255, 255, 255, 0.7);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 70%, transparent);
   margin: 0;
 }
 
@@ -369,16 +373,23 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 24px;
+  margin-bottom: 28px;
+  padding: 22px 24px;
+  border-radius: 28px;
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, var(--md-sys-color-primary) 16%, transparent) 0%, transparent 42%),
+    linear-gradient(135deg, color-mix(in srgb, var(--md-sys-color-surface) 88%, transparent), color-mix(in srgb, var(--md-sys-color-secondary-container) 18%, transparent));
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 14%, transparent);
+  box-shadow: 0 16px 40px color-mix(in srgb, var(--md-sys-color-shadow) 16%, transparent);
 }
 
 .breadcrumb {
   display: flex;
   align-items: center;
   font-size: 1.25rem;
-  font-weight: 500;
-  color: rgba(255,255,255,0.6);
-  text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+  font-weight: 600;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 72%, transparent);
+  text-shadow: 0 1px 4px color-mix(in srgb, var(--md-sys-color-shadow) 18%, transparent);
 }
 
 .breadcrumb span {
@@ -387,12 +398,16 @@
 }
 
 .breadcrumb span:hover {
-  color: #fff;
+  color: var(--md-sys-color-on-surface);
 }
 
 .breadcrumb span.active {
-  color: #fff;
+  color: var(--md-sys-color-on-surface);
   pointer-events: none;
+}
+
+.active {
+  color: var(--md-sys-color-primary);
 }
 
 /* Grid View styling */
@@ -403,10 +418,10 @@
 }
 
 .fileCard {
-  background: rgba(255, 255, 255, 0.03);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 3%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 10%, transparent);
   border-radius: 12px;
   padding: 16px 12px;
   display: flex;
@@ -414,21 +429,21 @@
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
   position: relative;
   overflow: hidden;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--md-sys-color-shadow) 10%, transparent);
 }
 
 .fileCard:hover {
   transform: translateY(-4px) scale(1.02);
-  border-color: rgba(255,255,255,0.3);
-  box-shadow: 0 12px 32px rgba(0,0,0,0.4);
-  background: rgba(255, 255, 255, 0.06);
+  border-color: color-mix(in srgb, var(--md-sys-color-outline) 30%, transparent);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--md-sys-color-shadow) 40%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 6%, transparent);
 }
 
 .fileCard::before {
   content: "";
   position: absolute;
   top: 0; left: 0; right: 0; bottom: 0;
-  background: linear-gradient(135deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0) 100%);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent) 0%, transparent 100%);
   pointer-events: none;
 }
 
@@ -440,10 +455,10 @@
 }
 
 .fileListRow {
-  background: rgba(255, 255, 255, 0.03);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 3%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 10%, transparent);
   border-radius: 12px;
   padding: 12px 20px;
   display: grid;
@@ -451,12 +466,12 @@
   align-items: center;
   transition: all 0.2s;
   position: relative;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--md-sys-color-shadow) 10%, transparent);
 }
 
 .fileListRow:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 8%, transparent);
+  border-color: color-mix(in srgb, var(--md-sys-color-outline) 20%, transparent);
   transform: translateX(4px);
 }
 
@@ -466,8 +481,8 @@
   object-fit: cover;
   border-radius: 12px;
   margin-bottom: 12px;
-  background-color: rgba(0,0,0,0.2);
-  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+  background-color: color-mix(in srgb, var(--md-sys-color-surface-variant) 20%, transparent);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--md-sys-color-shadow) 20%, transparent);
 }
 
 .fileListRow .fileCover {
@@ -483,7 +498,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #60a5fa;
+  color: var(--md-sys-color-primary);
   margin-bottom: 12px;
   background-color: transparent;
   position: relative;
@@ -501,7 +516,7 @@
   align-items: center;
   justify-content: center;
   margin-bottom: 12px;
-  color: #fbbf24;
+  color: var(--md-sys-color-tertiary);
   background-color: transparent;
 }
 
@@ -530,22 +545,22 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--md-sys-color-shadow) 50%, transparent);
 }
 
 .fileDate {
   font-size: 0.8rem;
-  color: rgba(255,255,255,0.5);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 50%, transparent);
 }
 
 .fileSize {
   font-size: 0.85rem;
-  color: rgba(255,255,255,0.6);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 60%, transparent);
 }
 
 .fileAuthor {
   font-size: 0.8rem;
-  color: rgba(255,255,255,0.7);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 70%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -560,12 +575,12 @@
   gap: 6px;
   opacity: 0;
   transition: opacity 0.2s, transform 0.2s;
-  background: rgba(15, 23, 42, 0.6);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 60%, transparent);
   padding: 6px;
   border-radius: 12px;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(255,255,255,0.1);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 10%, transparent);
   transform: translateY(-4px);
 }
 
@@ -585,7 +600,7 @@
 .actionBtn {
   background: transparent;
   border: none;
-  color: rgba(255,255,255,0.7);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 70%, transparent);
   padding: 6px;
   border-radius: 6px;
   cursor: pointer;
@@ -596,15 +611,15 @@
 }
 
 .actionBtn:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.2);
+  color: var(--md-sys-color-on-surface);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 20%, transparent);
 }
 
 /* Modals Restyled to Glass */
 .uploadOverlay {
   position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(0, 0, 0, 0.4);
+  background: color-mix(in srgb, var(--md-sys-color-scrim, var(--md-sys-color-shadow)) 40%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   display: flex;
@@ -618,37 +633,37 @@
 .progressBarBg {
   width: 100%;
   height: 8px;
-  background: rgba(0, 0, 0, 0.3);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 30%, transparent);
   border-radius: 4px;
   overflow: hidden;
-  box-shadow: inset 0 1px 3px rgba(0,0,0,0.2);
+  box-shadow: inset 0 1px 3px color-mix(in srgb, var(--md-sys-color-shadow) 20%, transparent);
 }
 
 .progressBarFill {
   height: 100%;
-  background: linear-gradient(90deg, #3b82f6, #60a5fa);
+  background: linear-gradient(90deg, var(--md-sys-color-primary), var(--md-sys-color-primary-container));
   border-radius: 4px;
   transition: width 0.2s ease-out;
-  box-shadow: 0 0 10px rgba(96, 165, 250, 0.5);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
 }
 
 .progressStats {
   display: flex;
   justify-content: space-between;
   font-size: 0.85rem;
-  color: rgba(255,255,255,0.7);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 70%, transparent);
   font-weight: 500;
   margin-top: 4px;
 }
 
 .uploadModal, .metadataModal, .moveModal {
-  background: rgba(20, 25, 40, 0.6);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 60%, transparent);
   backdrop-filter: blur(40px);
   -webkit-backdrop-filter: blur(40px);
   padding: 40px;
   border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: 0 32px 64px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.1);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 15%, transparent);
+  box-shadow: 0 32px 64px color-mix(in srgb, var(--md-sys-color-shadow) 50%, transparent), inset 0 1px 0 color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -664,17 +679,17 @@
 }
 
 .viewerModal {
-  background: rgba(10, 15, 25, 0.8);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 80%, transparent);
   backdrop-filter: blur(40px);
   -webkit-backdrop-filter: blur(40px);
   width: 90vw;
   height: 90vh;
   border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 15%, transparent);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 32px 64px rgba(0,0,0,0.6);
+  box-shadow: 0 32px 64px color-mix(in srgb, var(--md-sys-color-shadow) 60%, transparent);
 }
 
 .viewerHeader {
@@ -683,14 +698,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(0,0,0,0.2);
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 10%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 20%, transparent);
 }
 
 .viewerCloseBtn {
-  background: rgba(255,255,255,0.1);
-  border: 1px solid rgba(255,255,255,0.1);
-  color: #fff;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
+  color: var(--md-sys-color-on-surface);
   cursor: pointer;
   border-radius: 50%;
   width: 36px;
@@ -701,14 +716,15 @@
   transition: all 0.2s;
 }
 
-.viewerCloseBtn:hover { 
-  background: rgba(239, 68, 68, 0.8); 
+.viewerCloseBtn:hover {
+  background: color-mix(in srgb, var(--md-sys-color-error) 80%, transparent);
+  color: var(--md-sys-color-on-error);
   transform: scale(1.05);
 }
 
 .viewerBody {
   flex-grow: 1;
-  background: rgba(0,0,0,0.5);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 50%, transparent);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -717,32 +733,32 @@
 }
 
 .inputField {
-  background: rgba(0, 0, 0, 0.2);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 20%, transparent);
   padding: 12px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
   border-radius: 12px;
-  color: white;
+  color: var(--md-sys-color-on-surface);
   width: 100%;
   transition: all 0.2s;
-  box-shadow: inset 0 2px 4px rgba(0,0,0,0.1);
+  box-shadow: inset 0 2px 4px color-mix(in srgb, var(--md-sys-color-shadow) 10%, transparent);
 }
 
 .inputField:focus {
   outline: none;
-  border-color: #60a5fa;
-  background: rgba(0,0,0,0.3);
+  border-color: var(--md-sys-color-primary);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 30%, transparent);
 }
 
 .modalBtn {
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
-  color: white;
-  border: 1px solid rgba(255,255,255,0.2);
+  background: linear-gradient(135deg, var(--md-sys-color-primary), var(--md-sys-color-primary-container));
+  color: var(--md-sys-color-on-primary);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 20%, transparent);
   padding: 12px 24px;
   border-radius: 12px;
   cursor: pointer;
   font-weight: 600;
   transition: all 0.2s;
-  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
 }
 .modalBtn:hover {
   filter: brightness(1.1);
@@ -750,23 +766,23 @@
 }
 
 .modalBtnSecondary {
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255,255,255,0.8);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 5%, transparent);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
   padding: 12px 24px;
   border-radius: 12px;
   cursor: pointer;
   transition: all 0.2s;
 }
 .modalBtnSecondary:hover {
-  background: rgba(255,255,255,0.1);
-  color: #fff;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent);
+  color: var(--md-sys-color-on-surface);
 }
 
 .movePathItem {
   padding: 14px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  background: rgba(0, 0, 0, 0.15);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 5%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 15%, transparent);
   border-radius: 12px;
   text-align: left;
   cursor: pointer;
@@ -776,8 +792,8 @@
 }
 
 .movePathItem:hover {
-  border-color: rgba(96, 165, 250, 0.5);
-  background: rgba(96, 165, 250, 0.1);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 10%, transparent);
   transform: translateX(4px);
 }
 
@@ -865,9 +881,9 @@
     left: 16px;
     top: 50%;
     transform: translateY(-50%);
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.9);
+    background: color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
+    color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 90%, transparent);
     width: 40px;
     height: 40px;
     border-radius: 8px;
@@ -880,8 +896,8 @@
   }
 
   .hamburgerBtn:hover {
-    background: rgba(255, 255, 255, 0.15);
-    color: #fff;
+    background: color-mix(in srgb, var(--md-sys-color-surface-variant) 15%, transparent);
+    color: var(--md-sys-color-on-surface);
   }
 
   .hamburgerBtn:active {
@@ -895,7 +911,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    background: rgba(0, 0, 0, 0.5);
+    background: color-mix(in srgb, var(--md-sys-color-scrim, var(--md-sys-color-shadow)) 50%, transparent);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
     z-index: 99;
@@ -907,9 +923,9 @@
     position: absolute;
     top: 16px;
     right: 16px;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.9);
+    background: color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
+    color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 90%, transparent);
     width: 36px;
     height: 36px;
     border-radius: 50%;
@@ -922,8 +938,8 @@
   }
 
   .mobileCloseBtn:hover {
-    background: rgba(239, 68, 68, 0.3);
-    color: #fff;
+    background: color-mix(in srgb, var(--md-sys-color-error) 30%, transparent);
+    color: var(--md-sys-color-on-error);
   }
 
   .sidebar {
@@ -938,11 +954,11 @@
     z-index: 100;
     min-height: auto;
     padding: 0;
-    background: rgba(15, 23, 42, 0.95);
+    background: color-mix(in srgb, var(--md-sys-color-surface) 95%, transparent);
     backdrop-filter: blur(30px);
     -webkit-backdrop-filter: blur(30px);
     transition: left 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.5);
+    box-shadow: 4px 0 24px color-mix(in srgb, var(--md-sys-color-shadow) 50%, transparent);
   }
 
   .mobileSidebarOpen {
@@ -1123,8 +1139,8 @@
     margin-top: 8px;
     padding: 4px;
     border-radius: 8px;
-    background: rgba(0, 0, 0, 0.25);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: color-mix(in srgb, var(--md-sys-color-surface-variant) 25%, transparent);
+    border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 6%, transparent);
     justify-content: center;
     gap: 2px;
   }
@@ -1372,14 +1388,14 @@
    ====================================== */
 
 .audioPlayerModal {
-  background: rgba(10, 12, 20, 0.75);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 75%, transparent);
   backdrop-filter: blur(48px);
   -webkit-backdrop-filter: blur(48px);
   width: 420px;
   max-width: 92vw;
   border-radius: 28px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 40px 80px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.08);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 12%, transparent);
+  box-shadow: 0 40px 80px color-mix(in srgb, var(--md-sys-color-shadow) 70%, transparent), inset 0 1px 0 color-mix(in srgb, var(--md-sys-color-surface-variant) 8%, transparent);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1409,7 +1425,7 @@
   position: absolute;
   inset: -12px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(96,165,250,0.18) 0%, transparent 70%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--md-sys-color-primary) 18%, transparent) 0%, transparent 70%);
   animation: orbGlow 3s ease-in-out infinite;
 }
 
@@ -1422,47 +1438,47 @@
   width: 120px;
   height: 120px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #1e3a5f 0%, #1e293b 60%, #0f172a 100%);
-  border: 2px solid rgba(96,165,250,0.3);
+  background: linear-gradient(135deg, var(--md-sys-color-primary-container) 0%, var(--md-sys-color-surface) 60%, var(--md-sys-color-surface-variant) 100%);
+  border: 2px solid color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
   transition: border-color 0.3s, box-shadow 0.3s;
-  box-shadow: 0 0 0 0 rgba(96,165,250,0);
+  box-shadow: 0 0 0 0 transparent;
 }
 
 .audioOrbPulse {
-  border-color: rgba(96,165,250,0.7);
-  box-shadow: 0 0 32px 4px rgba(96,165,250,0.25);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 70%, transparent);
+  box-shadow: 0 0 32px 4px color-mix(in srgb, var(--md-sys-color-primary) 25%, transparent);
   animation: audioOrbPulse 1.8s ease-in-out infinite;
 }
 
 @keyframes audioOrbPulse {
-  0%, 100% { box-shadow: 0 0 20px 4px rgba(96,165,250,0.2); }
-  50% { box-shadow: 0 0 40px 12px rgba(96,165,250,0.35); }
+  0%, 100% { box-shadow: 0 0 20px 4px color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent); }
+  50% { box-shadow: 0 0 40px 12px color-mix(in srgb, var(--md-sys-color-primary) 35%, transparent); }
 }
 
 .audioMusicIcon {
-  color: #60a5fa;
-  filter: drop-shadow(0 0 12px rgba(96,165,250,0.7));
+  color: var(--md-sys-color-primary);
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--md-sys-color-primary) 70%, transparent));
 }
 
 /* --- Track info --- */
 .audioTrackTitle {
   font-size: 1rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--md-sys-color-on-surface);
   text-align: center;
   width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+  text-shadow: 0 1px 4px color-mix(in srgb, var(--md-sys-color-shadow) 50%, transparent);
 }
 
 .audioTrackArtist {
   font-size: 0.85rem;
-  color: rgba(255,255,255,0.5);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 50%, transparent);
   text-align: center;
   margin-top: -12px;
 }
@@ -1477,7 +1493,7 @@
 
 .audioTime {
   font-size: 0.78rem;
-  color: rgba(255,255,255,0.5);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 50%, transparent);
   min-width: 36px;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -1490,7 +1506,7 @@
   flex: 1;
   height: 4px;
   border-radius: 2px;
-  background: rgba(255,255,255,0.12);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 12%, transparent);
   outline: none;
   cursor: pointer;
   transition: height 0.15s;
@@ -1507,9 +1523,9 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #60a5fa;
+  background: var(--md-sys-color-primary);
   cursor: pointer;
-  box-shadow: 0 0 8px rgba(96,165,250,0.6);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--md-sys-color-primary) 60%, transparent);
   transition: transform 0.15s;
 }
 
@@ -1519,7 +1535,7 @@
 }
 
 .audioSeekBar::-webkit-slider-runnable-track {
-  background: linear-gradient(90deg, #3b82f6 var(--seek-pct, 0%), rgba(255,255,255,0.12) var(--seek-pct, 0%));
+  background: linear-gradient(90deg, var(--md-sys-color-primary) var(--seek-pct, 0%), color-mix(in srgb, var(--md-sys-color-surface-variant) 12%, transparent) var(--seek-pct, 0%));
   border-radius: 2px;
 }
 
@@ -1536,21 +1552,21 @@
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #3b82f6, #2563eb);
+  background: linear-gradient(135deg, var(--md-sys-color-primary), var(--md-sys-color-primary-container));
   border: none;
-  color: white;
+  color: var(--md-sys-color-on-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: all 0.2s;
-  box-shadow: 0 6px 24px rgba(59,130,246,0.5);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
   position: relative;
 }
 
 .audioPlayBtn:hover {
   transform: scale(1.08);
-  box-shadow: 0 8px 32px rgba(59,130,246,0.7);
+  box-shadow: 0 8px 32px color-mix(in srgb, var(--md-sys-color-primary) 70%, transparent);
 }
 
 .audioPlayBtn:active {
@@ -1558,9 +1574,9 @@
 }
 
 .audioSkipBtn {
-  background: rgba(255,255,255,0.07);
-  border: 1px solid rgba(255,255,255,0.1);
-  color: rgba(255,255,255,0.7);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 70%, transparent);
   width: 48px;
   height: 48px;
   border-radius: 50%;
@@ -1575,8 +1591,8 @@
 }
 
 .audioSkipBtn:hover {
-  background: rgba(255,255,255,0.14);
-  color: white;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 14%, transparent);
+  color: var(--md-sys-color-on-surface);
 }
 
 .audioSkipLabel {
@@ -1598,7 +1614,7 @@
 .audioMuteBtn {
   background: transparent;
   border: none;
-  color: rgba(255,255,255,0.6);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 60%, transparent);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -1607,7 +1623,7 @@
   transition: color 0.2s;
 }
 
-.audioMuteBtn:hover { color: white; }
+.audioMuteBtn:hover { color: var(--md-sys-color-on-surface); }
 
 /* --- Download link --- */
 .audioDownloadLink {
@@ -1615,18 +1631,18 @@
   align-items: center;
   gap: 6px;
   font-size: 0.82rem;
-  color: rgba(255,255,255,0.45);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 45%, transparent);
   text-decoration: none;
-  border: 1px solid rgba(255,255,255,0.1);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 10%, transparent);
   padding: 6px 14px;
   border-radius: 20px;
   transition: all 0.2s;
 }
 
 .audioDownloadLink:hover {
-  color: white;
-  border-color: rgba(255,255,255,0.3);
-  background: rgba(255,255,255,0.06);
+  color: var(--md-sys-color-on-surface);
+  border-color: color-mix(in srgb, var(--md-sys-color-outline) 30%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 6%, transparent);
 }
 
 /* --- Spinner --- */
@@ -1634,8 +1650,8 @@
   display: inline-block;
   width: 24px;
   height: 24px;
-  border: 3px solid rgba(255,255,255,0.3);
-  border-top-color: white;
+  border: 3px solid color-mix(in srgb, var(--md-sys-color-on-surface-variant) 30%, transparent);
+  border-top-color: var(--md-sys-color-on-surface);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -1650,10 +1666,10 @@
   top: 8px;
   left: 8px;
   z-index: 10;
-  background: rgba(15, 23, 42, 0.9);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 90%, transparent);
   border-radius: 6px;
   padding: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 20%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1668,21 +1684,21 @@
   width: 20px;
   height: 20px;
   cursor: pointer;
-  accent-color: #3b82f6;
+  accent-color: var(--md-sys-color-primary);
 }
 
 .fileCard[data-selected="true"],
 .fileListRow[data-selected="true"] {
-  background: rgba(59, 130, 246, 0.15);
-  border-color: rgba(59, 130, 246, 0.5);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 15%, transparent);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
 }
 
 .dragPreview {
   position: fixed;
   top: -1000px;
   padding: 8px 16px;
-  background: rgba(59, 130, 246, 0.9);
-  color: white;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 90%, transparent);
+  color: var(--md-sys-color-on-primary);
   border-radius: 8px;
   font-weight: 600;
   pointer-events: none;
@@ -1710,16 +1726,16 @@
 }
 
 .toolbarContent {
-  background: rgba(20, 25, 40, 0.95);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 95%, transparent);
   backdrop-filter: blur(40px);
   -webkit-backdrop-filter: blur(40px);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 15%, transparent);
   border-radius: 16px;
   padding: 12px 20px;
   display: flex;
   align-items: center;
   gap: 24px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 16px 48px color-mix(in srgb, var(--md-sys-color-shadow) 60%, transparent);
 }
 
 .toolbarInfo {
@@ -1730,14 +1746,14 @@
 
 .selectedCount {
   font-weight: 600;
-  color: #60a5fa;
+  color: var(--md-sys-color-primary);
   font-size: 0.95rem;
 }
 
 .toolbarBtn {
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: rgba(255, 255, 255, 0.7);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline) 20%, transparent);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 70%, transparent);
   padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
@@ -1746,9 +1762,9 @@
 }
 
 .toolbarBtn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: white;
-  border-color: rgba(255, 255, 255, 0.3);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 10%, transparent);
+  color: var(--md-sys-color-on-surface);
+  border-color: color-mix(in srgb, var(--md-sys-color-outline) 30%, transparent);
 }
 
 .toolbarActions {
@@ -1761,9 +1777,9 @@
   align-items: center;
   gap: 6px;
   padding: 8px 16px;
-  background: rgba(59, 130, 246, 0.15);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  color: #60a5fa;
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
+  color: var(--md-sys-color-primary);
   border-radius: 8px;
   cursor: pointer;
   transition: all 0.2s;
@@ -1772,8 +1788,8 @@
 }
 
 .toolbarActionBtn:hover {
-  background: rgba(59, 130, 246, 0.25);
-  border-color: rgba(59, 130, 246, 0.5);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 25%, transparent);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 50%, transparent);
   transform: translateY(-1px);
 }
 
