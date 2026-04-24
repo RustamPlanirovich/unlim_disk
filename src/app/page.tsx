@@ -18,7 +18,6 @@ import {
   BookOpen,
   X,
   HardDrive,
-  Edit2,
   LayoutGrid,
   List,
   Download,
@@ -39,7 +38,11 @@ import {
   Music,
   ChevronLeft,
   ChevronRight as ChevronRightIcon,
-  Menu
+  Menu,
+  Share2,
+  Plus,
+  Copy,
+  Save
 } from "lucide-react";
 import EpubViewer from "@/components/EpubViewer";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -88,7 +91,54 @@ interface DriveItem {
   author?: string;
   year?: string;
   coverUrl?: string;
+  isChunked?: boolean;
+  chunkIds?: number[];
 }
+
+interface BulkMoveContext {
+  type: 'bulk';
+  ids: number[];
+}
+
+type MoveContext = DriveItem | BulkMoveContext;
+
+type FileSystemEntry = {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+};
+
+type FileSystemFileEntry = FileSystemEntry & {
+  isFile: true;
+  isDirectory: false;
+  file: (callback: (file: File) => void) => void;
+};
+
+type FileSystemDirectoryEntry = FileSystemEntry & {
+  isFile: false;
+  isDirectory: true;
+  createReader: () => {
+    readEntries: (callback: (entries: FileSystemEntryWithChildren[]) => void) => void;
+  };
+};
+
+type FileSystemEntryWithChildren = FileSystemFileEntry | FileSystemDirectoryEntry;
+
+const isFileSystemFileEntry = (entry: FileSystemEntryWithChildren): entry is FileSystemFileEntry => entry.isFile;
+
+const isBulkMoveContext = (context: MoveContext | null): context is BulkMoveContext => {
+  return context?.type === 'bulk';
+};
+
+const getItemIds = (item: DriveItem) => item.isChunked && item.chunkIds ? item.chunkIds : [item.id];
+
+const getItemStreamUrl = (item: DriveItem, download = false) => {
+  const filename = encodeURIComponent(item.filename || 'download');
+  if (item.isChunked && item.chunkIds?.length) {
+    return `/api/stream?ids=${item.chunkIds.join(',')}${download ? `&download=true&filename=${filename}` : ''}`;
+  }
+  return `/api/stream?id=${item.id}${download ? `&download=true&filename=${filename}` : ''}`;
+};
 
 export default function Dashboard() {
   const router = useRouter();
@@ -115,9 +165,14 @@ export default function Dashboard() {
   } | null>(null);
   
   // Modals
-  const [moveContext, setMoveContext] = useState<DriveItem | null>(null);
+  const [moveContext, setMoveContext] = useState<MoveContext | null>(null);
   const [metadataContext, setMetadataContext] = useState<DriveItem | null>(null);
   const [viewerContext, setViewerContext] = useState<DriveItem | null>(null);
+  const [textEditorOpen, setTextEditorOpen] = useState(false);
+  const [textEditorSaving, setTextEditorSaving] = useState(false);
+  const [textEditorError, setTextEditorError] = useState<string | null>(null);
+  const [savedTextFileId, setSavedTextFileId] = useState<number | null>(null);
+  const [textForm, setTextForm] = useState({ filename: '', content: '' });
 
   // Audio Player State
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -140,12 +195,99 @@ export default function Dashboard() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [selectionMode, setSelectionMode] = useState(false);
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const [draggedItems, setDraggedItems] = useState<DriveItem[]>([]);
 
   // Forms
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
   
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const getNormalizedTextFilename = useCallback((filename: string) => {
+    const trimmed = filename.trim();
+    if (!trimmed) return '';
+    return trimmed.toLowerCase().endsWith('.txt') ? trimmed : `${trimmed}.txt`;
+  }, []);
+
+  const resetTextEditor = useCallback(() => {
+    setTextEditorOpen(false);
+    setTextEditorSaving(false);
+    setTextEditorError(null);
+    setSavedTextFileId(null);
+    setTextForm({ filename: '', content: '' });
+  }, []);
+
+  const openTextEditor = useCallback(() => {
+    setTextEditorError(null);
+    setSavedTextFileId(null);
+    setTextForm({ filename: '', content: '' });
+    setTextEditorOpen(true);
+  }, []);
+
+  const downloadTextDraft = useCallback(() => {
+    const filename = getNormalizedTextFilename(textForm.filename) || 'untitled.txt';
+    const blob = new Blob([textForm.content], { type: 'text/plain;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
+  }, [getNormalizedTextFilename, textForm.content, textForm.filename]);
+
+  const getTextShareUrl = useCallback((id?: number | null) => {
+    if (!id || typeof window === 'undefined') return null;
+    return `${window.location.origin}/api/share/text/${id}`;
+  }, []);
+
+  const shareTextFile = useCallback(async () => {
+    if (!savedTextFileId) {
+      setTextEditorError('Сначала сохраните файл, чтобы поделиться ссылкой.');
+      return;
+    }
+
+    const shareUrl = getTextShareUrl(savedTextFileId);
+    if (!shareUrl) return;
+
+    const title = getNormalizedTextFilename(textForm.filename) || 'untitled.txt';
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title,
+          text: textForm.content.slice(0, 2000) || title,
+          url: shareUrl,
+        });
+        return;
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      alert('Публичная ссылка скопирована в буфер обмена.');
+    } catch {
+      prompt('Скопируйте публичную ссылку:', shareUrl);
+    }
+  }, [getNormalizedTextFilename, getTextShareUrl, savedTextFileId, textForm.content, textForm.filename]);
+
+  const copyShareLink = useCallback(async () => {
+    const shareUrl = getTextShareUrl(savedTextFileId);
+    if (!shareUrl) {
+      setTextEditorError('Сначала сохраните файл, чтобы получить ссылку.');
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      alert('Ссылка скопирована.');
+    } catch {
+      prompt('Скопируйте ссылку:', shareUrl);
+    }
+  }, [getTextShareUrl, savedTextFileId]);
 
   // Returns true for any audio MIME type or audio file extension
   const isAudioFile = useCallback((item: DriveItem): boolean => {
@@ -247,15 +389,7 @@ export default function Dashboard() {
     };
   }, [viewerContext, closeViewer, mobileMenuOpen, selectionMode, selectedIds, searchQuery]);
 
-  useEffect(() => {
-    const delayDebounceFn = setTimeout(() => {
-      fetchItems(currentPath, searchQuery);
-    }, 300);
-
-    return () => clearTimeout(delayDebounceFn);
-  }, [currentPath, searchQuery]);
-
-  const fetchItems = async (targetPath: string, search: string = '', bustCache: boolean = false) => {
+  const fetchItems = useCallback(async (targetPath: string, search: string = '', bustCache: boolean = false) => {
     setLoading(true);
     try {
       const bustParam = bustCache ? '&bust=true' : '';
@@ -275,8 +409,51 @@ export default function Dashboard() {
       console.error("Failed to load files", e);
     }
     setLoading(false);
-    clearSelection(); // Clear selection when navigating
-  };
+    clearSelection();
+  }, [router]);
+
+  const saveTextFile = useCallback(async () => {
+    const normalizedFilename = getNormalizedTextFilename(textForm.filename);
+    if (!normalizedFilename) {
+      setTextEditorError('Введите имя файла.');
+      return;
+    }
+
+    setTextEditorSaving(true);
+    setTextEditorError(null);
+
+    try {
+      const response = await fetch('/api/create-text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: normalizedFilename,
+          path: currentPath,
+          content: textForm.content,
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Не удалось сохранить текстовый файл.');
+      }
+
+      setSavedTextFileId(data.file?.id ?? null);
+      await fetchItems(currentPath, '', true);
+    } catch (error) {
+      setTextEditorError(error instanceof Error ? error.message : 'Не удалось сохранить текстовый файл.');
+    } finally {
+      setTextEditorSaving(false);
+    }
+  }, [currentPath, fetchItems, getNormalizedTextFilename, textForm]);
+
+  useEffect(() => {
+    const delayDebounceFn = setTimeout(() => {
+      fetchItems(currentPath, searchQuery);
+    }, 300);
+
+    return () => clearTimeout(delayDebounceFn);
+  }, [currentPath, searchQuery, fetchItems]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -326,7 +503,7 @@ export default function Dashboard() {
           formData.append("chunkMetadata", JSON.stringify(chunkMetadata));
           
           try {
-            await uploadWithProgress("/api/upload", formData, (loaded, total) => {
+            await uploadWithProgress("/api/upload", formData, (loaded) => {
               const overallLoaded = previousChunksLoaded + loaded;
               const overallTotal = file.size;
 
@@ -438,7 +615,7 @@ export default function Dashboard() {
     if (!dataTransferItems || dataTransferItems.length === 0) return;
 
     // Check if dropping a folder
-    const firstItem = dataTransferItems[0].webkitGetAsEntry();
+    const firstItem = dataTransferItems[0].webkitGetAsEntry?.() as FileSystemEntryWithChildren | null;
     if (firstItem && firstItem.isDirectory) {
       let folderName = firstItem.name;
 
@@ -460,18 +637,18 @@ export default function Dashboard() {
       // Collect files with folder name
       const allFiles: File[] = [];
 
-      const traverseFileTree = async (item: any, path = ''): Promise<void> => {
+      const traverseFileTree = async (item: FileSystemEntryWithChildren, path = ''): Promise<void> => {
         return new Promise((resolve) => {
-          if (item.isFile) {
+          if (isFileSystemFileEntry(item)) {
             item.file((file: File) => {
               const newFile = new File([file], path + file.name, { type: file.type });
               allFiles.push(newFile);
               resolve();
             });
-          } else if (item.isDirectory) {
+          } else {
             const dirReader = item.createReader();
-            dirReader.readEntries(async (entries: any[]) => {
-              const currentPath = item === firstItem ? folderName + '/' : path + item.name + '/';
+            dirReader.readEntries(async (entries) => {
+              const currentPath = item.name === firstItem?.name ? folderName + '/' : path + item.name + '/';
               for (const entry of entries) {
                 await traverseFileTree(entry, currentPath);
               }
@@ -496,18 +673,17 @@ export default function Dashboard() {
     // Collect all files from dropped items (including folders)
     const allFiles: File[] = [];
 
-    const traverseFileTree = async (item: any, path = ''): Promise<void> => {
+    const traverseFileTree = async (item: FileSystemEntryWithChildren, path = ''): Promise<void> => {
       return new Promise((resolve) => {
-        if (item.isFile) {
+        if (isFileSystemFileEntry(item)) {
           item.file((file: File) => {
-            // Create a new File object with the full path
             const newFile = new File([file], path + file.name, { type: file.type });
             allFiles.push(newFile);
             resolve();
           });
-        } else if (item.isDirectory) {
+        } else {
           const dirReader = item.createReader();
-          dirReader.readEntries(async (entries: any[]) => {
+          dirReader.readEntries(async (entries) => {
             for (const entry of entries) {
               await traverseFileTree(entry, path + item.name + '/');
             }
@@ -520,7 +696,7 @@ export default function Dashboard() {
     // Process all dropped items
     const promises: Promise<void>[] = [];
     for (let i = 0; i < dataTransferItems.length; i++) {
-      const item = dataTransferItems[i].webkitGetAsEntry();
+      const item = dataTransferItems[i].webkitGetAsEntry?.() as FileSystemEntryWithChildren | null;
       if (item) {
         promises.push(traverseFileTree(item));
       }
@@ -572,7 +748,7 @@ export default function Dashboard() {
   const handleDelete = async (item: DriveItem) => {
     if (!confirm("Are you sure you want to delete this?")) return;
     try {
-      const idsToDelete = (item as any).isChunked ? (item as any).chunkIds : [item.id];
+      const idsToDelete = getItemIds(item);
       await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -591,8 +767,8 @@ export default function Dashboard() {
   const executeMove = async (newPath: string) => {
     if (!moveContext) return;
 
-    if ((moveContext as any).type === 'bulk' && (moveContext as any).ids) {
-      await executeBulkMove((moveContext as any).ids, newPath);
+    if (isBulkMoveContext(moveContext)) {
+      await executeBulkMove(moveContext.ids, newPath);
       setMoveContext(null);
       return;
     }
@@ -600,15 +776,15 @@ export default function Dashboard() {
     const currentName = moveContext.type === 'folder' ? moveContext.name : moveContext.filename;
 
     try {
-      const idsToMove = (moveContext as any).isChunked ? (moveContext as any).chunkIds : [moveContext.id];
+      const idsToMove = getItemIds(moveContext);
       await fetch("/api/move", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: idsToMove, filename: currentName, newPath }),
       });
+      const movedItemId = moveContext.id;
       setMoveContext(null);
-      // Удаляем перемещенный элемент из списка без перезагрузки
-      setItems(prev => prev.filter(i => i.id !== moveContext.id));
+      setItems(prev => prev.filter(i => i.id !== movedItemId));
     } catch (e) {
       console.error("Move failed", e);
     }
@@ -628,7 +804,7 @@ export default function Dashboard() {
   const saveMetadata = async () => {
     if (!metadataContext) return;
     try {
-      const idsToUpdate = (metadataContext as any).isChunked ? (metadataContext as any).chunkIds : [metadataContext.id];
+      const idsToUpdate = getItemIds(metadataContext);
       await fetch("/api/metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -663,9 +839,7 @@ export default function Dashboard() {
     const filename = item.filename || item.name || 'download';
     const link = document.createElement('a');
 
-    const streamUrl = (item as any).isChunked && (item as any).chunkIds
-      ? `/api/stream?ids=${(item as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(filename)}`
-      : `/api/stream?id=${item.id}&download=true&filename=${encodeURIComponent(filename)}`;
+    const streamUrl = getItemStreamUrl(item, true);
 
     link.href = streamUrl;
     link.download = filename;
@@ -733,8 +907,6 @@ export default function Dashboard() {
       ? items.filter(i => selectedIds.has(i.id))
       : [item];
 
-    setDraggedItems(itemsToDrag);
-
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('application/x-unlimidrive-items', JSON.stringify({
       ids: itemsToDrag.map(i => i.id),
@@ -751,9 +923,7 @@ export default function Dashboard() {
     setTimeout(() => document.body.removeChild(dragImage), 0);
   };
 
-  const handleDragEnd = () => {
-    setDraggedItems([]);
-  };
+  const handleDragEnd = () => {};
 
   const handleFolderDragOver = (e: React.DragEvent, targetFolder: DriveItem) => {
     if (targetFolder.type !== 'folder') return;
@@ -805,7 +975,7 @@ export default function Dashboard() {
 
       for (const item of itemsToMove) {
         const filename = item.type === 'folder' ? item.name : item.filename;
-        const itemIds = (item as any).isChunked ? (item as any).chunkIds : [item.id];
+        const itemIds = getItemIds(item);
 
         await fetch("/api/move", {
           method: "POST",
@@ -835,11 +1005,7 @@ export default function Dashboard() {
       const allIds: number[] = [];
 
       for (const item of itemsToDelete) {
-        if ((item as any).isChunked) {
-          allIds.push(...(item as any).chunkIds);
-        } else {
-          allIds.push(item.id);
-        }
+        allIds.push(...getItemIds(item));
       }
 
       await fetch("/api/delete", {
@@ -877,7 +1043,7 @@ export default function Dashboard() {
   };
 
   const openBulkMoveModal = () => {
-    setMoveContext({ type: 'bulk', ids: Array.from(selectedIds) } as any);
+    setMoveContext({ type: 'bulk', ids: Array.from(selectedIds) });
   };
 
   const formatSpeed = (bps: number) => {
@@ -1024,6 +1190,9 @@ export default function Dashboard() {
               Total Media: {totalCount} items · {formatSize(totalSize)}
             </div>
             <ThemeToggle />
+            <button className={styles.newTextBtn} onClick={openTextEditor}>
+              <Plus size={18} /> New Text
+            </button>
             <button className={styles.newFolderBtn} onClick={handleCreateFolder}>
               <FolderPlus size={18} /> New Folder
             </button>
@@ -1266,11 +1435,11 @@ export default function Dashboard() {
           <div className={styles.moveModal} onClick={e => e.stopPropagation()}>
             <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px', textAlign: 'left' }}>
               <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>
-                {(moveContext as any).type === 'bulk' ? 'Переместить элементы' : 'Переместить элемент'}
+                {isBulkMoveContext(moveContext) ? 'Переместить элементы' : 'Переместить элемент'}
               </h2>
               <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
-                {(moveContext as any).type === 'bulk'
-                  ? `Перемещение ${(moveContext as any).ids?.length} элементов`
+                {isBulkMoveContext(moveContext)
+                  ? `Перемещение ${moveContext.ids.length} элементов`
                   : `Выберите папку назначения для ${moveContext.type === 'folder' ? moveContext.name : moveContext.filename}`
                 }
               </p>
@@ -1278,8 +1447,8 @@ export default function Dashboard() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '300px', overflowY: 'auto', paddingRight: '8px' }}>
               {allPaths.map(path => {
                 let isInvalid = false;
-                if ((moveContext as any).type === 'bulk' && (moveContext as any).ids) {
-                  const itemsToMove = items.filter(i => (moveContext as any).ids.includes(i.id) && i.type === 'folder');
+                if (isBulkMoveContext(moveContext)) {
+                  const itemsToMove = items.filter(i => moveContext.ids.includes(i.id) && i.type === 'folder');
                   isInvalid = itemsToMove.some(folder => {
                     const folderPath = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
                     return path.startsWith(folderPath);
@@ -1305,6 +1474,77 @@ export default function Dashboard() {
             </div>
             <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
               <button className={styles.modalBtnSecondary} onClick={() => setMoveContext(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {textEditorOpen && (
+        <div className={styles.uploadOverlay} onClick={resetTextEditor}>
+          <div className={styles.textEditorModal} onClick={e => e.stopPropagation()}>
+            <div className={styles.textEditorHeader}>
+              <div>
+                <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>New Text File</h2>
+                <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
+                  Create a simple .txt file in {currentPath === '/' ? 'root' : currentPath}
+                </p>
+              </div>
+              <button className={styles.viewerCloseBtn} onClick={resetTextEditor}><X size={20} /></button>
+            </div>
+
+            <div className={styles.textEditorBody}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>File name</label>
+                <input
+                  className={styles.inputField}
+                  placeholder="note.txt"
+                  value={textForm.filename}
+                  onChange={(e) => setTextForm({ ...textForm, filename: e.target.value })}
+                />
+              </div>
+
+              <div className={styles.textEditorMetaRow}>
+                <div className={styles.textEditorMetaChip}>Path: {currentPath}</div>
+                <div className={styles.textEditorMetaChip}>Size: {new Blob([textForm.content]).size} B</div>
+                {savedTextFileId && <div className={styles.textEditorMetaChip}>Saved</div>}
+              </div>
+
+              <textarea
+                className={styles.textEditorTextarea}
+                placeholder="Start typing..."
+                value={textForm.content}
+                onChange={(e) => {
+                  setSavedTextFileId(null);
+                  setTextEditorError(null);
+                  setTextForm({ ...textForm, content: e.target.value });
+                }}
+              />
+
+              {textEditorError && (
+                <div className={styles.textEditorError}>{textEditorError}</div>
+              )}
+
+              {savedTextFileId && (
+                <div className={styles.textEditorShareRow}>
+                  <span className={styles.textEditorShareLabel}>Public link ready</span>
+                  <button className={styles.modalBtnSecondary} onClick={copyShareLink}>
+                    <Copy size={16} /> Copy Link
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className={styles.textEditorActions}>
+              <button className={styles.modalBtnSecondary} onClick={downloadTextDraft}>
+                <Download size={16} /> Download
+              </button>
+              <button className={styles.modalBtnSecondary} onClick={shareTextFile}>
+                <Share2 size={16} /> Share
+              </button>
+              <button className={styles.modalBtnSecondary} onClick={resetTextEditor}>Cancel</button>
+              <button className={styles.modalBtn} onClick={saveTextFile} disabled={textEditorSaving}>
+                <Save size={16} /> {textEditorSaving ? 'Saving...' : 'Save'}
+              </button>
             </div>
           </div>
         </div>
@@ -1385,10 +1625,7 @@ export default function Dashboard() {
                 {/* Hidden native audio element */}
                 <audio
                   ref={audioRef}
-                  src={(viewerContext as any).isChunked
-                    ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}`
-                    : `/api/stream?id=${viewerContext.id}`
-                  }
+                  src={getItemStreamUrl(viewerContext)}
                   onTimeUpdate={handleAudioTimeUpdate}
                   onLoadedMetadata={handleAudioLoadedMetadata}
                   onEnded={handleAudioEnded}
@@ -1463,10 +1700,7 @@ export default function Dashboard() {
 
                 {/* Download link */}
                 <a
-                  href={(viewerContext as any).isChunked
-                    ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`
-                    : `/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`
-                  }
+                  href={getItemStreamUrl(viewerContext, true)}
                   download={viewerContext.filename}
                   className={styles.audioDownloadLink}
                 >
@@ -1477,20 +1711,20 @@ export default function Dashboard() {
               /* ====== REGULAR FILE VIEWER ====== */
               <div className={styles.viewerBody}>
                 {viewerContext.mimeType?.startsWith('image/') ? (
-                  <img src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                  <img src={getItemStreamUrl(viewerContext)} alt={viewerContext.filename || ''} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                 ) : viewerContext.mimeType === 'application/epub+zip' ? (
                   <div style={{ width: '100%', height: '100%', background: 'white' }}>
-                    <EpubViewer url={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} />
+                    <EpubViewer url={getItemStreamUrl(viewerContext)} />
                   </div>
                 ) : viewerContext.mimeType === 'application/pdf' ? (
-                  <PdfViewer url={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} />
+                  <PdfViewer url={getItemStreamUrl(viewerContext)} />
                 ) : viewerContext.mimeType?.startsWith('text/') ? (
-                  <iframe src={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}` : `/api/stream?id=${viewerContext.id}`)} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
+                  <iframe src={getItemStreamUrl(viewerContext)} title={viewerContext.filename || 'text preview'} style={{ width: '100%', height: '100%', border: 'none', background: 'white' }} />
                 ) : (
                   <div style={{ textAlign: 'center', color: '#888' }}>
                     <FileIcon size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
                     <p>No preview available for this file type.</p>
-                    <a href={((viewerContext as any).isChunked ? `/api/stream?ids=${(viewerContext as any).chunkIds.join(',')}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}` : `/api/stream?id=${viewerContext.id}&download=true&filename=${encodeURIComponent(viewerContext.filename || 'download')}`)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
+                    <a href={getItemStreamUrl(viewerContext, true)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
                   </div>
                 )}
               </div>

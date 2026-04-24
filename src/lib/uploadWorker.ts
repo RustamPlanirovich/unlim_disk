@@ -69,8 +69,9 @@ class UploadWorker {
     this.currentItem = item;
     queue.updateStatus(item.id, 'processing');
 
-    // Create upload promise and track it
-    const uploadPromise = (async () => {
+    let uploadPromise: Promise<void> | null = null;
+
+    uploadPromise = (async () => {
       try {
         await this.uploadItem(item);
         queue.updateStatus(item.id, 'completed');
@@ -88,7 +89,9 @@ class UploadWorker {
       } finally {
         this.activeUploads--;
         this.currentItem = null;
-        this.uploadPromises.delete(uploadPromise);
+        if (uploadPromise) {
+          this.uploadPromises.delete(uploadPromise);
+        }
       }
     })();
 

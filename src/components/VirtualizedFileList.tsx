@@ -1,8 +1,8 @@
 "use client";
 
 import React, { memo, useCallback, useMemo } from "react";
-import { FixedSizeGrid, GridChildComponentProps } from "react-window";
-import AutoSizer from "react-virtualized-auto-sizer";
+import { Grid, CellComponentProps } from "react-window";
+import { AutoSizer } from "react-virtualized-auto-sizer";
 
 interface DriveItem {
   id: number;
@@ -58,7 +58,7 @@ const VirtualizedFileList: React.FC<VirtualizedFileListProps> = memo(({
   const rowCount = Math.ceil(items.length / columnCount);
 
   // Grid cell renderer
-  const GridCell = useCallback(({ columnIndex, rowIndex, style }: GridChildComponentProps) => {
+  const GridCell = useCallback(({ columnIndex, rowIndex, style }: CellComponentProps) => {
     const itemIndex = rowIndex * columnCount + columnIndex;
 
     if (itemIndex >= items.length) {
@@ -100,36 +100,44 @@ const VirtualizedFileList: React.FC<VirtualizedFileListProps> = memo(({
   }
 
   return (
-    <AutoSizer>
-      {({ height, width }) => {
-        // Recalculate columns based on actual width
+    <AutoSizer
+      renderProp={({ height, width }) => {
+        const safeHeight = height ?? 0;
+        const safeWidth = width ?? 0;
+
+        if (safeHeight === 0 || safeWidth === 0) {
+          return null;
+        }
+
         const actualColumnCount = viewMode === 'grid'
-          ? Math.max(1, Math.floor(width / 200))
+          ? Math.max(1, Math.floor(safeWidth / 200))
           : 1;
 
         const actualRowCount = Math.ceil(items.length / actualColumnCount);
         const actualColumnWidth = viewMode === 'grid'
-          ? Math.floor(width / actualColumnCount)
-          : width;
+          ? Math.floor(safeWidth / actualColumnCount)
+          : safeWidth;
 
         return (
-          <FixedSizeGrid
+          <Grid
+            cellComponent={GridCell}
+            cellProps={{}}
             columnCount={actualColumnCount}
             columnWidth={actualColumnWidth}
-            height={height}
+            defaultHeight={safeHeight}
+            defaultWidth={safeWidth}
             rowCount={actualRowCount}
             rowHeight={rowHeight}
-            width={width}
-            overscanRowCount={2} // Render 2 extra rows above/below viewport
+            overscanCount={2}
             style={{
+              height: safeHeight,
+              width: safeWidth,
               overflowX: 'hidden'
             }}
-          >
-            {GridCell}
-          </FixedSizeGrid>
+          />
         );
       }}
-    </AutoSizer>
+    />
   );
 });
 
