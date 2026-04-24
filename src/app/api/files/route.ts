@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram";
+import { getTelegramClient } from "@/lib/telegram/client";
 import { Api } from "telegram";
-import { getCachedMessages, setCachedMessages } from "@/lib/messageCache";
-import { validatePath, validateSearchQuery, ValidationError } from "@/lib/validation";
+import { getCachedMessages, setCachedMessages } from "@/lib/telegram/messageCache";
+import { validatePath, validateSearchQuery, ValidationError } from "@/lib/core/validation";
 
 export async function GET(req: Request) {
   try {

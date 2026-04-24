@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
-import { generateMaterialPalette, extractDominantColor, ColorScheme } from "@/lib/colorExtractor";
+import { generateMaterialPalette, extractDominantColor, ColorScheme } from "@/lib/theme/colorExtractor";
 import { useThemeDetection, ThemeMode } from "@/hooks/useThemeDetection";
 
 interface ThemeContextType {

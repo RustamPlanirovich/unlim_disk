@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram";
+import { getTelegramClient } from "@/lib/telegram/client";
 import { Api } from "telegram";
-import { updateCachedMessages } from "@/lib/messageCache";
-import { validateMetadata, sanitizeMetadata, ValidationError } from "@/lib/validation";
+import { updateCachedMessages } from "@/lib/telegram/messageCache";
+import { validateMetadata, sanitizeMetadata, ValidationError } from "@/lib/core/validation";
 
 export async function POST(req: Request) {
   try {

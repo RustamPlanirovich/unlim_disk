@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram";
+import { getTelegramClient } from "@/lib/telegram/client";
 import { Api } from "telegram";
-import { invalidateMessageCache } from "@/lib/messageCache";
+import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 
 export async function POST(req: Request) {
   try {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { getUploadQueue } from "@/lib/uploadQueue";
-import { getUploadWorker } from "@/lib/uploadWorker";
-import { getRateLimiter } from "@/lib/rateLimiter";
+import { getUploadQueue } from "@/lib/upload/uploadQueue";
+import { getUploadWorker } from "@/lib/upload/uploadWorker";
+import { getRateLimiter } from "@/lib/upload/rateLimiter";
 
 export async function GET(req: Request) {
   try {

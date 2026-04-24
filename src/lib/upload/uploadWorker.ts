@@ -1,6 +1,6 @@
-import { getTelegramClient } from './telegram';
+import { getTelegramClient } from '../telegram/client';
 import { CustomFile } from 'telegram/client/uploads';
-import { addCachedMessages } from './messageCache';
+import { addCachedMessages } from '../telegram/messageCache';
 import { getRateLimiter } from './rateLimiter';
 import { getUploadQueue, type QueueItem } from './uploadQueue';
 

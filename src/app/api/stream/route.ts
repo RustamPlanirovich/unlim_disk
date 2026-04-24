@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram";
-import { ValidationError } from "@/lib/validation";
+import { getTelegramClient } from "@/lib/telegram/client";
+import { ValidationError } from "@/lib/core/validation";
 
 export async function OPTIONS(req: Request) {
   return new Response(null, {

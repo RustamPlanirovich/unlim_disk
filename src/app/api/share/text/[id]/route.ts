@@ -1,4 +1,4 @@
-import { getTelegramClient } from "@/lib/telegram";
+import { getTelegramClient } from "@/lib/telegram/client";
 
 export async function GET(
   _req: Request,

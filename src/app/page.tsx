@@ -44,101 +44,28 @@ import {
   Copy,
   Save
 } from "lucide-react";
-import EpubViewer from "@/components/EpubViewer";
-import ThemeToggle from "@/components/ThemeToggle";
+import EpubViewer from "@/components/viewers/EpubViewer";
+import ThemeToggle from "@/components/theme/ThemeToggle";
+import { uploadWithProgress } from "@/lib/http/uploadWithProgress";
+import {
+  DriveItem,
+  BulkMoveContext,
+  MoveContext,
+  FileSystemEntry,
+  FileSystemFileEntry,
+  FileSystemDirectoryEntry,
+  FileSystemEntryWithChildren,
+  isFileSystemFileEntry,
+  isBulkMoveContext,
+  getItemIds,
+  getItemStreamUrl,
+} from "@/lib/drive/types";
 
 // Dynamically import PdfViewer to avoid SSR issues
-const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
+const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), {
   ssr: false,
   loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Loading PDF viewer...</div>
 });
-
-const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
-  return new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
-    
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) {
-        onProgress(event.loaded, event.total);
-      }
-    };
-    
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
-      } else {
-        reject(new Error(`Upload failed with status ${xhr.status}`));
-      }
-    };
-    
-    xhr.onerror = () => reject(new Error("Network Error"));
-    
-    xhr.send(formData);
-  });
-};
-
-interface DriveItem {
-  id: number;
-  type: 'file' | 'folder';
-  filename?: string;
-  name?: string;
-  size?: number;
-  date: number;
-  mimeType?: string;
-  path: string;
-  description?: string;
-  author?: string;
-  year?: string;
-  coverUrl?: string;
-  isChunked?: boolean;
-  chunkIds?: number[];
-}
-
-interface BulkMoveContext {
-  type: 'bulk';
-  ids: number[];
-}
-
-type MoveContext = DriveItem | BulkMoveContext;
-
-type FileSystemEntry = {
-  isFile: boolean;
-  isDirectory: boolean;
-  name: string;
-};
-
-type FileSystemFileEntry = FileSystemEntry & {
-  isFile: true;
-  isDirectory: false;
-  file: (callback: (file: File) => void) => void;
-};
-
-type FileSystemDirectoryEntry = FileSystemEntry & {
-  isFile: false;
-  isDirectory: true;
-  createReader: () => {
-    readEntries: (callback: (entries: FileSystemEntryWithChildren[]) => void) => void;
-  };
-};
-
-type FileSystemEntryWithChildren = FileSystemFileEntry | FileSystemDirectoryEntry;
-
-const isFileSystemFileEntry = (entry: FileSystemEntryWithChildren): entry is FileSystemFileEntry => entry.isFile;
-
-const isBulkMoveContext = (context: MoveContext | null): context is BulkMoveContext => {
-  return context?.type === 'bulk';
-};
-
-const getItemIds = (item: DriveItem) => item.isChunked && item.chunkIds ? item.chunkIds : [item.id];
-
-const getItemStreamUrl = (item: DriveItem, download = false) => {
-  const filename = encodeURIComponent(item.filename || 'download');
-  if (item.isChunked && item.chunkIds?.length) {
-    return `/api/stream?ids=${item.chunkIds.join(',')}${download ? `&download=true&filename=${filename}` : ''}`;
-  }
-  return `/api/stream?id=${item.id}${download ? `&download=true&filename=${filename}` : ''}`;
-};
 
 export default function Dashboard() {
   const router = useRouter();

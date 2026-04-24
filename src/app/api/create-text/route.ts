@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { CustomFile } from "telegram/client/uploads";
-import { addCachedMessages } from "@/lib/messageCache";
-import { getTelegramClient } from "@/lib/telegram";
+import { addCachedMessages } from "@/lib/telegram/messageCache";
+import { getTelegramClient } from "@/lib/telegram/client";
 import {
   validateFilename,
   validateFileSize,
   validatePath,
   ValidationError,
-} from "@/lib/validation";
+} from "@/lib/core/validation";
 
 export async function POST(req: Request) {
   try {

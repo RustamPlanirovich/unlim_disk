@@ -30,105 +30,28 @@ import {
   FolderOpen,
   Menu
 } from "lucide-react";
-import PdfCover from "@/components/PdfCover";
-import EpubCover from "@/components/EpubCover";
-import ThemeToggle from "@/components/ThemeToggle";
+import PdfCover from "@/components/viewers/PdfCover";
+import EpubCover from "@/components/viewers/EpubCover";
+import ThemeToggle from "@/components/theme/ThemeToggle";
+import { uploadWithProgress } from "@/lib/http/uploadWithProgress";
+import {
+  BookItem,
+  UploadProgressState,
+  BOOK_MIME_TYPES,
+  BOOK_EXTENSIONS,
+  CATEGORIES,
+} from "@/lib/books/types";
 
 // Dynamically import EpubViewer to avoid SSR issues
-const EpubViewer = dynamic(() => import("@/components/EpubViewer"), {
+const EpubViewer = dynamic(() => import("@/components/viewers/EpubViewer"), {
   ssr: false,
   loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>Loading reader...</div>
 });
 
-const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
+const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), {
   ssr: false,
   loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'white' }}>Loading PDF viewer...</div>
 });
-
-const uploadWithProgress = (url: string, formData: FormData, onProgress: (loaded: number, total: number) => void) => {
-  return new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
-
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) {
-        onProgress(event.loaded, event.total);
-      }
-    };
-
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
-      } else {
-        reject(new Error(`Upload failed with status ${xhr.status}`));
-      }
-    };
-
-    xhr.onerror = () => reject(new Error("Network Error"));
-
-    xhr.send(formData);
-  });
-};
-
-interface BookItem {
-  id: number;
-  type: 'file';
-  filename: string;
-  size?: number;
-  date: number;
-  mimeType: string;
-  path: string;
-  description?: string;
-  author?: string;
-  year?: string;
-  coverUrl?: string;
-  category?: string;
-  uploadId?: string;
-  chunkIndex?: number;
-  totalChunks?: number;
-}
-
-interface UploadProgressState {
-  current: number;
-  total: number;
-  filename: string;
-  progressPercent?: number;
-  loadedBytes?: number;
-  totalBytes?: number;
-  speedBps?: number;
-  timeRemainingSec?: number;
-}
-
-const BOOK_MIME_TYPES = [
-  'application/epub+zip',
-  'application/pdf',
-  'application/x-mobipocket-ebook',
-  'application/x-fictionbuilder',
-];
-
-const BOOK_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'fb2', 'djvu', 'cbz', 'cbr'];
-
-// Predefined categories
-const CATEGORIES = [
-  { id: 'all', name: 'All Books', icon: '📚', color: '#60a5fa' },
-  { id: 'uncategorized', name: 'Uncategorized', icon: '📁', color: '#9ca3af' },
-  { id: 'classics', name: 'Classics', icon: '📜', color: '#f59e0b' },
-  { id: 'novels', name: 'Novels', icon: '📖', color: '#10b981' },
-  { id: 'fantasy', name: 'Fantasy', icon: '🧙', color: '#8b5cf6' },
-  { id: 'mystery', name: 'Mystery & Thriller', icon: '🔍', color: '#ef4444' },
-  { id: 'romance', name: 'Romance', icon: '❤️', color: '#ec4899' },
-  { id: 'scifi', name: 'Science Fiction', icon: '🚀', color: '#06b6d4' },
-  { id: 'business', name: 'Business', icon: '💼', color: '#f97316' },
-  { id: 'science', name: 'Science', icon: '🔬', color: '#14b8a6' },
-  { id: 'history', name: 'History', icon: '🏛️', color: '#a855f7' },
-  { id: 'biography', name: 'Biography', icon: '👤', color: '#84cc16' },
-  { id: 'selfhelp', name: 'Self-Help', icon: '🌟', color: '#eab308' },
-  { id: 'philosophy', name: 'Philosophy', icon: '🤔', color: '#6366f1' },
-  { id: 'poetry', name: 'Poetry', icon: '✒️', color: '#d946ef' },
-  { id: 'education', name: 'Education', icon: '🎓', color: '#0ea5e9' },
-  { id: 'technology', name: 'Technology', icon: '💻', color: '#06b6d4' },
-  { id: 'other', name: 'Other', icon: '📦', color: '#64748b' },
-];
 
 export default function LibraryPage() {
   const router = useRouter();

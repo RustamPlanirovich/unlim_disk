@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram";
+import { getTelegramClient } from "@/lib/telegram/client";
 import { CustomFile } from "telegram/client/uploads";
-import { addCachedMessages } from "@/lib/messageCache";
-import { getRateLimiter } from "@/lib/rateLimiter";
+import { Api } from "telegram";
+import { addCachedMessages } from "@/lib/telegram/messageCache";
+import { getRateLimiter } from "@/lib/upload/rateLimiter";
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
@@ -67,10 +68,20 @@ export async function POST(req: Request) {
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       try {
         const client = await getTelegramClient();
-        sentMessage = await client.sendFile(groupId, {
+        // Upload with an explicit large maxBufferSize so the library uses our
+        // in-memory buffer instead of trying to read from CustomFile.path (which is "").
+        const fileHandle = await client.uploadFile({
           file: customFile,
+          workers: 1,
+          maxBufferSize: buffer.length + 1,
+        });
+        sentMessage = await client.sendFile(groupId, {
+          file: fileHandle,
           caption: metadataStr,
           forceDocument: true,
+          attributes: [
+            new Api.DocumentAttributeFilename({ fileName: finalFilename }),
+          ],
         });
 
         // Add the new message to cache instead of invalidating

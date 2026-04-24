@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram";
+import { getTelegramClient } from "@/lib/telegram/client";
 import JSZip from "jszip";
 
 export async function GET(req: Request) {
