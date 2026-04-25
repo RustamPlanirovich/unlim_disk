@@ -51,13 +51,44 @@ export async function GET(req: Request) {
     if (!pathSet.has('/')) pathSet.add('/');
     const allPaths = [...pathSet];
 
+    // Compute per-folder stats (recursive: count all files and sum sizes under each folder path)
+    const folderStats = new Map<string, { fileCount: number; folderSize: number }>();
+    for (const [dirPath, dirItems] of Object.entries(index.items)) {
+      for (const item of dirItems) {
+        if (item.type !== 'file') continue;
+        // credit this file to every ancestor folder key in the index
+        for (const [fp] of Object.entries(index.items)) {
+          if (fp === '/') continue;
+          if (dirPath === fp || dirPath.startsWith(fp + '/')) {
+            const s = folderStats.get(fp) ?? { fileCount: 0, folderSize: 0 };
+            s.fileCount++;
+            s.folderSize += (item as any).size || 0;
+            folderStats.set(fp, s);
+          }
+        }
+        // also credit to root
+        const root = folderStats.get('/') ?? { fileCount: 0, folderSize: 0 };
+        root.fileCount++;
+        root.folderSize += (item as any).size || 0;
+        folderStats.set('/', root);
+      }
+    }
+
+    // Attach stats to folder items
+    const enrichedItems = activeItems.map(item => {
+      if (item.type !== 'folder') return item;
+      const folderPath = item.path === '/' ? `/${item.name}` : `${item.path}/${item.name}`;
+      const stats = folderStats.get(folderPath) ?? { fileCount: 0, folderSize: 0 };
+      return { ...item, fileCount: stats.fileCount, folderSize: stats.folderSize };
+    });
+
     const totalSize = allItems
       .filter(item => item.type === 'file')
       .reduce((sum, item) => sum + ((item as any).size || 0), 0);
 
     const totalCount = allItems.length;
 
-    return NextResponse.json({ items: activeItems, totalCount, totalSize, allPaths });
+    return NextResponse.json({ items: enrichedItems, totalCount, totalSize, allPaths });
   } catch (error) {
     if (error instanceof ValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });

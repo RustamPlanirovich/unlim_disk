@@ -13,6 +13,8 @@ export interface DriveItem {
   coverUrl?: string;
   isChunked?: boolean;
   chunkIds?: number[];
+  fileCount?: number;
+  folderSize?: number;
 }
 
 export interface BulkMoveContext {

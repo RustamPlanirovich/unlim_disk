@@ -1396,6 +1396,11 @@ export default function Dashboard() {
                     <div className={styles.fileName}>{item.type === 'folder' ? item.name : item.filename}</div>
                     <div className={styles.fileDate}>{formatDate(item.date)}</div>
                     {item.type === 'file' && <div className={styles.fileSize}>{formatSize(item.size || 0)}</div>}
+                    {item.type === 'folder' && (
+                      <div className={styles.fileSize}>
+                        {item.fileCount ?? 0} файл{(item.fileCount ?? 0) === 1 ? '' : (item.fileCount ?? 0) >= 2 && (item.fileCount ?? 0) <= 4 ? 'а' : 'ов'} · {formatSize(item.folderSize ?? 0)}
+                      </div>
+                    )}
                     {item.author && <div className={styles.fileAuthor}>{item.author} {item.year ? `(${item.year})` : ''}</div>}
                   </div>
 
