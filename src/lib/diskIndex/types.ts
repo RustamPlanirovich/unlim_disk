@@ -29,6 +29,7 @@ export interface DiskIndex {
   version: number;
   updatedAt: number;
   indexMessageId: number;
+  staleIndexIds?: number[];
   // keys are directory paths e.g. "/" or "/Books"
   items: Record<string, DiskIndexItem[]>;
 }

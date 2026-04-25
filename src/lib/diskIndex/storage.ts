@@ -76,7 +76,7 @@ export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
   if (cached) return cached;
 
   const meta = readMeta(groupId);
-  if (!meta) return getOrCreateDiskIndex(groupId);
+  if (!meta) return rebuildDiskIndex(groupId);
 
   const client = await getTelegramClient();
   const messages = await client.getMessages(groupId, { ids: [meta.indexMessageId] });
@@ -102,6 +102,12 @@ export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
 export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<void> {
   index.updatedAt = Date.now();
 
+  const idsToDelete = [
+    ...(index.indexMessageId ? [index.indexMessageId] : []),
+    ...(index.staleIndexIds ?? []),
+  ];
+  delete index.staleIndexIds;
+
   const client = await getTelegramClient();
   const jsonBuffer = Buffer.from(JSON.stringify(index), 'utf-8');
   const customFile = new CustomFile(INDEX_FILENAME, jsonBuffer.length, '', jsonBuffer);
@@ -112,12 +118,12 @@ export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<
     maxBufferSize: jsonBuffer.length + 1,
   });
 
-  if (index.indexMessageId) {
+  if (idsToDelete.length > 0) {
     try {
       await client.invoke(
         new Api.channels.DeleteMessages({
           channel: groupId,
-          id: [index.indexMessageId],
+          id: idsToDelete,
         })
       );
     } catch {}
@@ -165,18 +171,39 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
   const client = await getTelegramClient();
   const fetched = await client.getMessages(groupId, { limit: 1000 });
 
+  console.log(`[rebuildDiskIndex] groupId=${groupId} fetched=${fetched.length} messages`);
+
   const meta = readMeta(groupId);
+
+  // Collect all disk-index message ids so saveDiskIndex can delete them all
+  const existingIndexIds: number[] = [];
+  for (const msg of fetched as any[]) {
+    try {
+      if (msg.message) {
+        const parsed = JSON.parse(msg.message);
+        if (parsed?.type === 'disk-index') existingIndexIds.push(msg.id);
+      }
+    } catch {}
+  }
+
+  console.log(`[rebuildDiskIndex] existingIndexIds=${JSON.stringify(existingIndexIds)}`);
+
+  // Use the most recent known index id, or the last found one
+  const knownIndexId = meta?.indexMessageId ?? (existingIndexIds[0] ?? 0);
+  const staleIds = existingIndexIds.filter(id => id !== knownIndexId);
+
   const index: DiskIndex = {
     version: 1,
     updatedAt: Date.now(),
-    indexMessageId: meta?.indexMessageId ?? 0,
+    indexMessageId: knownIndexId,
+    staleIndexIds: staleIds.length > 0 ? staleIds : undefined,
     items: { '/': [] },
   };
 
   const groupedFiles: Record<string, any> = {};
 
   for (const msg of fetched as any[]) {
-    if (meta && msg.id === meta.indexMessageId) continue;
+    if (existingIndexIds.includes(msg.id)) continue;
 
     let metadata: any = { type: 'file', filename: 'Unknown', path: '/' };
     try {
@@ -262,6 +289,27 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
     const bucket = group.path;
     if (!index.items[bucket]) index.items[bucket] = [];
     index.items[bucket].push(group);
+  }
+
+  const totalFound = Object.values(index.items).reduce((sum, arr) => sum + arr.length, 0);
+  console.log(`[rebuildDiskIndex] totalFound=${totalFound} items across paths: ${JSON.stringify(Object.keys(index.items))}`);
+
+  // Reconstruct virtual folder entries from file paths (backup doesn't copy folder messages)
+  const allPaths = Object.keys(index.items).filter(p => p !== '/');
+  for (const filePath of allPaths) {
+    const parts = filePath.split('/').filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      const parentPath = i === 0 ? '/' : '/' + parts.slice(0, i).join('/');
+      const folderName = parts[i];
+      if (!index.items[parentPath]) index.items[parentPath] = [];
+      const alreadyExists = index.items[parentPath].some(
+        item => item.type === 'folder' && item.name === folderName
+      );
+      if (!alreadyExists) {
+        const virtualId = -Math.abs((parentPath + '/' + folderName).split('').reduce((h, c) => (Math.imul(31, h) + c.charCodeAt(0)) | 0, 0)) - 1;
+        index.items[parentPath].push({ id: virtualId, type: 'folder', name: folderName, path: parentPath, date: 0 });
+      }
+    }
   }
 
   await saveDiskIndex(index, groupId);
