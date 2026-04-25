@@ -177,6 +177,13 @@ export default function Dashboard() {
   const [selectionMode, setSelectionMode] = useState(false);
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Share folder modal
+  const [shareFolderContext, setShareFolderContext] = useState<DriveItem | null>(null);
+  const [shareFolderTtl, setShareFolderTtl] = useState('1d');
+  const [shareFolderUrl, setShareFolderUrl] = useState<string | null>(null);
+  const [shareFolderLoading, setShareFolderLoading] = useState(false);
+  const [shareFolderCopied, setShareFolderCopied] = useState(false);
+
   // FAB speed dial state
   const [fabOpen, setFabOpen] = useState(false);
 
@@ -275,6 +282,47 @@ export default function Dashboard() {
       prompt('Скопируйте ссылку:', shareUrl);
     }
   }, [getTextShareUrl, savedTextFileId]);
+
+  const shareFolderLink = useCallback((item: DriveItem) => {
+    setShareFolderContext(item);
+    setShareFolderTtl('1d');
+    setShareFolderUrl(null);
+    setShareFolderCopied(false);
+  }, []);
+
+  const generateFolderShareLink = useCallback(async () => {
+    if (!shareFolderContext) return;
+    setShareFolderLoading(true);
+    setShareFolderUrl(null);
+    try {
+      const folderPath = shareFolderContext.path === '/' ? `/${shareFolderContext.name}` : `${shareFolderContext.path}/${shareFolderContext.name}`;
+      const res = await fetch('/api/share/folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderPath, groupId: selectedGroupId, ttl: shareFolderTtl }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Ошибка');
+      const segments = folderPath.replace(/^\//, '');
+      const url = `${window.location.origin}/api/share/folder/${segments}?token=${data.token}`;
+      setShareFolderUrl(url);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : 'Ошибка генерации ссылки');
+    } finally {
+      setShareFolderLoading(false);
+    }
+  }, [shareFolderContext, shareFolderTtl, selectedGroupId]);
+
+  const copyFolderShareUrl = useCallback(async () => {
+    if (!shareFolderUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareFolderUrl);
+      setShareFolderCopied(true);
+      setTimeout(() => setShareFolderCopied(false), 2000);
+    } catch {
+      prompt('Скопируйте ссылку:', shareFolderUrl);
+    }
+  }, [shareFolderUrl]);
 
   // Returns true for any audio MIME type or audio file extension
   const isAudioFile = useCallback((item: DriveItem): boolean => {
@@ -1411,6 +1459,11 @@ export default function Dashboard() {
                           <Download size={16} />
                         </button>
                       )}
+                      {item.type === 'folder' && (
+                        <button className={styles.actionBtn} onClick={() => shareFolderLink(item)} title="Share Folder">
+                          <Share2 size={16} />
+                        </button>
+                      )}
                       <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Edit Info">
                         <Info size={16} />
                       </button>
@@ -1900,6 +1953,60 @@ export default function Dashboard() {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Share Folder Modal */}
+      {shareFolderContext && (
+        <div className={styles.uploadOverlay} onClick={() => setShareFolderContext(null)}>
+          <div className={styles.metadataModal} onClick={e => e.stopPropagation()}>
+            <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px' }}>
+              <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>Поделиться папкой</h2>
+              <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>{shareFolderContext.name}</p>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div>
+                <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Срок действия ссылки</label>
+                <select
+                  className={styles.inputField}
+                  value={shareFolderTtl}
+                  onChange={e => { setShareFolderTtl(e.target.value); setShareFolderUrl(null); }}
+                >
+                  <option value="1h">1 час</option>
+                  <option value="1d">1 день</option>
+                  <option value="2d">2 дня</option>
+                  <option value="7d">7 дней</option>
+                  <option value="30d">30 дней</option>
+                </select>
+              </div>
+
+              {shareFolderUrl && (
+                <div>
+                  <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Публичная ссылка</label>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <input
+                      className={styles.inputField}
+                      value={shareFolderUrl}
+                      readOnly
+                      style={{ flex: 1, cursor: 'text' }}
+                      onFocus={e => e.target.select()}
+                    />
+                    <button className={styles.modalBtn} onClick={copyFolderShareUrl} style={{ whiteSpace: 'nowrap' }}>
+                      <Copy size={16} /> {shareFolderCopied ? 'Скопировано!' : 'Копировать'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
+              <button className={styles.modalBtnSecondary} onClick={() => setShareFolderContext(null)}>Закрыть</button>
+              <button className={styles.modalBtn} onClick={generateFolderShareLink} disabled={shareFolderLoading}>
+                <Share2 size={16} /> {shareFolderLoading ? 'Генерация...' : 'Создать ссылку'}
+              </button>
+            </div>
           </div>
         </div>
       )}
