@@ -697,12 +697,24 @@ export default function Dashboard() {
     setMoveContext(item);
   };
 
+  const isFolderNonEmpty = (item: DriveItem): boolean => {
+    if (item.type !== 'folder') return false;
+    if ((item.fileCount ?? 0) > 0) return true;
+    const folderFullPath = item.path === '/' ? `/${item.name}` : `${item.path}/${item.name}`;
+    return allPaths.some(p => p.startsWith(folderFullPath + '/'));
+  };
+
   const executeMove = async (newPath: string) => {
     if (!moveContext) return;
 
     if (isBulkMoveContext(moveContext)) {
       await executeBulkMove(moveContext.ids, newPath);
       setMoveContext(null);
+      return;
+    }
+
+    if (moveContext.type === 'folder' && isFolderNonEmpty(moveContext)) {
+      alert("Невозможно переместить папку, которая содержит файлы или другие папки");
       return;
     }
 
@@ -905,6 +917,12 @@ export default function Dashboard() {
   const executeBulkMove = async (ids: number[], newPath: string) => {
     try {
       const itemsToMove = items.filter(i => ids.includes(i.id));
+
+      const nonEmptyFolder = itemsToMove.find(i => i.type === 'folder' && isFolderNonEmpty(i));
+      if (nonEmptyFolder) {
+        alert(`Невозможно переместить папку "${nonEmptyFolder.name}", которая содержит файлы или другие папки`);
+        return;
+      }
 
       for (const item of itemsToMove) {
         const filename = item.type === 'folder' ? item.name : item.filename;

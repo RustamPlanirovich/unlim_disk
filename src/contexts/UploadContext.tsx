@@ -23,7 +23,7 @@ interface UploadContextValue {
   uploadPanelHidden: boolean;
   uploadPanelMinimized: boolean;
   setUploadPanelMinimized: (v: boolean) => void;
-  enqueueFiles: (files: File[], targetPath: string, groupId?: string) => void;
+  enqueueFiles: (files: File[], targetPath: string, groupId?: string) => Promise<void>;
   closeUploadPanel: () => void;
   clearCompletedUploads: () => void;
   // notify context when current path changes so it can refresh
@@ -179,11 +179,31 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     }
   }, [getDynamicDelay, triggerRefresh, updateQueueItem]);
 
-  const enqueueFiles = useCallback((files: File[], targetPath: string, groupId?: string) => {
+  const enqueueFiles = useCallback(async (files: File[], targetPath: string, groupId?: string) => {
     if (files.length === 0) return;
     if (groupId !== undefined) groupIdRef.current = groupId;
 
-    const newItems: UploadQueueItem[] = files.map(file => ({
+    let filesToUpload = files;
+    try {
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}`);
+      const data = await res.json();
+      const existingNames = new Set<string>(
+        (data.items || [])
+          .filter((item: any) => item.type === 'file')
+          .map((item: any) => item.filename as string)
+      );
+      filesToUpload = files.filter(f => {
+        // For files inside folders (name contains '/'), check only the filename part
+        const filename = f.name.includes('/') ? f.name.split('/').pop()! : f.name;
+        return !existingNames.has(filename);
+      });
+    } catch {
+      // If check fails, upload all files
+    }
+
+    if (filesToUpload.length === 0) return;
+
+    const newItems: UploadQueueItem[] = filesToUpload.map(file => ({
       id: crypto.randomUUID(),
       file,
       targetPath,
