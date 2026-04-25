@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from 'react';
+import { fetchCover } from '@/lib/coverQueue';
 
 interface EpubCoverProps {
   url: string;
@@ -16,44 +17,19 @@ export default function EpubCover({ url, className, onError }: EpubCoverProps) {
   useEffect(() => {
     let mounted = true;
 
-    async function loadCover() {
-      try {
-        const response = await fetch(url);
-
-        if (!response.ok) {
-          throw new Error('Failed to load cover');
-        }
-
-        const blob = await response.blob();
-
-        if (!mounted) return;
-
-        // Check if it's an image
-        if (blob.type.startsWith('image/')) {
-          const objectUrl = URL.createObjectURL(blob);
-          setCoverUrl(objectUrl);
-          setLoading(false);
-        } else {
-          throw new Error('Not an image');
-        }
-      } catch (err) {
-        console.error('EPUB cover loading error:', err);
-        if (mounted) {
-          setError(true);
-          setLoading(false);
-          onError?.();
-        }
+    fetchCover(url).then(result => {
+      if (!mounted) return;
+      if (result) {
+        setCoverUrl(result);
+        setLoading(false);
+      } else {
+        setError(true);
+        setLoading(false);
+        onError?.();
       }
-    }
+    });
 
-    loadCover();
-
-    return () => {
-      mounted = false;
-      if (coverUrl) {
-        URL.revokeObjectURL(coverUrl);
-      }
-    };
+    return () => { mounted = false; };
   }, [url, onError]);
 
   if (error) {

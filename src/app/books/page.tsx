@@ -80,42 +80,29 @@ export default function LibraryPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Assign category to a book and save to Telegram metadata
+  // Assign category to a book and save to Telegram metadata + disk-index
   const assignCategory = async (bookId: number, category: string) => {
-    // Find the book
     const book = books.find(b => b.id === bookId);
     if (!book) return;
 
-    // Determine target path and folder name
     const categoryName = CATEGORIES.find(c => c.id === category)?.name;
-    const targetPath = category !== 'uncategorized' && categoryName
-      ? `/${categoryName}`
-      : '/';
+    const targetPath = category !== 'uncategorized' && categoryName ? `/${categoryName}` : '/';
 
-    // Step 1: Create folder if it doesn't exist (check by fetching root and looking for folder)
+    // Step 1: Create folder in Telegram if needed
     if (category !== 'uncategorized' && categoryName) {
       try {
-        // Check if folder already exists by fetching root directory
-        const checkRes = await fetch(`/api/files?path=/`);
-        const checkData = await checkRes.json();
-
-        // Look for existing folder with this name in root
-        const folderExists = checkData.items?.some(
+        const checkRes = await fetch('/api/disk-index');
+        const indexData = await checkRes.json();
+        const allItems: any[] = Object.values(indexData.items).flat();
+        const folderExists = allItems.some(
           (item: any) => item.type === 'folder' && item.name === categoryName && item.path === '/'
         );
-
-        // Only create folder if it doesn't exist
         if (!folderExists) {
           await fetch("/api/create-folder", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: categoryName,
-              path: "/"
-            }),
+            body: JSON.stringify({ name: categoryName, path: "/" }),
           });
-
-          // Wait for Telegram to process
           await new Promise(resolve => setTimeout(resolve, 1500));
         }
       } catch (error) {
@@ -123,62 +110,53 @@ export default function LibraryPage() {
       }
     }
 
-    // Step 2: Move book to category folder FIRST (before metadata)
+    // Step 2: Move in Telegram if path changed
     if (targetPath !== book.path) {
       try {
         await fetch("/api/move", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ids: [bookId],
-            filename: book.filename,
-            newPath: targetPath
-          }),
+          body: JSON.stringify({ ids: [bookId], filename: book.filename, newPath: targetPath }),
         });
-
-        // Wait for move to complete
         await new Promise(resolve => setTimeout(resolve, 500));
       } catch (error) {
         console.error(`Failed to move book to ${targetPath}:`, error);
       }
     }
 
-    // Step 3: Update category in Telegram metadata LAST (so it's not overwritten)
+    // Step 3: Update Telegram metadata + disk-index in parallel
+    const metaPayload = {
+      ids: [bookId],
+      path: targetPath,
+      category,
+      filename: book.filename || '',
+      author: book.author || '',
+      year: book.year || '',
+      description: book.description || '',
+      coverUrl: book.coverUrl || '',
+    };
     try {
-      const response = await fetch("/api/metadata", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ids: [bookId],
-          path: targetPath,
-          category: category,
-          filename: book.filename || '',
-          author: book.author || '',
-          year: book.year || '',
-          description: book.description || '',
-          coverUrl: book.coverUrl || ''
+      await Promise.all([
+        fetch("/api/metadata", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(metaPayload),
         }),
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to update metadata');
-      }
+        fetch("/api/disk-index", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(metaPayload),
+        }),
+      ]);
     } catch (error) {
       console.error(`Failed to update category for book ${bookId}:`, error);
     }
 
-    // Update bookDetail state if this book is currently being viewed
+    // Update local state immediately
+    setBooks(prev => prev.map(b => b.id === bookId ? { ...b, category, path: targetPath } : b));
     if (bookDetail && bookDetail.id === bookId) {
-      setBookDetail({
-        ...bookDetail,
-        category: category,
-        path: targetPath
-      });
+      setBookDetail({ ...bookDetail, category, path: targetPath });
     }
-
-    // Refresh books to show updated paths and metadata
-    await fetchBooks(true);
   };
 
   // Check if file is a book
@@ -219,50 +197,18 @@ export default function LibraryPage() {
     return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  // Fetch books from root and all category folders
-  const fetchBooks = useCallback(async (bustCache: boolean = false) => {
+  // Fetch books from disk-index (single request, no per-folder API calls)
+  const fetchBooks = useCallback(async (_bustCache: boolean = false) => {
     setLoading(true);
     try {
-      const bustParam = bustCache ? '&bust=true' : '';
-      
-      // Fetch from root
-      const res = await fetch(`/api/files?path=/${bustParam}`);
+      const res = await fetch('/api/disk-index');
       if (res.status === 401) {
         router.push('/setup');
         return;
       }
-      const data = await res.json();
-      
-      let allBookItems: BookItem[] = [];
-      
-      if (data.items) {
-        const allItems = data.items as BookItem[];
-        const bookItems = allItems.filter(item => item.type === 'file' && isBook(item));
-        allBookItems = allBookItems.concat(bookItems);
-      }
-      
-      // Fetch from each category folder
-      for (const category of CATEGORIES.filter(c => c.id !== 'all' && c.id !== 'uncategorized').map(c => c.id)) {
-        const categoryInfo = CATEGORIES.find(c => c.id === category);
-        if (categoryInfo) {
-          const folderPath = `/${categoryInfo.name}`;
-          try {
-            const folderRes = await fetch(`/api/files?path=${encodeURIComponent(folderPath)}${bustParam}`);
-            if (folderRes.status === 200) {
-              const folderData = await folderRes.json();
-              if (folderData.items) {
-                const folderItems = folderData.items as BookItem[];
-                const folderBooks = folderItems.filter(item => item.type === 'file' && isBook(item));
-                allBookItems = allBookItems.concat(folderBooks);
-              }
-            }
-          } catch (err) {
-            console.error(`Failed to load books from ${folderPath}:`, err);
-          }
-        }
-      }
-      
-      setBooks(allBookItems);
+      const index = await res.json();
+      const allItems: BookItem[] = Object.values(index.items as Record<string, BookItem[]>).flat();
+      setBooks(allItems.filter(item => item.type === 'file' && isBook(item)));
     } catch (e) {
       console.error("Failed to load books", e);
     }
@@ -470,17 +416,22 @@ export default function LibraryPage() {
   const saveMetadata = async () => {
     if (!bookDetail) return;
     try {
-      await fetch("/api/metadata", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ids: [bookDetail.id],
-          path: bookDetail.path,
-          ...metaForm
+      const payload = { ids: [bookDetail.id], path: bookDetail.path, ...metaForm };
+      await Promise.all([
+        fetch("/api/metadata", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
         }),
-      });
+        fetch("/api/disk-index", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+      ]);
+      // Update local state immediately without re-fetching
+      setBooks(prev => prev.map(b => b.id === bookDetail.id ? { ...b, ...metaForm } : b));
       setBookDetail(null);
-      await fetchBooks(true);
     } catch (e) {
       console.error("Metadata save failed", e);
     }

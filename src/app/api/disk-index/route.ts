@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { loadDiskIndex, rebuildDiskIndex } from '@/lib/diskIndex/storage';
+import { loadDiskIndex, rebuildDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
 
 export async function GET() {
   try {
@@ -21,6 +21,48 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
   } catch (error: any) {
     console.error('[disk-index] POST error:', error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}
+
+// Update metadata for one or more items in the index (no Telegram round-trip)
+export async function PATCH(req: Request) {
+  try {
+    const { ids, ...fields } = await req.json() as { ids: number[]; [key: string]: any };
+    if (!ids || ids.length === 0) {
+      return NextResponse.json({ error: 'ids required' }, { status: 400 });
+    }
+
+    const ALLOWED = ['filename', 'author', 'year', 'description', 'coverUrl', 'category', 'path'];
+    const update: Record<string, any> = {};
+    for (const key of ALLOWED) {
+      if (key in fields) update[key] = fields[key];
+    }
+
+    const index = await loadDiskIndex();
+    const idSet = new Set(ids);
+
+    for (const bucket of Object.keys(index.items)) {
+      for (const item of index.items[bucket]) {
+        if (item.type !== 'file') continue;
+        if (!idSet.has(item.id) && !(item.isChunked && item.chunkIds?.some(cid => idSet.has(cid)))) continue;
+
+        // Handle path change (move between buckets)
+        if (update.path && update.path !== item.path) {
+          index.items[bucket] = index.items[bucket].filter(i => i.id !== item.id);
+          item.path = update.path;
+          if (!index.items[update.path]) index.items[update.path] = [];
+          index.items[update.path].push(item);
+        }
+
+        Object.assign(item, update);
+      }
+    }
+
+    await saveDiskIndex(index);
+    return NextResponse.json({ success: true });
+  } catch (error: any) {
+    console.error('[disk-index] PATCH error:', error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
