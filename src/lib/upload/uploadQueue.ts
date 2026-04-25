@@ -7,7 +7,7 @@ import crypto from 'crypto';
  * Supports atomic operations, priority ordering, and retry logic
  */
 
-export type UploadStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type UploadStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'paused' | 'deferred';
 
 export interface QueueItem {
   id: string;
@@ -59,6 +59,13 @@ class UploadQueue {
         let resetCount = 0;
         this.queue.forEach(item => {
           if (item.status === 'processing') {
+            item.status = 'pending';
+            resetCount++;
+          }
+        });
+        // Reset deferred items on startup (auto-resume after restart)
+        this.queue.forEach(item => {
+          if (item.status === 'deferred') {
             item.status = 'pending';
             resetCount++;
           }
@@ -226,6 +233,64 @@ class UploadQueue {
     }
 
     return retried;
+  }
+
+  /**
+   * Pause all pending/processing items in a batch (or all if no batchId)
+   */
+  pauseBatch(batchId?: string): number {
+    let paused = 0;
+    this.queue.forEach(item => {
+      if (batchId && item.batchId !== batchId) return;
+      if (item.status === 'pending') {
+        item.status = 'paused';
+        paused++;
+      }
+    });
+    if (paused > 0) {
+      this.saveQueue();
+      console.log(`[UploadQueue] Paused ${paused} items`);
+    }
+    return paused;
+  }
+
+  /**
+   * Resume paused items in a batch (or all if no batchId)
+   */
+  resumeBatch(batchId?: string): number {
+    let resumed = 0;
+    this.queue.forEach(item => {
+      if (batchId && item.batchId !== batchId) return;
+      if (item.status === 'paused' || item.status === 'deferred') {
+        item.status = 'pending';
+        item.errorMessage = undefined;
+        resumed++;
+      }
+    });
+    if (resumed > 0) {
+      this.saveQueue();
+      console.log(`[UploadQueue] Resumed ${resumed} items`);
+    }
+    return resumed;
+  }
+
+  /**
+   * Defer items after network failures — user or auto-resume later
+   */
+  deferPending(batchId?: string): number {
+    let deferred = 0;
+    this.queue.forEach(item => {
+      if (batchId && item.batchId !== batchId) return;
+      if (item.status === 'pending') {
+        item.status = 'deferred';
+        deferred++;
+      }
+    });
+    if (deferred > 0) {
+      this.saveQueue();
+      console.log(`[UploadQueue] Deferred ${deferred} items`);
+    }
+    return deferred;
   }
 
   /**

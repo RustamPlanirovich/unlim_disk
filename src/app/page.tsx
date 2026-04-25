@@ -793,7 +793,7 @@ export default function Dashboard() {
       await fetch("/api/create-folder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: folderName, parentPath: currentPath }),
+        body: JSON.stringify({ name: folderName, path: currentPath }),
       });
       await fetchItems(currentPath, '', true);
     } catch (e) {

@@ -31,6 +31,8 @@ export async function GET(req: Request) {
       stats,
       worker: {
         isRunning: workerStatus.isRunning,
+        isPaused: workerStatus.isPaused,
+        isOffline: workerStatus.isOffline,
         currentFile: workerStatus.currentItem ? {
           id: workerStatus.currentItem.id,
           filename: workerStatus.currentItem.filename,
@@ -83,6 +85,18 @@ export async function POST(req: Request) {
     if (action === 'cancel' && body.itemId) {
       const removed = queue.removeItem(body.itemId);
       return NextResponse.json({ success: removed });
+    }
+
+    if (action === 'pause') {
+      worker.pause();
+      const paused = queue.pauseBatch(body.batchId);
+      return NextResponse.json({ success: true, paused });
+    }
+
+    if (action === 'resume') {
+      const resumed = queue.resumeBatch(body.batchId);
+      worker.resume();
+      return NextResponse.json({ success: true, resumed });
     }
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });

@@ -1,12 +1,12 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { X, Upload, Loader2, CheckCircle2, XCircle, Clock, AlertCircle } from 'lucide-react';
+import { X, Upload, Loader2, CheckCircle2, XCircle, Clock, AlertCircle, Pause, Play, WifiOff } from 'lucide-react';
 
 interface FileItem {
   id: string;
   file: File;
-  status: 'pending' | 'uploading' | 'completed' | 'failed';
+  status: 'pending' | 'uploading' | 'completed' | 'failed' | 'paused' | 'deferred';
   progress?: number;
   error?: string;
 }
@@ -30,8 +30,11 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
   const [files, setFiles] = useState<FileItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
   const [batchId, setBatchId] = useState<string | null>(null);
   const [stats, setStats] = useState<UploadStats | null>(null);
+  const [skippedFiles, setSkippedFiles] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -43,28 +46,27 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
           const data = await res.json();
 
           setStats(data.stats);
+          setIsPaused(data.worker?.isPaused ?? false);
+          setIsOffline(data.worker?.isOffline ?? false);
 
-          // Update file statuses
           if (data.batchItems) {
             setFiles(prev => prev.map(f => {
               const item = data.batchItems.find((bi: any) => bi.filename === f.file.name);
               if (item) {
-                return {
-                  ...f,
-                  status: item.status === 'processing' ? 'uploading' : item.status,
-                  error: item.errorMessage,
-                };
+                let status: FileItem['status'] = f.status;
+                if (item.status === 'processing') status = 'uploading';
+                else if (item.status === 'paused') status = 'paused';
+                else if (item.status === 'deferred') status = 'deferred';
+                else status = item.status;
+                return { ...f, status, error: item.errorMessage };
               }
               return f;
             }));
           }
 
-          // Check if all completed or failed
-          if (data.stats.pending === 0 && data.stats.processing === 0) {
+          if (data.stats.pending === 0 && data.stats.processing === 0 && !data.worker?.isPaused) {
             setIsUploading(false);
-            if (pollIntervalRef.current) {
-              clearInterval(pollIntervalRef.current);
-            }
+            if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
             onUploadComplete();
           }
         } catch (err) {
@@ -74,9 +76,7 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
     }
 
     return () => {
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     };
   }, [isUploading, batchId, onUploadComplete]);
 
@@ -104,14 +104,49 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
     }
   };
 
-  const addFiles = (newFiles: File[]) => {
-    const fileItems: FileItem[] = newFiles.map(file => ({
-      id: crypto.randomUUID(),
-      file,
-      status: 'pending',
-    }));
+  const addFiles = async (newFiles: File[]) => {
+    try {
+      const res = await fetch(`/api/files?path=${encodeURIComponent(currentPath)}`);
+      const data = await res.json();
+      const existingNames = new Set<string>(
+        (data.items || [])
+          .filter((item: any) => item.type === 'file')
+          .map((item: any) => item.filename as string)
+      );
 
-    setFiles(prev => [...prev, ...fileItems]);
+      const skipped: string[] = [];
+      const toAdd: File[] = [];
+
+      for (const file of newFiles) {
+        if (existingNames.has(file.name)) {
+          skipped.push(file.name);
+        } else {
+          toAdd.push(file);
+        }
+      }
+
+      if (skipped.length > 0) {
+        setSkippedFiles(prev => [...prev, ...skipped]);
+      }
+
+      if (toAdd.length === 0) return;
+
+      const fileItems: FileItem[] = toAdd.map(file => ({
+        id: crypto.randomUUID(),
+        file,
+        status: 'pending',
+      }));
+
+      setFiles(prev => [...prev, ...fileItems]);
+    } catch {
+      // If check fails, add all files anyway
+      const fileItems: FileItem[] = newFiles.map(file => ({
+        id: crypto.randomUUID(),
+        file,
+        status: 'pending',
+      }));
+      setFiles(prev => [...prev, ...fileItems]);
+    }
   };
 
   const removeFile = (id: string) => {
@@ -163,6 +198,33 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
     }
   };
 
+  const pauseUpload = async () => {
+    try {
+      await fetch('/api/upload-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pause', batchId }),
+      });
+      setIsPaused(true);
+    } catch (err) {
+      console.error('Pause failed:', err);
+    }
+  };
+
+  const resumeUpload = async () => {
+    try {
+      await fetch('/api/upload-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'resume', batchId }),
+      });
+      setIsPaused(false);
+      setIsOffline(false);
+    } catch (err) {
+      console.error('Resume failed:', err);
+    }
+  };
+
   const formatFileSize = (bytes: number): string => {
     if (bytes < 1024) return bytes + ' B';
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
@@ -180,8 +242,24 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
         return <CheckCircle2 className="w-4 h-4 text-green-500" />;
       case 'failed':
         return <XCircle className="w-4 h-4 text-red-500" />;
+      case 'paused':
+        return <Pause className="w-4 h-4 text-yellow-500" />;
+      case 'deferred':
+        return <WifiOff className="w-4 h-4 text-orange-500" />;
     }
   };
+
+  useEffect(() => {
+    if (!isOpen) {
+      setFiles([]);
+      setSkippedFiles([]);
+      setBatchId(null);
+      setStats(null);
+      setIsUploading(false);
+      setIsPaused(false);
+      setIsOffline(false);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -219,6 +297,14 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
               <div className="text-gray-500">Ошибки</div>
               <div className="font-semibold text-red-600">{stats.failed}</div>
             </div>
+          </div>
+        )}
+
+        {/* Skipped duplicates notice */}
+        {skippedFiles.length > 0 && (
+          <div className="mx-4 mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-800">
+            Пропущено {skippedFiles.length} файл(ов) — уже существуют в папке:{' '}
+            <span className="font-medium">{skippedFiles.join(', ')}</span>
           </div>
         )}
 
@@ -282,13 +368,37 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
           <div className="text-sm text-gray-500">
             {files.length > 0 && `${files.length} файлов выбрано`}
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 items-center">
+            {isOffline && (
+              <div className="flex items-center gap-1 text-sm text-orange-600 mr-2">
+                <WifiOff className="w-4 h-4" />
+                Нет сети — загрузка отложена
+              </div>
+            )}
             {stats && stats.failed > 0 && (
               <button
                 onClick={retryFailed}
                 className="px-4 py-2 text-sm font-medium text-blue-600 hover:bg-blue-50 rounded"
               >
                 Повторить ошибки
+              </button>
+            )}
+            {isUploading && !isPaused && (
+              <button
+                onClick={pauseUpload}
+                className="flex items-center gap-1 px-4 py-2 text-sm font-medium text-yellow-700 hover:bg-yellow-50 rounded"
+              >
+                <Pause className="w-4 h-4" />
+                Пауза
+              </button>
+            )}
+            {isUploading && (isPaused || isOffline) && (
+              <button
+                onClick={resumeUpload}
+                className="flex items-center gap-1 px-4 py-2 text-sm font-medium text-green-700 hover:bg-green-50 rounded"
+              >
+                <Play className="w-4 h-4" />
+                Продолжить
               </button>
             )}
             {!isUploading && files.length > 0 && (
@@ -314,7 +424,7 @@ export default function BulkUploadModal({ isOpen, onClose, currentPath, onUpload
                 </button>
               </>
             )}
-            {isUploading && (
+            {isUploading && !isPaused && !isOffline && (
               <div className="flex items-center gap-2 text-sm text-gray-600">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 Загрузка...

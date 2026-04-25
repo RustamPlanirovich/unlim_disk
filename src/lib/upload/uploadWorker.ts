@@ -14,14 +14,18 @@ import { getUploadQueue, type QueueItem } from './uploadQueue';
 
 const POLL_INTERVAL_MS = 500;
 const MAX_RETRIES = 3;
-const MAX_CONCURRENT_UPLOADS = 2; // Limit simultaneous uploads to prevent memory bloat
+const MAX_CONCURRENT_UPLOADS = 2;
+const NETWORK_RETRY_DELAYS_MS = [5000, 15000, 30000]; // delays between network retries
 
 class UploadWorker {
   private isRunning = false;
   private isShuttingDown = false;
+  private isPaused = false;
   private currentItem: QueueItem | null = null;
-  private activeUploads = 0; // Track concurrent uploads
-  private uploadPromises: Set<Promise<void>> = new Set(); // Track active upload promises
+  private activeUploads = 0;
+  private uploadPromises: Set<Promise<void>> = new Set();
+  private networkRetryCount = 0; // consecutive network failures across all uploads
+  private isOffline = false;
 
   async start(): Promise<void> {
     if (this.isRunning) {
@@ -34,14 +38,14 @@ class UploadWorker {
 
     console.log('[UploadWorker] Started');
 
-    // Register graceful shutdown handlers
     process.on('SIGTERM', () => this.shutdown());
     process.on('SIGINT', () => this.shutdown());
 
-    // Main processing loop
     while (this.isRunning && !this.isShuttingDown) {
       try {
-        await this.processNext();
+        if (!this.isPaused) {
+          await this.processNext();
+        }
       } catch (err) {
         console.error('[UploadWorker] Error in processing loop:', err);
       }
@@ -52,17 +56,28 @@ class UploadWorker {
     console.log('[UploadWorker] Stopped');
   }
 
+  pause(): void {
+    this.isPaused = true;
+    console.log('[UploadWorker] Paused');
+  }
+
+  resume(): void {
+    this.isPaused = false;
+    this.isOffline = false;
+    this.networkRetryCount = 0;
+    console.log('[UploadWorker] Resumed');
+  }
+
   private async processNext(): Promise<void> {
-    // Limit concurrent uploads
     if (this.activeUploads >= MAX_CONCURRENT_UPLOADS) {
-      return; // Wait for current uploads to finish
+      return;
     }
 
     const queue = getUploadQueue();
     const item = queue.getNextPending();
 
     if (!item) {
-      return; // No pending items
+      return;
     }
 
     this.activeUploads++;
@@ -75,11 +90,16 @@ class UploadWorker {
       try {
         await this.uploadItem(item);
         queue.updateStatus(item.id, 'completed');
+        this.networkRetryCount = 0;
+        this.isOffline = false;
         console.log(`[UploadWorker] Completed: ${item.filename}`);
       } catch (err: any) {
         const errorMessage = err.message || String(err);
+        const isNetworkError = this.isNetworkError(err);
 
-        if (item.retryCount < MAX_RETRIES) {
+        if (isNetworkError) {
+          await this.handleNetworkFailure(item, errorMessage, queue);
+        } else if (item.retryCount < MAX_RETRIES) {
           queue.updateStatus(item.id, 'pending', errorMessage);
           console.warn(`[UploadWorker] Failed (will retry): ${item.filename} - ${errorMessage}`);
         } else {
@@ -96,6 +116,41 @@ class UploadWorker {
     })();
 
     this.uploadPromises.add(uploadPromise);
+  }
+
+  private isNetworkError(err: any): boolean {
+    const msg = (err.message || String(err)).toLowerCase();
+    return (
+      msg.includes('network error') ||
+      msg.includes('econnrefused') ||
+      msg.includes('enotfound') ||
+      msg.includes('etimedout') ||
+      msg.includes('econnreset') ||
+      msg.includes('fetch failed') ||
+      err.code === 'ECONNREFUSED' ||
+      err.code === 'ENOTFOUND' ||
+      err.code === 'ETIMEDOUT' ||
+      err.code === 'ECONNRESET'
+    );
+  }
+
+  private async handleNetworkFailure(item: QueueItem, errorMessage: string, queue: ReturnType<typeof getUploadQueue>): Promise<void> {
+    this.networkRetryCount++;
+    console.warn(`[UploadWorker] Network failure #${this.networkRetryCount}: ${item.filename} - ${errorMessage}`);
+
+    if (this.networkRetryCount <= NETWORK_RETRY_DELAYS_MS.length) {
+      const delay = NETWORK_RETRY_DELAYS_MS[this.networkRetryCount - 1];
+      console.log(`[UploadWorker] Retrying in ${delay / 1000}s (attempt ${this.networkRetryCount}/${NETWORK_RETRY_DELAYS_MS.length})`);
+      queue.updateStatus(item.id, 'pending', `Network error, retrying... (${this.networkRetryCount}/${NETWORK_RETRY_DELAYS_MS.length})`);
+      await this.sleep(delay);
+    } else {
+      // 3 retries exhausted — defer all pending items
+      this.isOffline = true;
+      this.isPaused = true;
+      console.error('[UploadWorker] Network unavailable after 3 retries — deferring all pending uploads');
+      queue.updateStatus(item.id, 'deferred', 'Network unavailable');
+      queue.deferPending();
+    }
   }
 
   private async uploadItem(item: QueueItem): Promise<void> {
@@ -260,9 +315,11 @@ class UploadWorker {
     this.shutdown();
   }
 
-  getStatus(): { isRunning: boolean; currentItem: QueueItem | null; activeUploads: number } {
+  getStatus(): { isRunning: boolean; isPaused: boolean; isOffline: boolean; currentItem: QueueItem | null; activeUploads: number } {
     return {
       isRunning: this.isRunning,
+      isPaused: this.isPaused,
+      isOffline: this.isOffline,
       currentItem: this.currentItem,
       activeUploads: this.activeUploads,
     };
