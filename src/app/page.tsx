@@ -479,6 +479,10 @@ export default function Dashboard() {
   const currentPathRef = useRef(currentPath);
   useEffect(() => { currentPathRef.current = currentPath; }, [currentPath]);
 
+  // Ref to items so drag handlers don't need items in their dependency arrays
+  const itemsRef = useRef(items);
+  useEffect(() => { itemsRef.current = items; }, [items]);
+
   const getDynamicDelay = useCallback((size: number) => {
     const baseDelay = 1500;
     const sizeDelay = Math.floor((size / (1024 * 1024)) * 300); // 300ms per MB
@@ -681,23 +685,21 @@ export default function Dashboard() {
   // Drag and Drop handlers
   const handleDragEnter = useCallback((e: DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
     dragCounterRef.current++;
-    if (e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
+    if (dragCounterRef.current === 1 && e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
       setIsDragging(true);
     }
   }, []);
 
   const handleDragOver = useCallback((e: DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
   }, []);
 
   const handleDragLeave = useCallback((e: DragEvent) => {
     e.preventDefault();
-    e.stopPropagation();
     dragCounterRef.current--;
-    if (dragCounterRef.current === 0) {
+    if (dragCounterRef.current <= 0) {
+      dragCounterRef.current = 0;
       setIsDragging(false);
     }
   }, []);
@@ -759,7 +761,7 @@ export default function Dashboard() {
     if (firstEntry.isDirectory && entries.length === 1) {
       let folderName = firstEntry.name;
 
-      const existingFolder = items.find(item =>
+      const existingFolder = itemsRef.current.find(item =>
         item.type === 'folder' && item.name === folderName
       );
 
@@ -792,7 +794,7 @@ export default function Dashboard() {
 
       const allFiles = await traverseWithRename(firstEntry);
       if (allFiles.length === 0) return;
-      enqueueFiles(allFiles, currentPath);
+      enqueueFiles(allFiles, currentPathRef.current);
       return;
     }
 
@@ -800,8 +802,8 @@ export default function Dashboard() {
     const allFiles = nested.flat();
 
     if (allFiles.length === 0) return;
-    enqueueFiles(allFiles, currentPath);
-  }, [enqueueFiles, items, currentPath]);
+    enqueueFiles(allFiles, currentPathRef.current);
+  }, [enqueueFiles]);
 
   // Register global drag-and-drop event listeners
   useEffect(() => {
