@@ -404,6 +404,9 @@
    Upload Panel (minimizable)
    ====================================== */
 .uploadIndicator {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -417,6 +420,7 @@
   cursor: pointer;
   transition: all 0.2s;
   box-shadow: 0 4px 12px color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
+  z-index: 80;
 }
 
 .uploadIndicator:hover {
@@ -2352,6 +2356,8 @@
   }
 
   .uploadIndicator {
+    right: 12px;
+    bottom: 80px; /* above mobile bottom nav */
     padding: 8px 10px;
     font-size: 0.8rem;
   }
