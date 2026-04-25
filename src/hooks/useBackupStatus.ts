@@ -31,9 +31,11 @@ export function useBackupStatus(pollInterval = 5000) {
     };
 
     poll();
+    // Only keep polling while backup is running
+    if (data.status !== "running") return;
     const id = setInterval(poll, pollInterval);
     return () => { cancelled = true; clearInterval(id); };
-  }, [pollInterval]);
+  }, [pollInterval, data.status]);
 
   return data;
 }

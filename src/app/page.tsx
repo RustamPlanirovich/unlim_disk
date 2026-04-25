@@ -36,17 +36,11 @@ import {
   SkipBack,
   SkipForward,
   Music,
-  ChevronLeft,
-  ChevronRight as ChevronRightIcon,
   Menu,
   Share2,
   Plus,
   Copy,
   Save,
-  Minimize2,
-  CheckCircle2,
-  XCircle,
-  Clock,
   Loader2,
   Shield,
   ChevronDown,
@@ -56,7 +50,7 @@ import Sidebar from "@/components/Sidebar";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
 import EpubViewer from "@/components/viewers/EpubViewer";
 import ThemeToggle from "@/components/theme/ThemeToggle";
-import { uploadWithProgress } from "@/lib/http/uploadWithProgress";
+import { useUpload } from "@/contexts/UploadContext";
 import {
   DriveItem,
   BulkMoveContext,
@@ -90,29 +84,7 @@ export default function Dashboard() {
   const [allPaths, setAllPaths] = useState<string[]>(['/']);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
-  // Upload queue — persists across folders, processed sequentially to respect rate limits
-  type UploadQueueItem = {
-    id: string;
-    file: File;
-    targetPath: string;
-    status: 'pending' | 'uploading' | 'completed' | 'failed';
-    progressPercent: number;
-    loadedBytes: number;
-    totalBytes: number;
-    speedBps: number;
-    timeRemainingSec: number;
-    error?: string;
-  };
-  const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
-  const [uploadPanelMinimized, setUploadPanelMinimized] = useState(false);
-  const [uploadPanelHidden, setUploadPanelHidden] = useState(true); // hidden until first upload
-  const uploadQueueRef = useRef<UploadQueueItem[]>([]);
-  const uploadWorkerRunningRef = useRef(false);
-  const foldersToRefreshRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    uploadQueueRef.current = uploadQueue;
-  }, [uploadQueue]);
+  const { enqueueFiles, setCurrentPath: setUploadCurrentPath, registerRefresh } = useUpload();
   
   // Modals
   const [moveContext, setMoveContext] = useState<MoveContext | null>(null);
@@ -525,209 +497,31 @@ export default function Dashboard() {
 
   // Ref to current path so the upload worker can detect folder changes without stale closures
   const currentPathRef = useRef(currentPath);
-  useEffect(() => { currentPathRef.current = currentPath; }, [currentPath]);
+  useEffect(() => {
+    currentPathRef.current = currentPath;
+    setUploadCurrentPath(currentPath);
+  }, [currentPath, setUploadCurrentPath]);
 
   // Ref to items so drag handlers don't need items in their dependency arrays
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
 
-  const getDynamicDelay = useCallback((size: number) => {
-    const baseDelay = 1500;
-    const sizeDelay = Math.floor((size / (1024 * 1024)) * 300); // 300ms per MB
-    return Math.min(baseDelay + sizeDelay, 5000);
-  }, []);
-
-  const updateQueueItem = useCallback((id: string, patch: Partial<UploadQueueItem>) => {
-    setUploadQueue(prev => prev.map(it => it.id === id ? { ...it, ...patch } : it));
-  }, []);
-
-  const runUploadWorker = useCallback(async () => {
-    if (uploadWorkerRunningRef.current) return;
-    uploadWorkerRunningRef.current = true;
-
-    const CHUNK_SIZE = 400 * 1024 * 1024;
-
-    try {
-      while (true) {
-        const next = uploadQueueRef.current.find(it => it.status === 'pending');
-        if (!next) break;
-
-        updateQueueItem(next.id, { status: 'uploading', progressPercent: 0 });
-
-        const { file, targetPath, id } = next;
-
-        try {
-          if (file.size > CHUNK_SIZE) {
-            const uploadId = crypto.randomUUID();
-            const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-            const fileStartTime = Date.now();
-            let previousChunksLoaded = 0;
-
-            for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-              const start = chunkIndex * CHUNK_SIZE;
-              const end = Math.min(start + CHUNK_SIZE, file.size);
-              const chunkBlob = file.slice(start, end);
-
-              const formData = new FormData();
-              const chunkFile = new File([chunkBlob], `${file.name}.part${chunkIndex}`);
-              formData.append("file", chunkFile);
-              formData.append("path", targetPath);
-              if (selectedGroupIdRef.current) formData.append("groupId", selectedGroupIdRef.current);
-
-              const chunkMetadata = {
-                filename: file.name,
-                path: targetPath,
-                uploadId,
-                chunkIndex,
-                totalChunks,
-                originalSize: file.size,
-                mimeType: file.type || 'application/octet-stream'
-              };
-              formData.append("chunkMetadata", JSON.stringify(chunkMetadata));
-
-              await uploadWithProgress("/api/upload", formData, (loaded) => {
-                const overallLoaded = previousChunksLoaded + loaded;
-                const elapsedSec = (Date.now() - fileStartTime) / 1000;
-                const speedBps = elapsedSec > 0 ? overallLoaded / elapsedSec : 0;
-                const timeRemainingSec = speedBps > 0 ? (file.size - overallLoaded) / speedBps : 0;
-                updateQueueItem(id, {
-                  progressPercent: Math.min(100, Math.max(0, (overallLoaded / file.size) * 100)),
-                  loadedBytes: overallLoaded,
-                  totalBytes: file.size,
-                  speedBps,
-                  timeRemainingSec,
-                });
-              });
-
-              previousChunksLoaded += chunkBlob.size;
-
-              if (chunkIndex < totalChunks - 1) {
-                await new Promise(res => setTimeout(res, getDynamicDelay(chunkBlob.size)));
-              }
-            }
-          } else {
-            const fileStartTime = Date.now();
-            const formData = new FormData();
-            formData.append("file", file);
-            formData.append("path", targetPath);
-            if (selectedGroupIdRef.current) formData.append("groupId", selectedGroupIdRef.current);
-
-            await uploadWithProgress("/api/upload", formData, (loaded, total) => {
-              const elapsedSec = (Date.now() - fileStartTime) / 1000;
-              const speedBps = elapsedSec > 0 ? loaded / elapsedSec : 0;
-              const timeRemainingSec = speedBps > 0 ? (total - loaded) / speedBps : 0;
-              updateQueueItem(id, {
-                progressPercent: Math.min(100, Math.max(0, (loaded / total) * 100)),
-                loadedBytes: loaded,
-                totalBytes: total,
-                speedBps,
-                timeRemainingSec,
-              });
-            });
-          }
-
-          updateQueueItem(id, { status: 'completed', progressPercent: 100 });
-          foldersToRefreshRef.current.add(targetPath);
-
-          // Refresh the current view if the file landed in the folder user is looking at
-          if (targetPath === currentPathRef.current) {
-            fetchItems(currentPathRef.current, '', true);
-            foldersToRefreshRef.current.delete(targetPath);
-          }
-
-          // Rate-limit delay before the next file in the queue
-          const stillPending = uploadQueueRef.current.some(it => it.status === 'pending');
-          if (stillPending) {
-            await new Promise(res => setTimeout(res, getDynamicDelay(file.size)));
-          }
-        } catch (err) {
-          console.error(`Upload failed for ${file.name}`, err);
-          updateQueueItem(id, { status: 'failed', error: err instanceof Error ? err.message : 'Upload failed' });
-        }
-      }
-    } finally {
-      uploadWorkerRunningRef.current = false;
-
-      // Final refresh for the current folder in case something finished in it
-      if (foldersToRefreshRef.current.has(currentPathRef.current)) {
-        foldersToRefreshRef.current.delete(currentPathRef.current);
+  // Register a refresh callback so UploadContext can trigger file list refresh
+  useEffect(() => {
+    return registerRefresh((path) => {
+      if (path === currentPathRef.current) {
         fetchItems(currentPathRef.current, '', true);
       }
-    }
-  }, [fetchItems, getDynamicDelay, updateQueueItem]);
-
-  // When user navigates to a folder that has pending refreshes, fetch fresh data
-  useEffect(() => {
-    if (foldersToRefreshRef.current.has(currentPath)) {
-      foldersToRefreshRef.current.delete(currentPath);
-      fetchItems(currentPath, '', true);
-    }
-  }, [currentPath, fetchItems]);
-
-  const enqueueFiles = useCallback((files: File[], targetPath: string) => {
-    if (files.length === 0) return;
-    if (backupRunning) return; // block uploads during backup
-    const newItems: UploadQueueItem[] = files.map(file => ({
-      id: crypto.randomUUID(),
-      file,
-      targetPath,
-      status: 'pending',
-      progressPercent: 0,
-      loadedBytes: 0,
-      totalBytes: file.size,
-      speedBps: 0,
-      timeRemainingSec: 0,
-    }));
-    // Update ref synchronously so worker sees the new items immediately
-    uploadQueueRef.current = [...uploadQueueRef.current, ...newItems];
-    setUploadQueue(uploadQueueRef.current);
-    setUploadPanelHidden(false);
-    // Only auto-expand the panel if the user wasn't already in a minimized session
-    setUploadPanelMinimized(prev => (uploadWorkerRunningRef.current ? prev : false));
-    runUploadWorker();
-  }, [runUploadWorker]);
+    });
+  }, [registerRefresh, fetchItems]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    enqueueFiles(Array.from(files), currentPath);
+    enqueueFiles(Array.from(files), currentPath, selectedGroupId);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-  };
-
-  const hasActiveUploads = uploadQueue.some(it => it.status === 'pending' || it.status === 'uploading');
-
-  const uploadStats = {
-    total: uploadQueue.length,
-    pending: uploadQueue.filter(it => it.status === 'pending').length,
-    uploading: uploadQueue.filter(it => it.status === 'uploading').length,
-    completed: uploadQueue.filter(it => it.status === 'completed').length,
-    failed: uploadQueue.filter(it => it.status === 'failed').length,
-  };
-
-  const currentUploadingItem = uploadQueue.find(it => it.status === 'uploading');
-
-  const overallProgressPercent = uploadQueue.length === 0
-    ? 0
-    : Math.round(
-        uploadQueue.reduce((sum, it) => {
-          if (it.status === 'completed') return sum + 100;
-          if (it.status === 'failed') return sum + 100;
-          return sum + (it.progressPercent || 0);
-        }, 0) / uploadQueue.length
-      );
-
-  const closeUploadPanel = () => {
-    // Can only close when nothing active
-    if (hasActiveUploads) return;
-    setUploadQueue([]);
-    setUploadPanelHidden(true);
-    setUploadPanelMinimized(false);
-  };
-
-  const clearCompletedUploads = () => {
-    setUploadQueue(prev => prev.filter(it => it.status === 'pending' || it.status === 'uploading'));
   };
 
   // Drag and Drop handlers
@@ -842,7 +636,7 @@ export default function Dashboard() {
 
       const allFiles = await traverseWithRename(firstEntry);
       if (allFiles.length === 0) return;
-      enqueueFiles(allFiles, currentPathRef.current);
+      enqueueFiles(allFiles, currentPathRef.current, selectedGroupIdRef.current);
       return;
     }
 
@@ -850,7 +644,7 @@ export default function Dashboard() {
     const allFiles = nested.flat();
 
     if (allFiles.length === 0) return;
-    enqueueFiles(allFiles, currentPathRef.current);
+    enqueueFiles(allFiles, currentPathRef.current, selectedGroupIdRef.current);
   }, [enqueueFiles]);
 
   // Register global drag-and-drop event listeners
@@ -1185,22 +979,6 @@ export default function Dashboard() {
     setMoveContext({ type: 'bulk', ids: Array.from(selectedIds) });
   };
 
-  const formatSpeed = (bps: number) => {
-    if (bps === 0) return '0 B/s';
-    const k = 1024;
-    const sizes = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
-    const i = Math.floor(Math.log(bps) / Math.log(k));
-    return parseFloat((bps / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-  };
-
-  const formatTime = (seconds: number) => {
-    if (!isFinite(seconds) || seconds < 0) return 'calculating...';
-    if (seconds < 60) return `${Math.ceil(seconds)}s`;
-    const m = Math.floor(seconds / 60);
-    const s = Math.ceil(seconds % 60);
-    return `${m}m ${s}s`;
-  };
-
   const formatDate = (timestamp: number) => {
     if (!timestamp) return 'Unknown date';
     const date = new Date(timestamp * 1000);
@@ -1326,29 +1104,6 @@ export default function Dashboard() {
               <Upload size={18} />
               Upload Files
             </button>
-            {!uploadPanelHidden && uploadPanelMinimized && (
-              <button
-                className={styles.uploadIndicator}
-                onClick={() => setUploadPanelMinimized(false)}
-                title="Показать очередь загрузки"
-              >
-                {hasActiveUploads ? (
-                  <Loader2 size={18} className={styles.uploadIndicatorSpin} />
-                ) : uploadStats.failed > 0 ? (
-                  <XCircle size={18} />
-                ) : (
-                  <CheckCircle2 size={18} />
-                )}
-                <span className={styles.uploadIndicatorText}>
-                  {hasActiveUploads
-                    ? `${uploadStats.completed + uploadStats.failed}/${uploadStats.total}`
-                    : `${uploadStats.total}`}
-                </span>
-                {hasActiveUploads && (
-                  <span className={styles.uploadIndicatorPct}>{overallProgressPercent}%</span>
-                )}
-              </button>
-            )}
           </div>
         </div>
 
@@ -1549,105 +1304,6 @@ export default function Dashboard() {
         </div>
       )}
 
-      {!uploadPanelHidden && !uploadPanelMinimized && (
-        <div className={styles.uploadPanel} role="dialog" aria-label="Очередь загрузки">
-          <div className={styles.uploadPanelHeader}>
-            <div className={styles.uploadPanelTitle}>
-              {hasActiveUploads ? (
-                <Loader2 size={18} className={styles.uploadIndicatorSpin} />
-              ) : uploadStats.failed > 0 ? (
-                <XCircle size={18} />
-              ) : (
-                <CheckCircle2 size={18} />
-              )}
-              <span>
-                {hasActiveUploads
-                  ? `Загрузка: ${uploadStats.completed + uploadStats.failed}/${uploadStats.total}`
-                  : `Загрузка завершена · ${uploadStats.completed} из ${uploadStats.total}`}
-              </span>
-            </div>
-            <div className={styles.uploadPanelControls}>
-              <button
-                className={styles.uploadPanelIconBtn}
-                onClick={() => setUploadPanelMinimized(true)}
-                title="Свернуть"
-                aria-label="Свернуть окно загрузки"
-              >
-                <Minimize2 size={16} />
-              </button>
-              <button
-                className={styles.uploadPanelIconBtn}
-                onClick={closeUploadPanel}
-                disabled={hasActiveUploads}
-                title={hasActiveUploads ? 'Дождитесь завершения загрузки' : 'Закрыть'}
-                aria-label="Закрыть окно загрузки"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
-
-          <div className={styles.uploadPanelSummary}>
-            <div className={styles.uploadPanelProgressBg}>
-              <div
-                className={styles.uploadPanelProgressFill}
-                style={{ width: `${overallProgressPercent}%` }}
-              />
-            </div>
-            <div className={styles.uploadPanelStatsRow}>
-              <span>Всего: {uploadStats.total}</span>
-              <span>Ожидает: {uploadStats.pending}</span>
-              <span>Загружается: {uploadStats.uploading}</span>
-              <span>Готово: {uploadStats.completed}</span>
-              {uploadStats.failed > 0 && <span className={styles.uploadPanelFailed}>Ошибок: {uploadStats.failed}</span>}
-            </div>
-            {currentUploadingItem && (
-              <div className={styles.uploadPanelCurrent}>
-                <span className={styles.uploadPanelCurrentName}>{currentUploadingItem.file.name}</span>
-                <span className={styles.uploadPanelCurrentMeta}>
-                  {formatSize(currentUploadingItem.loadedBytes)} / {formatSize(currentUploadingItem.totalBytes)} · {formatSpeed(currentUploadingItem.speedBps)} · {formatTime(currentUploadingItem.timeRemainingSec)}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div className={styles.uploadPanelList}>
-            {uploadQueue.map(item => (
-              <div key={item.id} className={styles.uploadPanelItem} data-status={item.status}>
-                <div className={styles.uploadPanelItemIcon}>
-                  {item.status === 'pending' && <Clock size={16} />}
-                  {item.status === 'uploading' && <Loader2 size={16} className={styles.uploadIndicatorSpin} />}
-                  {item.status === 'completed' && <CheckCircle2 size={16} />}
-                  {item.status === 'failed' && <XCircle size={16} />}
-                </div>
-                <div className={styles.uploadPanelItemInfo}>
-                  <div className={styles.uploadPanelItemName}>{item.file.name}</div>
-                  <div className={styles.uploadPanelItemMeta}>
-                    {formatSize(item.file.size)} · {item.targetPath === '/' ? 'My Drive' : item.targetPath}
-                    {item.error && <span className={styles.uploadPanelItemError}> · {item.error}</span>}
-                  </div>
-                  {item.status === 'uploading' && (
-                    <div className={styles.uploadPanelItemBar}>
-                      <div
-                        className={styles.uploadPanelItemBarFill}
-                        style={{ width: `${item.progressPercent}%` }}
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {!hasActiveUploads && uploadStats.completed + uploadStats.failed > 0 && (
-            <div className={styles.uploadPanelFooter}>
-              <button className={styles.uploadPanelFooterBtn} onClick={clearCompletedUploads}>
-                Очистить завершённые
-              </button>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Move Modal */}
       {moveContext && (
