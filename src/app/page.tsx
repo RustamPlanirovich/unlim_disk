@@ -712,12 +712,53 @@ export default function Dashboard() {
     const dataTransferItems = e.dataTransfer?.items;
     if (!dataTransferItems || dataTransferItems.length === 0) return;
 
-    // Check if dropping a folder
-    const firstItem = dataTransferItems[0].webkitGetAsEntry?.() as FileSystemEntryWithChildren | null;
-    if (firstItem && firstItem.isDirectory) {
-      let folderName = firstItem.name;
+    // Extract all entries synchronously — dataTransfer.items is cleared after the event
+    const entries: FileSystemEntryWithChildren[] = [];
+    for (let i = 0; i < dataTransferItems.length; i++) {
+      const entry = dataTransferItems[i].webkitGetAsEntry?.() as FileSystemEntryWithChildren | null;
+      if (entry) entries.push(entry);
+    }
+    if (entries.length === 0) return;
 
-      // Check if folder already exists in current directory
+    // readEntries only returns up to 100 items per call; must loop until empty
+    type DirReader = ReturnType<FileSystemDirectoryEntry['createReader']>;
+    const readAllEntries = (reader: DirReader): Promise<FileSystemEntryWithChildren[]> =>
+      new Promise((resolve) => {
+        const all: FileSystemEntryWithChildren[] = [];
+        const readBatch = () => {
+          reader.readEntries((batch) => {
+            if (batch.length === 0) {
+              resolve(all);
+            } else {
+              all.push(...batch);
+              readBatch();
+            }
+          });
+        };
+        readBatch();
+      });
+
+    const traverseFileTree = async (item: FileSystemEntryWithChildren, path = ''): Promise<File[]> => {
+      if (isFileSystemFileEntry(item)) {
+        return new Promise((resolve, reject) => {
+          item.file((file: File) => {
+            resolve([new File([file], path + file.name, { type: file.type })]);
+          }, reject);
+        });
+      } else {
+        const dirReader = (item as FileSystemDirectoryEntry).createReader();
+        const childEntries = await readAllEntries(dirReader);
+        const childPath = path + item.name + '/';
+        const nested = await Promise.all(childEntries.map(child => traverseFileTree(child, childPath)));
+        return nested.flat();
+      }
+    };
+
+    const firstEntry = entries[0];
+
+    if (firstEntry.isDirectory && entries.length === 1) {
+      let folderName = firstEntry.name;
+
       const existingFolder = items.find(item =>
         item.type === 'folder' && item.name === folderName
       );
@@ -727,90 +768,40 @@ export default function Dashboard() {
           `Папка "${folderName}" уже существует. Введите новое имя:`,
           folderName
         );
-
-        if (!newName) return; // User cancelled
+        if (!newName) return;
         folderName = newName;
       }
 
-      // Collect files with folder name
-      const allFiles: File[] = [];
-
-      const traverseFileTree = async (item: FileSystemEntryWithChildren, path = ''): Promise<void> => {
-        return new Promise((resolve) => {
-          if (isFileSystemFileEntry(item)) {
+      // Traverse with the (possibly renamed) folder name as root
+      const traverseWithRename = async (item: FileSystemEntryWithChildren, path = ''): Promise<File[]> => {
+        if (isFileSystemFileEntry(item)) {
+          return new Promise((resolve, reject) => {
             item.file((file: File) => {
-              const newFile = new File([file], path + file.name, { type: file.type });
-              allFiles.push(newFile);
-              resolve();
-            });
-          } else {
-            const dirReader = item.createReader();
-            dirReader.readEntries(async (entries) => {
-              const currentPath = item.name === firstItem?.name ? folderName + '/' : path + item.name + '/';
-              for (const entry of entries) {
-                await traverseFileTree(entry, currentPath);
-              }
-              resolve();
-            });
-          }
-        });
+              resolve([new File([file], path + file.name, { type: file.type })]);
+            }, reject);
+          });
+        } else {
+          const dirReader = (item as FileSystemDirectoryEntry).createReader();
+          const childEntries = await readAllEntries(dirReader);
+          const isRoot = item === firstEntry;
+          const childPath = isRoot ? folderName + '/' : path + item.name + '/';
+          const nested = await Promise.all(childEntries.map(child => traverseWithRename(child, childPath)));
+          return nested.flat();
+        }
       };
 
-      await traverseFileTree(firstItem);
-
+      const allFiles = await traverseWithRename(firstEntry);
       if (allFiles.length === 0) return;
-
-      const syntheticEvent = {
-        target: { files: allFiles }
-      } as unknown as React.ChangeEvent<HTMLInputElement>;
-
-      await handleFileUpload(syntheticEvent);
+      enqueueFiles(allFiles, currentPath);
       return;
     }
 
-    // Collect all files from dropped items (including folders)
-    const allFiles: File[] = [];
-
-    const traverseFileTree = async (item: FileSystemEntryWithChildren, path = ''): Promise<void> => {
-      return new Promise((resolve) => {
-        if (isFileSystemFileEntry(item)) {
-          item.file((file: File) => {
-            const newFile = new File([file], path + file.name, { type: file.type });
-            allFiles.push(newFile);
-            resolve();
-          });
-        } else {
-          const dirReader = item.createReader();
-          dirReader.readEntries(async (entries) => {
-            for (const entry of entries) {
-              await traverseFileTree(entry, path + item.name + '/');
-            }
-            resolve();
-          });
-        }
-      });
-    };
-
-    // Process all dropped items
-    const promises: Promise<void>[] = [];
-    for (let i = 0; i < dataTransferItems.length; i++) {
-      const item = dataTransferItems[i].webkitGetAsEntry?.() as FileSystemEntryWithChildren | null;
-      if (item) {
-        promises.push(traverseFileTree(item));
-      }
-    }
-
-    await Promise.all(promises);
+    const nested = await Promise.all(entries.map(entry => traverseFileTree(entry, '')));
+    const allFiles = nested.flat();
 
     if (allFiles.length === 0) return;
-
-    // Create a synthetic event with collected files
-    const syntheticEvent = {
-      target: { files: allFiles }
-    } as unknown as React.ChangeEvent<HTMLInputElement>;
-
-    await handleFileUpload(syntheticEvent);
-  }, [handleFileUpload, items]);
+    enqueueFiles(allFiles, currentPath);
+  }, [enqueueFiles, items, currentPath]);
 
   // Register global drag-and-drop event listeners
   useEffect(() => {

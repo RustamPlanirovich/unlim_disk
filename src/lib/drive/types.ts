@@ -31,7 +31,7 @@ export type FileSystemEntry = {
 export type FileSystemFileEntry = FileSystemEntry & {
   isFile: true;
   isDirectory: false;
-  file: (callback: (file: File) => void) => void;
+  file: (successCallback: (file: File) => void, errorCallback?: (err: unknown) => void) => void;
 };
 
 export type FileSystemDirectoryEntry = FileSystemEntry & {
