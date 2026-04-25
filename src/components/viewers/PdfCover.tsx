@@ -15,10 +15,10 @@ export default function PdfCover({ url, className, onError }: PdfCoverProps) {
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    let mounted = true;
+    const controller = new AbortController();
 
-    renderPdfCover(url).then(offscreen => {
-      if (!mounted) return;
+    renderPdfCover(url, controller.signal).then(offscreen => {
+      if (controller.signal.aborted) return;
       if (!offscreen || !canvasRef.current) {
         setError(true);
         setLoading(false);
@@ -32,7 +32,7 @@ export default function PdfCover({ url, className, onError }: PdfCoverProps) {
       setLoading(false);
     });
 
-    return () => { mounted = false; };
+    return () => { controller.abort(); };
   }, [url, onError]);
 
   if (error) return null;

@@ -15,10 +15,10 @@ export default function EpubCover({ url, className, onError }: EpubCoverProps) {
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    let mounted = true;
+    const controller = new AbortController();
 
-    fetchCover(url).then(result => {
-      if (!mounted) return;
+    fetchCover(url, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
       if (result) {
         setCoverUrl(result);
         setLoading(false);
@@ -29,7 +29,7 @@ export default function EpubCover({ url, className, onError }: EpubCoverProps) {
       }
     });
 
-    return () => { mounted = false; };
+    return () => { controller.abort(); };
   }, [url, onError]);
 
   if (error) {

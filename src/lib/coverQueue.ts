@@ -27,17 +27,20 @@ function makeQueue(concurrency: number) {
 const fetchQueue = makeQueue(3);
 const fetchCache = new Map<string, Promise<string | null>>();
 
-export function fetchCover(url: string): Promise<string | null> {
+export function fetchCover(url: string, signal?: AbortSignal): Promise<string | null> {
   if (fetchCache.has(url)) return fetchCache.get(url)!;
 
   const promise = fetchQueue.enqueue(async () => {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal });
       if (!res.ok) return null;
       const blob = await res.blob();
       if (!blob.type.startsWith('image/')) return null;
       return URL.createObjectURL(blob);
-    } catch {
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        fetchCache.delete(url);
+      }
       return null;
     }
   });
@@ -50,14 +53,18 @@ export function fetchCover(url: string): Promise<string | null> {
 const pdfQueue = makeQueue(2);
 const pdfCache = new Map<string, Promise<HTMLCanvasElement | null>>();
 
-export function renderPdfCover(url: string): Promise<HTMLCanvasElement | null> {
+export function renderPdfCover(url: string, signal?: AbortSignal): Promise<HTMLCanvasElement | null> {
   if (pdfCache.has(url)) return pdfCache.get(url)!;
 
   const promise = pdfQueue.enqueue(async () => {
     try {
+      if (signal?.aborted) return null;
       const pdfjsLib = await import('pdfjs-dist');
       pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
-      const pdf = await pdfjsLib.getDocument(url).promise;
+      const loadingTask = pdfjsLib.getDocument(url);
+      signal?.addEventListener('abort', () => loadingTask.destroy());
+      const pdf = await loadingTask.promise;
+      if (signal?.aborted) return null;
       const page = await pdf.getPage(1);
       const viewport = page.getViewport({ scale: 1.5 });
       const canvas = document.createElement('canvas');
@@ -66,7 +73,8 @@ export function renderPdfCover(url: string): Promise<HTMLCanvasElement | null> {
       const ctx = canvas.getContext('2d')!;
       await page.render({ canvasContext: ctx, viewport }).promise;
       return canvas;
-    } catch {
+    } catch (e) {
+      if (signal?.aborted) pdfCache.delete(url);
       return null;
     }
   });
