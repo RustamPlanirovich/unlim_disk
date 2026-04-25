@@ -71,6 +71,7 @@ export async function POST(req: Request) {
     const { action } = body;
 
     const queue = getUploadQueue();
+    const worker = getUploadWorker();
 
     if (action === 'retry-failed') {
       const retried = queue.retryFailed();

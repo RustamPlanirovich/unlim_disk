@@ -200,7 +200,7 @@ class UploadQueue {
     };
 
     this.queue.forEach(item => {
-      stats[item.status]++;
+      if (item.status in stats) (stats as any)[item.status]++;
     });
 
     return stats;

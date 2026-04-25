@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
+import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
+import { renameItem } from "@/lib/diskIndex/operations";
 
 export async function POST(req: Request) {
   try {
@@ -27,6 +29,15 @@ export async function POST(req: Request) {
     );
 
     invalidateMessageCache();
+
+    try {
+      const index = await loadDiskIndex();
+      renameItem(index, id, newName);
+      await saveDiskIndex(index);
+    } catch (e) {
+      console.warn('[rename] Failed to update disk index:', e);
+    }
+
     return NextResponse.json({ success: true, newName });
   } catch (error: any) {
     console.error("Error renaming file:", error);

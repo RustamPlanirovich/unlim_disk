@@ -3,6 +3,8 @@ import { CustomFile } from 'telegram/client/uploads';
 import { addCachedMessages } from '../telegram/messageCache';
 import { getRateLimiter } from './rateLimiter';
 import { getUploadQueue, type QueueItem } from './uploadQueue';
+import { loadDiskIndex, saveDiskIndex } from '../diskIndex/storage';
+import { addItem } from '../diskIndex/operations';
 
 /**
  * Background worker for processing upload queue
@@ -194,6 +196,29 @@ class UploadWorker {
 
       if (sentMessage) {
         addCachedMessages([sentMessage as any]);
+
+        // Update disk index for non-chunked files only
+        // Chunked files are assembled by the caller after all chunks complete
+        if (item.chunkIndex === undefined) {
+          try {
+            const index = await loadDiskIndex();
+            const doc = (sentMessage as any).media?.document;
+            const size = parseInt(doc?.size || '0') || item.size;
+            const mimeType = doc?.mimeType || item.mimeType;
+            addItem(index, {
+              id: (sentMessage as any).id,
+              type: 'file',
+              filename: item.filename,
+              path: item.path,
+              size,
+              mimeType,
+              date: (sentMessage as any).date,
+            });
+            await saveDiskIndex(index);
+          } catch (e) {
+            console.warn('[UploadWorker] Failed to update disk index:', e);
+          }
+        }
       }
 
       // Clean up temp file after successful upload

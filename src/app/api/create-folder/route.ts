@@ -3,6 +3,8 @@ import { getTelegramClient } from "@/lib/telegram/client";
 import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { validateFolderName, validatePath, ValidationError } from "@/lib/core/validation";
+import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
+import { addFolder } from "@/lib/diskIndex/operations";
 
 export async function POST(req: Request) {
   try {
@@ -21,7 +23,7 @@ export async function POST(req: Request) {
     const metadata = JSON.stringify({ type: "folder", name: validatedName, path: validatedPath });
 
     // Send a regular text message to act as a folder
-    await client.invoke(
+    const sent = await client.invoke(
       new Api.messages.SendMessage({
         peer: groupId,
         message: metadata,
@@ -29,6 +31,16 @@ export async function POST(req: Request) {
     );
 
     invalidateMessageCache();
+
+    try {
+      const index = await loadDiskIndex();
+      const msgId = (sent as any).updates?.find((u: any) => u.id)?.id ?? (sent as any).id ?? 0;
+      addFolder(index, validatedName, validatedPath, msgId, Math.floor(Date.now() / 1000));
+      await saveDiskIndex(index);
+    } catch (e) {
+      console.warn('[create-folder] Failed to update disk index:', e);
+    }
+
     return NextResponse.json({ success: true, folder: { name: validatedName, path: validatedPath } });
   } catch (error) {
     if (error instanceof ValidationError) {

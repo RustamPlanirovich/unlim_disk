@@ -4,6 +4,8 @@ import { CustomFile } from "telegram/client/uploads";
 import { Api } from "telegram";
 import { addCachedMessages } from "@/lib/telegram/messageCache";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
+import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
+import { addItem } from "@/lib/diskIndex/operations";
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
@@ -87,6 +89,28 @@ export async function POST(req: Request) {
         // Add the new message to cache instead of invalidating
         if (sentMessage) {
           addCachedMessages([sentMessage]);
+
+          // Update disk index
+          if (!chunkMetadataStr) {
+            try {
+              const index = await loadDiskIndex();
+              const doc = (sentMessage as any).media?.document;
+              const size = parseInt(doc?.size || '0');
+              const mimeType = doc?.mimeType || 'application/octet-stream';
+              addItem(index, {
+                id: (sentMessage as any).id,
+                type: 'file',
+                filename: finalFilename,
+                path: finalPath,
+                size,
+                mimeType,
+                date: (sentMessage as any).date,
+              });
+              await saveDiskIndex(index);
+            } catch (e) {
+              console.warn('[upload] Failed to update disk index:', e);
+            }
+          }
         }
 
         return NextResponse.json({ success: true });

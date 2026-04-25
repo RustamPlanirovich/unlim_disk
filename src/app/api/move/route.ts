@@ -3,6 +3,8 @@ import { getTelegramClient } from "@/lib/telegram/client";
 import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { validatePath, validateFilename, ValidationError } from "@/lib/core/validation";
+import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
+import { moveItems } from "@/lib/diskIndex/operations";
 
 export async function POST(req: Request) {
   try {
@@ -49,6 +51,15 @@ export async function POST(req: Request) {
     }
 
     invalidateMessageCache();
+
+    try {
+      const index = await loadDiskIndex();
+      moveItems(index, idsToMove, validatedPath, validatedFilename);
+      await saveDiskIndex(index);
+    } catch (e) {
+      console.warn('[move] Failed to update disk index:', e);
+    }
+
     return NextResponse.json({ success: true });
   } catch (error) {
     if (error instanceof ValidationError) {
