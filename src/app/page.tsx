@@ -47,8 +47,13 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
-  Loader2
+  Loader2,
+  Shield,
+  ChevronDown,
 } from "lucide-react";
+import type { GroupConfig } from "@/lib/groups/types";
+import Sidebar from "@/components/Sidebar";
+import { useBackupStatus } from "@/hooks/useBackupStatus";
 import EpubViewer from "@/components/viewers/EpubViewer";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { uploadWithProgress } from "@/lib/http/uploadWithProgress";
@@ -137,6 +142,35 @@ export default function Dashboard() {
   // Sidebar State
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Groups state
+  const [groups, setGroups] = useState<GroupConfig[]>([]);
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const [selectedGroupId, setSelectedGroupId] = useState<string>('');
+
+  useEffect(() => {
+    fetch('/api/groups').then(r => r.json()).then(d => {
+      const g: GroupConfig[] = d.groups || [];
+      setGroups(g);
+      if (!selectedGroupId) {
+        const active = g.find(x => x.role === 'active');
+        if (active) setSelectedGroupId(active.id);
+      }
+    });
+  }, []);
+
+  const switchActiveGroup = (groupId: string) => {
+    setSelectedGroupId(groupId);
+    setGroupsOpen(false);
+    setCurrentPath('/');
+    fetchItems('/', '', true, groupId);
+  };
+
+  const activeGroup = groups.find(g => g.id === selectedGroupId) ?? groups.find(g => g.role === 'active');
+
+  // Backup status for blocking uploads
+  const backupStatus = useBackupStatus(5000);
+  const backupRunning = backupStatus.status === 'running';
 
   // Selection State
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -368,11 +402,16 @@ export default function Dashboard() {
     };
   }, [viewerContext, closeViewer, mobileMenuOpen, selectionMode, selectedIds, searchQuery]);
 
-  const fetchItems = useCallback(async (targetPath: string, search: string = '', bustCache: boolean = false) => {
+  const selectedGroupIdRef = useRef(selectedGroupId);
+  useEffect(() => { selectedGroupIdRef.current = selectedGroupId; }, [selectedGroupId]);
+
+  const fetchItems = useCallback(async (targetPath: string, search: string = '', bustCache: boolean = false, groupId?: string) => {
     setLoading(true);
     try {
       const bustParam = bustCache ? '&bust=true' : '';
-      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent(search)}${bustParam}`);
+      const gid = groupId ?? selectedGroupIdRef.current;
+      const groupParam = gid ? `&groupId=${encodeURIComponent(gid)}` : '';
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent(search)}${bustParam}${groupParam}`);
       if (res.status === 401) {
         router.push('/setup');
         return;
@@ -481,6 +520,7 @@ export default function Dashboard() {
               const chunkFile = new File([chunkBlob], `${file.name}.part${chunkIndex}`);
               formData.append("file", chunkFile);
               formData.append("path", targetPath);
+              if (selectedGroupIdRef.current) formData.append("groupId", selectedGroupIdRef.current);
 
               const chunkMetadata = {
                 filename: file.name,
@@ -518,6 +558,7 @@ export default function Dashboard() {
             const formData = new FormData();
             formData.append("file", file);
             formData.append("path", targetPath);
+            if (selectedGroupIdRef.current) formData.append("groupId", selectedGroupIdRef.current);
 
             await uploadWithProgress("/api/upload", formData, (loaded, total) => {
               const elapsedSec = (Date.now() - fileStartTime) / 1000;
@@ -573,6 +614,7 @@ export default function Dashboard() {
 
   const enqueueFiles = useCallback((files: File[], targetPath: string) => {
     if (files.length === 0) return;
+    if (backupRunning) return; // block uploads during backup
     const newItems: UploadQueueItem[] = files.map(file => ({
       id: crypto.randomUUID(),
       file,
@@ -1168,46 +1210,20 @@ export default function Dashboard() {
       {mobileMenuOpen && (
         <div className={styles.mobileMenuOverlay} onClick={() => setMobileMenuOpen(false)} />
       )}
-      
+
       {/* Sidebar */}
-      <div className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ''} ${mobileMenuOpen ? styles.mobileSidebarOpen : ''}`}>
-        {/* Mobile Close Button */}
-        <button 
-          className={styles.mobileCloseBtn}
-          onClick={() => setMobileMenuOpen(false)}
-        >
-          <X size={24} />
-        </button>
-        
-        <div className={styles.brand}>
-          {!sidebarCollapsed && (
-            <>
-              <HardDrive className={styles.brandIcon} size={24} />
-              <span>UnlimiDrive</span>
-            </>
-          )}
-          {sidebarCollapsed && (
-            <HardDrive className={styles.brandIcon} size={24} />
-          )}
-          <button 
-            className={styles.collapseBtn}
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {sidebarCollapsed ? <ChevronRightIcon size={18} /> : <ChevronLeft size={18} />}
-          </button>
-        </div>
-        <div className={styles.nav}>
-          <a href="#" className={`${styles.navItem} ${currentPath === '/' && !searchQuery ? styles.active : ''}`} onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}>
-            <HardDrive size={18} />
-            {!sidebarCollapsed && <span>My Drive</span>}
-          </a>
-          <Link href="/books" className={styles.navItem}>
-            <BookOpen size={18} />
-            {!sidebarCollapsed && <span>My Library</span>}
-          </Link>
-        </div>
-      </div>
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        onCollapse={setSidebarCollapsed}
+        mobileOpen={mobileMenuOpen}
+        onMobileClose={() => setMobileMenuOpen(false)}
+        groups={groups}
+        activeGroupId={selectedGroupId}
+        groupsOpen={groupsOpen}
+        onGroupsOpen={setGroupsOpen}
+        onSwitchGroup={switchActiveGroup}
+        activePage="drive"
+      />
 
       <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ''}`}>
         <div className={styles.header}>
@@ -1246,10 +1262,10 @@ export default function Dashboard() {
               Total Media: {totalCount} items · {formatSize(totalSize)}
             </div>
             <ThemeToggle />
-            <button className={styles.newTextBtn} onClick={openTextEditor}>
+            <button className={styles.newTextBtn} onClick={openTextEditor} disabled={backupRunning} title={backupRunning ? 'Backup in progress — uploads disabled' : undefined}>
               <Plus size={18} /> New Text
             </button>
-            <button className={styles.newFolderBtn} onClick={handleCreateFolder}>
+            <button className={styles.newFolderBtn} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Backup in progress — uploads disabled' : undefined}>
               <FolderPlus size={18} /> New Folder
             </button>
             <input
@@ -1258,10 +1274,13 @@ export default function Dashboard() {
               ref={fileInputRef}
               onChange={handleFileUpload}
               className={styles.uploadInput}
+              disabled={backupRunning}
             />
             <button
               className={styles.uploadBtn}
               onClick={() => fileInputRef.current?.click()}
+              disabled={backupRunning}
+              title={backupRunning ? 'Backup in progress — uploads disabled' : undefined}
             >
               <Upload size={18} />
               Upload Files
@@ -1293,6 +1312,12 @@ export default function Dashboard() {
         </div>
 
         <div className={styles.content}>
+          {backupRunning && (
+            <div className={styles.backupBanner}>
+              <Loader2 size={16} className={styles.spin} />
+              Backup in progress — uploads are disabled until it completes
+            </div>
+          )}
           <div className={styles.contentHeader}>
             <div className={styles.breadcrumb}>
               <span onClick={() => { setCurrentPath('/'); setSearchQuery(''); }} className={currentPath === '/' && !searchQuery ? styles.active : ''}>
@@ -1904,6 +1929,7 @@ export default function Dashboard() {
             <button
               className={`${styles.fabOptionBtn} ${styles.fabOptionBtnFolder}`}
               onClick={() => { setFabOpen(false); handleCreateFolder(); }}
+              disabled={backupRunning}
             >
               <FolderPlus size={20} />
             </button>
@@ -1913,6 +1939,7 @@ export default function Dashboard() {
             <button
               className={`${styles.fabOptionBtn} ${styles.fabOptionBtnUpload}`}
               onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }}
+              disabled={backupRunning}
             >
               <Upload size={20} />
             </button>
@@ -1941,6 +1968,10 @@ export default function Dashboard() {
         <Link href="/books" className={styles.mobileNavItem}>
           <BookOpen size={22} />
           <span>Library</span>
+        </Link>
+        <Link href="/backup" className={styles.mobileNavItem}>
+          <Shield size={22} />
+          <span>Backup</span>
         </Link>
         <button
           className={styles.mobileNavItem}

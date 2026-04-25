@@ -4,11 +4,12 @@ import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
 import { removeItems } from "@/lib/diskIndex/operations";
+import { getActiveGroupId } from "@/lib/groups/storage";
 
 export async function POST(req: Request) {
   try {
     const { id, ids } = await req.json();
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = getActiveGroupId();
 
     const idsToDelete = ids || (id ? [id] : []);
 
@@ -28,9 +29,9 @@ export async function POST(req: Request) {
     invalidateMessageCache();
 
     try {
-      const index = await loadDiskIndex();
+      const index = await loadDiskIndex(groupId);
       removeItems(index, idsToDelete);
-      await saveDiskIndex(index);
+      await saveDiskIndex(index, groupId);
     } catch (e) {
       console.warn('[delete] Failed to update disk index:', e);
     }

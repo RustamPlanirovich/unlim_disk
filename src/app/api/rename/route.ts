@@ -4,13 +4,14 @@ import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
 import { renameItem } from "@/lib/diskIndex/operations";
+import { getActiveGroupId } from "@/lib/groups/storage";
 
 export async function POST(req: Request) {
   try {
     const { id, newName, path = '/' } = await req.json();
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = getActiveGroupId();
 
-    if (!groupId || !id || !newName) {
+    if (!id || !newName) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
@@ -31,9 +32,9 @@ export async function POST(req: Request) {
     invalidateMessageCache();
 
     try {
-      const index = await loadDiskIndex();
+      const index = await loadDiskIndex(groupId);
       renameItem(index, id, newName);
-      await saveDiskIndex(index);
+      await saveDiskIndex(index, groupId);
     } catch (e) {
       console.warn('[rename] Failed to update disk index:', e);
     }

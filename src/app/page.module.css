@@ -101,6 +101,81 @@
   border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
 }
 
+.groupSwitcher {
+  margin-top: 8px;
+  padding: 0 8px;
+  position: relative;
+}
+
+.groupSwitcherBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-variant);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.82rem;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.groupSwitcherBtn:hover {
+  background: var(--md-sys-color-outline-variant);
+}
+
+.groupSwitcherName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.groupChevronOpen {
+  transform: rotate(180deg);
+}
+
+.groupDropdown {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: calc(100% + 4px);
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: 8px;
+  overflow: hidden;
+  z-index: 100;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+}
+
+.groupDropdownItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 10px 14px;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.85rem;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.groupDropdownItem:hover {
+  background: var(--md-sys-color-surface-variant);
+}
+
+.groupDropdownActive {
+  color: var(--md-sys-color-primary);
+  font-weight: 600;
+  cursor: default;
+}
+
 .collapseBtn {
   position: absolute;
   right: 8px;
@@ -144,6 +219,27 @@
   overflow: hidden;
   z-index: 5;
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.backupBanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: color-mix(in srgb, var(--md-sys-color-tertiary) 15%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-tertiary) 30%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .mainExpanded {

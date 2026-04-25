@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import fs from "fs";
+import path from "path";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { CustomFile } from "telegram/client/uploads";
 import { Api } from "telegram";
@@ -6,6 +8,9 @@ import { addCachedMessages } from "@/lib/telegram/messageCache";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
 import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
 import { addItem } from "@/lib/diskIndex/operations";
+import { getActiveGroupId } from "@/lib/groups/storage";
+
+const STATE_FILE = path.join(process.cwd(), "data", "backup-state.json");
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
@@ -16,10 +21,20 @@ async function sleep(ms: number) {
 
 export async function POST(req: Request) {
   try {
+    // Block uploads during backup
+    if (fs.existsSync(STATE_FILE)) {
+      try {
+        const state = JSON.parse(fs.readFileSync(STATE_FILE, "utf-8"));
+        if (state.status === "running") {
+          return NextResponse.json({ error: "Backup in progress — uploads are disabled" }, { status: 503 });
+        }
+      } catch {}
+    }
+
     const formData = await req.formData();
     const file = formData.get('file') as File;
     const path = formData.get('path') as string || '/';
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = (formData.get('groupId') as string) || getActiveGroupId();
 
     if (!file || !groupId) {
       return NextResponse.json({ error: "No file or group ID provided" }, { status: 400 });
@@ -93,7 +108,7 @@ export async function POST(req: Request) {
           // Update disk index
           if (!chunkMetadataStr) {
             try {
-              const index = await loadDiskIndex();
+              const index = await loadDiskIndex(groupId);
               const doc = (sentMessage as any).media?.document;
               const size = parseInt(doc?.size || '0');
               const mimeType = doc?.mimeType || 'application/octet-stream';
@@ -106,7 +121,7 @@ export async function POST(req: Request) {
                 mimeType,
                 date: (sentMessage as any).date,
               });
-              await saveDiskIndex(index);
+              await saveDiskIndex(index, groupId);
             } catch (e) {
               console.warn('[upload] Failed to update disk index:', e);
             }

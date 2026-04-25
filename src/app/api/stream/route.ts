@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { ValidationError } from "@/lib/core/validation";
+import { getActiveGroupId, loadGroups } from "@/lib/groups/storage";
 
 export async function OPTIONS(req: Request) {
   return new Response(null, {
@@ -20,7 +21,8 @@ export async function GET(req: Request) {
     const idsParam = searchParams.get('ids');
     const isDownload = searchParams.get('download') === 'true';
     const filename = searchParams.get('filename') || 'file';
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupIdParam = searchParams.get('groupId');
+    const groupId = groupIdParam || getActiveGroupId();
 
     if ((!id && !idsParam) || !groupId) {
       return new Response("Missing params", { status: 400 });

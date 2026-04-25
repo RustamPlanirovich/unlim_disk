@@ -33,6 +33,7 @@ import {
 import PdfCover from "@/components/viewers/PdfCover";
 import EpubCover from "@/components/viewers/EpubCover";
 import ThemeToggle from "@/components/theme/ThemeToggle";
+import Sidebar from "@/components/Sidebar";
 import { uploadWithProgress } from "@/lib/http/uploadWithProgress";
 import {
   BookItem,
@@ -511,44 +512,15 @@ export default function LibraryPage() {
       {mobileMenuOpen && (
         <div className={styles.mobileMenuOverlay} onClick={() => setMobileMenuOpen(false)} />
       )}
-      
+
       {/* Sidebar */}
-      <div className={`${styles.sidebar} ${sidebarCollapsed ? styles.sidebarCollapsed : ''} ${mobileMenuOpen ? styles.mobileSidebarOpen : ''}`}>
-        {/* Mobile Close Button */}
-        <button 
-          className={styles.mobileCloseBtn}
-          onClick={() => setMobileMenuOpen(false)}
-        >
-          <X size={24} />
-        </button>
-        
-        <div className={styles.brand}>
-          {!sidebarCollapsed && (
-            <>
-              <BookOpen className={styles.brandIcon} size={24} />
-              <span>UnlimiLibrary</span>
-            </>
-          )}
-          {sidebarCollapsed && <BookOpen className={styles.brandIcon} size={24} />}
-          <button
-            className={styles.collapseBtn}
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {sidebarCollapsed ? <ChevronRightIcon size={18} /> : <ChevronLeft size={18} />}
-          </button>
-        </div>
-        <div className={styles.nav}>
-          <Link href="/" className={styles.navItem}>
-            <HardDrive size={18} />
-            {!sidebarCollapsed && <span>My Drive</span>}
-          </Link>
-          <Link href="/books" className={`${styles.navItem} ${styles.active}`}>
-            <BookOpen size={18} />
-            {!sidebarCollapsed && <span>My Library</span>}
-          </Link>
-        </div>
-      </div>
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        onCollapse={setSidebarCollapsed}
+        mobileOpen={mobileMenuOpen}
+        onMobileClose={() => setMobileMenuOpen(false)}
+        activePage="books"
+      />
 
       {/* Category Modal for Mobile */}
       {showCategories && (

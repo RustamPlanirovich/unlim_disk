@@ -5,15 +5,16 @@ import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { validatePath, validateFilename, ValidationError } from "@/lib/core/validation";
 import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
 import { moveItems } from "@/lib/diskIndex/operations";
+import { getActiveGroupId } from "@/lib/groups/storage";
 
 export async function POST(req: Request) {
   try {
     const { id, ids, filename, newPath } = await req.json();
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = getActiveGroupId();
 
     const idsToMove = ids || (id ? [id] : []);
 
-    if (!groupId || idsToMove.length === 0 || !filename || newPath === undefined) {
+    if (idsToMove.length === 0 || !filename || newPath === undefined) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
@@ -53,9 +54,9 @@ export async function POST(req: Request) {
     invalidateMessageCache();
 
     try {
-      const index = await loadDiskIndex();
+      const index = await loadDiskIndex(groupId);
       moveItems(index, idsToMove, validatedPath, validatedFilename);
-      await saveDiskIndex(index);
+      await saveDiskIndex(index, groupId);
     } catch (e) {
       console.warn('[move] Failed to update disk index:', e);
     }

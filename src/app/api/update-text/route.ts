@@ -9,13 +9,14 @@ import {
   validatePath,
   ValidationError,
 } from "@/lib/core/validation";
+import { getActiveGroupId } from "@/lib/groups/storage";
 
 export async function POST(req: Request) {
   try {
     const { id, filename, path = "/", content = "" } = await req.json();
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = getActiveGroupId();
 
-    if (!groupId || !id) {
+    if (!id) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 

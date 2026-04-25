@@ -6,95 +6,102 @@ import { Api } from 'telegram';
 import type { DiskIndex, DiskIndexMeta } from './types';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
-const META_FILE = path.join(DATA_DIR, 'disk-index-meta.json');
 const INDEX_CAPTION = JSON.stringify({ type: 'disk-index' });
 const INDEX_FILENAME = 'disk-index.json';
 
-// In-memory cache
-let cachedIndex: DiskIndex | null = null;
-let cacheTimestamp = 0;
+// Per-group in-memory cache
+const cache = new Map<string, { index: DiskIndex; timestamp: number }>();
 const CACHE_TTL = 60_000;
 
-function readMeta(): DiskIndexMeta | null {
+function sanitizeGroupId(groupId: string): string {
+  return groupId.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+function metaFile(groupId: string): string {
+  return path.join(DATA_DIR, `disk-index-meta-${sanitizeGroupId(groupId)}.json`);
+}
+
+function readMeta(groupId: string): DiskIndexMeta | null {
+  // Support legacy single-group meta file
+  const legacyMeta = path.join(DATA_DIR, 'disk-index-meta.json');
+  const file = metaFile(groupId);
   try {
-    if (fs.existsSync(META_FILE)) {
-      return JSON.parse(fs.readFileSync(META_FILE, 'utf-8'));
+    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf-8'));
+    // Migrate legacy meta on first access
+    if (fs.existsSync(legacyMeta)) {
+      const meta = JSON.parse(fs.readFileSync(legacyMeta, 'utf-8'));
+      writeMeta(groupId, meta);
+      return meta;
     }
   } catch {}
   return null;
 }
 
-function writeMeta(meta: DiskIndexMeta): void {
+function writeMeta(groupId: string, meta: DiskIndexMeta): void {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = META_FILE + '.tmp';
+  const file = metaFile(groupId);
+  const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), 'utf-8');
-  fs.renameSync(tmp, META_FILE);
+  fs.renameSync(tmp, file);
 }
 
 function emptyIndex(indexMessageId: number): DiskIndex {
   return { version: 1, updatedAt: Date.now(), indexMessageId, items: { '/': [] } };
 }
 
-export function invalidateDiskIndexCache(): void {
-  cachedIndex = null;
-  cacheTimestamp = 0;
+export function invalidateDiskIndexCache(groupId?: string): void {
+  if (groupId) {
+    cache.delete(groupId);
+  } else {
+    cache.clear();
+  }
 }
 
-export function setCachedDiskIndex(index: DiskIndex): void {
-  cachedIndex = index;
-  cacheTimestamp = Date.now();
+export function setCachedDiskIndex(groupId: string, index: DiskIndex): void {
+  cache.set(groupId, { index, timestamp: Date.now() });
 }
 
-export function getCachedDiskIndex(): DiskIndex | null {
-  if (!cachedIndex) return null;
-  if (Date.now() - cacheTimestamp > CACHE_TTL) {
-    invalidateDiskIndexCache();
+export function getCachedDiskIndex(groupId: string): DiskIndex | null {
+  const entry = cache.get(groupId);
+  if (!entry) return null;
+  if (Date.now() - entry.timestamp > CACHE_TTL) {
+    cache.delete(groupId);
     return null;
   }
-  return cachedIndex;
+  return entry.index;
 }
 
-export async function loadDiskIndex(): Promise<DiskIndex> {
-  const cached = getCachedDiskIndex();
+export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
+  const cached = getCachedDiskIndex(groupId);
   if (cached) return cached;
 
-  const meta = readMeta();
-  if (!meta) {
-    return getOrCreateDiskIndex();
-  }
+  const meta = readMeta(groupId);
+  if (!meta) return getOrCreateDiskIndex(groupId);
 
-  const groupId = process.env.TELEGRAM_GROUP_ID!;
   const client = await getTelegramClient();
-
   const messages = await client.getMessages(groupId, { ids: [meta.indexMessageId] });
   const msg = messages[0];
 
-  if (!msg || !msg.media) {
-    // Message gone — rebuild
-    return rebuildDiskIndex();
-  }
+  if (!msg || !msg.media) return rebuildDiskIndex(groupId);
 
-  // Download the document
   const downloaded = await client.downloadMedia(msg, {}) as Buffer | null;
-  if (!downloaded) return rebuildDiskIndex();
+  if (!downloaded) return rebuildDiskIndex(groupId);
   const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
   const index: DiskIndex = JSON.parse(buffer.toString('utf-8'));
 
-  // If index is empty (first run), rebuild from Telegram messages
   const totalItems = Object.values(index.items).reduce((sum, arr) => sum + arr.length, 0);
   if (totalItems === 0) {
     console.log('[diskIndex] Index is empty, rebuilding from Telegram...');
-    return rebuildDiskIndex();
+    return rebuildDiskIndex(groupId);
   }
 
-  setCachedDiskIndex(index);
+  setCachedDiskIndex(groupId, index);
   return index;
 }
 
-export async function saveDiskIndex(index: DiskIndex): Promise<void> {
+export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<void> {
   index.updatedAt = Date.now();
 
-  const groupId = process.env.TELEGRAM_GROUP_ID!;
   const client = await getTelegramClient();
   const jsonBuffer = Buffer.from(JSON.stringify(index), 'utf-8');
   const customFile = new CustomFile(INDEX_FILENAME, jsonBuffer.length, '', jsonBuffer);
@@ -105,7 +112,6 @@ export async function saveDiskIndex(index: DiskIndex): Promise<void> {
     maxBufferSize: jsonBuffer.length + 1,
   });
 
-  // Delete old index message if it exists, then send a new one
   if (index.indexMessageId) {
     try {
       await client.invoke(
@@ -114,9 +120,7 @@ export async function saveDiskIndex(index: DiskIndex): Promise<void> {
           id: [index.indexMessageId],
         })
       );
-    } catch {
-      // Ignore if already deleted
-    }
+    } catch {}
   }
 
   const sent = await client.sendFile(groupId, {
@@ -126,13 +130,12 @@ export async function saveDiskIndex(index: DiskIndex): Promise<void> {
     attributes: [new Api.DocumentAttributeFilename({ fileName: INDEX_FILENAME })],
   });
   index.indexMessageId = (sent as any).id;
-  writeMeta({ indexMessageId: index.indexMessageId });
+  writeMeta(groupId, { indexMessageId: index.indexMessageId });
 
-  setCachedDiskIndex(index);
+  setCachedDiskIndex(groupId, index);
 }
 
-export async function getOrCreateDiskIndex(): Promise<DiskIndex> {
-  const groupId = process.env.TELEGRAM_GROUP_ID!;
+export async function getOrCreateDiskIndex(groupId: string): Promise<DiskIndex> {
   const client = await getTelegramClient();
   const jsonBuffer = Buffer.from(JSON.stringify({ version: 1, updatedAt: Date.now(), indexMessageId: 0, items: { '/': [] } }), 'utf-8');
   const customFile = new CustomFile(INDEX_FILENAME, jsonBuffer.length, '', jsonBuffer);
@@ -151,19 +154,18 @@ export async function getOrCreateDiskIndex(): Promise<DiskIndex> {
   });
 
   const indexMessageId = (sent as any).id;
-  writeMeta({ indexMessageId });
+  writeMeta(groupId, { indexMessageId });
 
   const index = emptyIndex(indexMessageId);
-  setCachedDiskIndex(index);
+  setCachedDiskIndex(groupId, index);
   return index;
 }
 
-export async function rebuildDiskIndex(): Promise<DiskIndex> {
-  const groupId = process.env.TELEGRAM_GROUP_ID!;
+export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
   const client = await getTelegramClient();
   const fetched = await client.getMessages(groupId, { limit: 1000 });
 
-  const meta = readMeta();
+  const meta = readMeta(groupId);
   const index: DiskIndex = {
     version: 1,
     updatedAt: Date.now(),
@@ -174,7 +176,6 @@ export async function rebuildDiskIndex(): Promise<DiskIndex> {
   const groupedFiles: Record<string, any> = {};
 
   for (const msg of fetched as any[]) {
-    // Skip the index message itself
     if (meta && msg.id === meta.indexMessageId) continue;
 
     let metadata: any = { type: 'file', filename: 'Unknown', path: '/' };
@@ -187,7 +188,6 @@ export async function rebuildDiskIndex(): Promise<DiskIndex> {
       metadata.filename = msg.message || 'Unknown';
     }
 
-    // Skip the disk-index marker message
     if (metadata.type === 'disk-index') continue;
 
     if (!msg.media && metadata.type === 'folder') {
@@ -255,7 +255,6 @@ export async function rebuildDiskIndex(): Promise<DiskIndex> {
     }
   }
 
-  // Collapse chunked files
   for (const group of Object.values(groupedFiles) as any[]) {
     group.chunks.sort((a: any, b: any) => a.index - b.index);
     group.chunkIds = group.chunks.map((c: any) => c.id);
@@ -265,6 +264,6 @@ export async function rebuildDiskIndex(): Promise<DiskIndex> {
     index.items[bucket].push(group);
   }
 
-  await saveDiskIndex(index);
+  await saveDiskIndex(index, groupId);
   return index;
 }

@@ -5,13 +5,14 @@ import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { validateFolderName, validatePath, ValidationError } from "@/lib/core/validation";
 import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
 import { addFolder } from "@/lib/diskIndex/operations";
+import { getActiveGroupId } from "@/lib/groups/storage";
 
 export async function POST(req: Request) {
   try {
     const { name, path = '/' } = await req.json();
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = getActiveGroupId();
 
-    if (!groupId || !name) {
+    if (!name) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
@@ -33,10 +34,10 @@ export async function POST(req: Request) {
     invalidateMessageCache();
 
     try {
-      const index = await loadDiskIndex();
+      const index = await loadDiskIndex(groupId);
       const msgId = (sent as any).updates?.find((u: any) => u.id)?.id ?? (sent as any).id ?? 0;
       addFolder(index, validatedName, validatedPath, msgId, Math.floor(Date.now() / 1000));
-      await saveDiskIndex(index);
+      await saveDiskIndex(index, groupId);
     } catch (e) {
       console.warn('[create-folder] Failed to update disk index:', e);
     }

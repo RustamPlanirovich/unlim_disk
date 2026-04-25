@@ -1,0 +1,128 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  HardDrive, BookOpen, Shield, X, ChevronLeft,
+  ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2,
+} from "lucide-react";
+import { useBackupStatus } from "@/hooks/useBackupStatus";
+import type { GroupConfig } from "@/lib/groups/types";
+import styles from "./Sidebar.module.css";
+
+interface SidebarProps {
+  collapsed: boolean;
+  onCollapse: (v: boolean) => void;
+  mobileOpen: boolean;
+  onMobileClose: () => void;
+  // My Drive specific
+  groups?: GroupConfig[];
+  activeGroupId?: string;
+  groupsOpen?: boolean;
+  onGroupsOpen?: (v: boolean) => void;
+  onSwitchGroup?: (id: string) => void;
+  // active page override (for pages that don't use router)
+  activePage?: "drive" | "books" | "backup";
+}
+
+export default function Sidebar({
+  collapsed,
+  onCollapse,
+  mobileOpen,
+  onMobileClose,
+  groups = [],
+  activeGroupId,
+  groupsOpen = false,
+  onGroupsOpen,
+  onSwitchGroup,
+  activePage,
+}: SidebarProps) {
+  const pathname = usePathname();
+  const backup = useBackupStatus(5000);
+  const isRunning = backup.status === "running";
+
+  const isActive = (page: "drive" | "books" | "backup") => {
+    if (activePage) return activePage === page;
+    if (page === "drive") return pathname === "/";
+    if (page === "books") return pathname === "/books";
+    if (page === "backup") return pathname === "/backup";
+    return false;
+  };
+
+  const activeGroup = groups.find(g => g.id === activeGroupId) ?? groups.find(g => g.role === "active");
+
+  return (
+    <>
+      {mobileOpen && (
+        <div className={styles.mobileOverlay} onClick={onMobileClose} />
+      )}
+      <div className={`${styles.sidebar} ${collapsed ? styles.collapsed : ""} ${mobileOpen ? styles.mobileOpen : ""}`}>
+        <button className={styles.mobileCloseBtn} onClick={onMobileClose}>
+          <X size={24} />
+        </button>
+
+        <div className={styles.brand}>
+          {!collapsed && (
+            <>
+              <HardDrive className={styles.brandIcon} size={24} />
+              <span>UnlimiDrive</span>
+            </>
+          )}
+          {collapsed && <HardDrive className={styles.brandIcon} size={24} />}
+          <button
+            className={styles.collapseBtn}
+            onClick={() => onCollapse(!collapsed)}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {collapsed ? <ChevronRightIcon size={18} /> : <ChevronLeft size={18} />}
+          </button>
+        </div>
+
+        <div className={styles.nav}>
+          <Link href="/" className={`${styles.navItem} ${isActive("drive") ? styles.active : ""}`}>
+            <HardDrive size={18} />
+            {!collapsed && <span>My Drive</span>}
+          </Link>
+          <Link href="/books" className={`${styles.navItem} ${isActive("books") ? styles.active : ""}`}>
+            <BookOpen size={18} />
+            {!collapsed && <span>My Library</span>}
+          </Link>
+          <Link href="/backup" className={`${styles.navItem} ${isActive("backup") ? styles.active : ""}`}>
+            <Shield size={18} />
+            {!collapsed && <span>Backup</span>}
+            {isRunning && (
+              <span className={styles.backupBadge} title="Backup in progress">
+                <Loader2 size={13} className={styles.spin} />
+              </span>
+            )}
+          </Link>
+
+          {!collapsed && groups.length > 0 && onSwitchGroup && (
+            <div className={styles.groupSwitcher}>
+              <button className={styles.groupSwitcherBtn} onClick={() => onGroupsOpen?.(!groupsOpen)}>
+                <HardDrive size={15} />
+                <span className={styles.groupSwitcherName}>{activeGroup?.name || "No active group"}</span>
+                <ChevronDown size={14} className={groupsOpen ? styles.groupChevronOpen : ""} />
+              </button>
+              {groupsOpen && (
+                <div className={styles.groupDropdown}>
+                  {groups.map(g => (
+                    <button
+                      key={g.id}
+                      className={`${styles.groupDropdownItem} ${g.id === activeGroupId || (!activeGroupId && g.role === "active") ? styles.groupDropdownActive : ""}`}
+                      onClick={() => g.id !== activeGroupId && onSwitchGroup(g.id)}
+                    >
+                      <span>{g.name}</span>
+                      {(g.id === activeGroupId || (!activeGroupId && g.role === "active")) && <CheckCircle2 size={14} />}
+                      {g.role === "backup" && g.id !== activeGroupId && <Shield size={14} />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

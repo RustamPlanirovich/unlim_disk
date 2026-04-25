@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
 import { loadDiskIndex, rebuildDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
+import { getActiveGroupId } from '@/lib/groups/storage';
 
 export async function GET() {
   try {
-    const index = await loadDiskIndex();
+    const groupId = getActiveGroupId();
+    const index = await loadDiskIndex(groupId);
     return NextResponse.json(index);
   } catch (error: any) {
     console.error('[disk-index] GET error:', error);
@@ -15,7 +17,8 @@ export async function POST(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     if (searchParams.get('action') === 'rebuild') {
-      const index = await rebuildDiskIndex();
+      const groupId = getActiveGroupId();
+      const index = await rebuildDiskIndex(groupId);
       return NextResponse.json({ success: true, buckets: Object.keys(index.items).length });
     }
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
@@ -39,7 +42,8 @@ export async function PATCH(req: Request) {
       if (key in fields) update[key] = fields[key];
     }
 
-    const index = await loadDiskIndex();
+    const groupId = getActiveGroupId();
+    const index = await loadDiskIndex(groupId);
     const idSet = new Set(ids);
 
     for (const bucket of Object.keys(index.items)) {
@@ -47,7 +51,6 @@ export async function PATCH(req: Request) {
         if (item.type !== 'file') continue;
         if (!idSet.has(item.id) && !(item.isChunked && item.chunkIds?.some(cid => idSet.has(cid)))) continue;
 
-        // Handle path change (move between buckets)
         if (update.path && update.path !== item.path) {
           index.items[bucket] = index.items[bucket].filter(i => i.id !== item.id);
           item.path = update.path;
@@ -59,7 +62,7 @@ export async function PATCH(req: Request) {
       }
     }
 
-    await saveDiskIndex(index);
+    await saveDiskIndex(index, groupId);
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error('[disk-index] PATCH error:', error);

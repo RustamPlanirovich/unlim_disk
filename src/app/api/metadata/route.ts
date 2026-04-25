@@ -3,15 +3,16 @@ import { getTelegramClient } from "@/lib/telegram/client";
 import { Api } from "telegram";
 import { updateCachedMessages } from "@/lib/telegram/messageCache";
 import { validateMetadata, sanitizeMetadata, ValidationError } from "@/lib/core/validation";
+import { getActiveGroupId } from "@/lib/groups/storage";
 
 export async function POST(req: Request) {
   try {
     const { id, ids, ...metadata } = await req.json();
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = getActiveGroupId();
 
     const idsToUpdate = ids || (id ? [id] : []);
 
-    if (!groupId || idsToUpdate.length === 0) {
+    if (idsToUpdate.length === 0) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 

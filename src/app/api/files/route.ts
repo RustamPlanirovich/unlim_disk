@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { loadDiskIndex } from "@/lib/diskIndex/storage";
+import { getActiveGroupId } from "@/lib/groups/storage";
 import { validatePath, validateSearchQuery, ValidationError } from "@/lib/core/validation";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
 
@@ -9,7 +10,8 @@ export async function GET(req: Request) {
     const targetPath = validatePath(searchParams.get('path') || '/');
     const searchQuery = validateSearchQuery(searchParams.get('search') || '').toLowerCase();
 
-    const index = await loadDiskIndex();
+    const groupId = searchParams.get('groupId') || getActiveGroupId();
+    const index = await loadDiskIndex(groupId);
 
     const allItems: DiskIndexItem[] = Object.values(index.items).flat();
 

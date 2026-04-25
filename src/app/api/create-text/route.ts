@@ -8,15 +8,12 @@ import {
   validatePath,
   ValidationError,
 } from "@/lib/core/validation";
+import { getActiveGroupId } from "@/lib/groups/storage";
 
 export async function POST(req: Request) {
   try {
     const { filename, path = "/", content = "" } = await req.json();
-    const groupId = process.env.TELEGRAM_GROUP_ID;
-
-    if (!groupId) {
-      return NextResponse.json({ error: "Missing TELEGRAM_GROUP_ID" }, { status: 500 });
-    }
+    const groupId = getActiveGroupId();
 
     const validatedFilename = validateFilename(
       String(filename).endsWith(".txt") ? String(filename) : `${String(filename)}.txt`
