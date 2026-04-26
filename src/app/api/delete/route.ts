@@ -5,6 +5,7 @@ import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { removeItems } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
+import { handleApiError } from "@/lib/api-error";
 
 export async function POST(req: Request) {
   try {
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
     notifyUploadCreated(`Deleted ${idsToDelete.length} item(s)`, '/', 'delete').catch(() => {});
 
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'delete POST');
   }
 }

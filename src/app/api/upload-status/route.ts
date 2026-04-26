@@ -3,6 +3,7 @@ import { getUploadQueue } from "@/lib/upload/uploadQueue";
 import { getUploadWorker } from "@/lib/upload/uploadWorker";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
 import { createLogger } from "@/lib/logger";
+import { handleApiError } from "@/lib/api-error";
 
 const logger = createLogger('upload-status');
 export async function GET(req: Request) {
@@ -61,9 +62,8 @@ export async function GET(req: Request) {
       })) : null,
     });
 
-  } catch (error: any) {
-    logger.error('Error getting upload status', { message: error instanceof Error ? error.message : String(error) });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'upload-status GET');
   }
 }
 
@@ -104,8 +104,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });
 
-  } catch (error: any) {
-    logger.error('Error in upload status action', { message: error instanceof Error ? error.message : String(error) });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'upload-status POST');
   }
 }

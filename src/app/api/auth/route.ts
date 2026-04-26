@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions";
 import { clearSessionCookie, setSessionCookie, verifyAppSessionCookie } from "@/lib/auth/session";
+import { handleApiError } from "@/lib/api-error";
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
 const apiHash = process.env.TELEGRAM_API_HASH as string;
@@ -101,14 +102,12 @@ export async function POST(req: Request) {
         const res = NextResponse.json({ finalSession: client.session.save() as unknown as string });
         return setSessionCookie(res);
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unknown error';
-        return NextResponse.json({ error: message }, { status: 500 });
+        return handleApiError(err, 'auth checkPassword');
       }
     }
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return handleApiError(error, 'auth POST');
   }
 }

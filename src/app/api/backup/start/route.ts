@@ -3,6 +3,7 @@ import { createLogger } from '@/lib/logger';
 import { getStateDb } from '@/lib/state/db';
 import { readState, claimBackupSlot } from '@/lib/backup/state';
 import { normalizeGroupId, runBackup } from '@/lib/backup/runner';
+import { handleApiError } from '@/lib/api-error';
 
 const logger = createLogger('backup');
 
@@ -46,7 +47,7 @@ export async function POST(req: Request) {
 
     runBackup(normSource, normTargets, 0).catch(err => logger.error('runBackup failed', { message: err?.message }));
     return NextResponse.json({ ok: true });
-  } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+  } catch (e) {
+    return handleApiError(e, 'backup/start POST');
   }
 }

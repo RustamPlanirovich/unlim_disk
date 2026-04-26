@@ -1,18 +1,15 @@
 import { NextResponse } from 'next/server';
 import { loadDiskIndex, rebuildDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
 import { getActiveGroupId } from '@/lib/groups/storage';
-import { createLogger } from '@/lib/logger';
-
-const logger = createLogger('disk-index');
+import { handleApiError } from '@/lib/api-error';
 
 export async function GET() {
   try {
     const groupId = getActiveGroupId();
     const index = await loadDiskIndex(groupId);
     return NextResponse.json(index);
-  } catch (error: any) {
-    logger.error('GET error', { message: error.message });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'disk-index GET');
   }
 }
 
@@ -25,9 +22,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, buckets: Object.keys(index.items).length });
     }
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
-  } catch (error: any) {
-    logger.error('POST error', { message: error.message });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'disk-index POST');
   }
 }
 
@@ -67,8 +63,7 @@ export async function PATCH(req: Request) {
 
     await saveDiskIndex(index, groupId);
     return NextResponse.json({ success: true });
-  } catch (error: any) {
-    logger.error('PATCH error', { message: error.message });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'disk-index PATCH');
   }
 }

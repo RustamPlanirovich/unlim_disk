@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getUploadQueue } from "@/lib/upload/uploadQueue";
 import { getUploadWorker } from "@/lib/upload/uploadWorker";
 import { createLogger } from "@/lib/logger";
+import { handleApiError } from "@/lib/api-error";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -114,11 +115,10 @@ export async function POST(req: Request) {
       fileIds: ids,
     });
 
-  } catch (error: any) {
+  } catch (error) {
     if (error instanceof ValidationError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return NextResponse.json({ error: (error as ValidationError).message }, { status: 400 });
     }
-    logger.error('Error in bulk upload', { message: error.message });
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return handleApiError(error, 'bulk-upload POST');
   }
 }

@@ -9,6 +9,7 @@ import { addItem } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
+import { handleApiError } from "@/lib/api-error";
 
 export async function POST(req: Request) {
   try {
@@ -61,15 +62,15 @@ export async function POST(req: Request) {
       });
 
       return NextResponse.json({ success: true, chunkIds });
-    } catch (err: any) {
+    } catch (err) {
       markSessionFailed(uploadId);
       logUploadEvent("error", "Chunked upload finalize failed", {
         uploadId,
-        message: err?.message || String(err),
+        message: err instanceof Error ? err.message : String(err),
       });
-      return NextResponse.json({ error: err?.message || "Finalize failed" }, { status: 500 });
+      return handleApiError(err, 'upload/finalize inner');
     }
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  } catch (error) {
+    return handleApiError(error, 'upload/finalize POST');
   }
 }

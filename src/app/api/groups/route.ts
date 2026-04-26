@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { loadGroups, saveGroups } from '@/lib/groups/storage';
 import type { GroupsConfig } from '@/lib/groups/types';
+import { handleApiError } from '@/lib/api-error';
 
 export async function GET() {
   return NextResponse.json(loadGroups());
@@ -18,7 +19,7 @@ export async function POST(req: Request) {
     }
     saveGroups(body);
     return NextResponse.json({ ok: true });
-  } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+  } catch (e) {
+    return handleApiError(e, 'groups POST');
   }
 }

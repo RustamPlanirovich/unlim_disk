@@ -5,6 +5,7 @@ import { getTelegramClient } from '@/lib/telegram/client';
 import { getDb } from '@/lib/diskIndex/db';
 import { invalidateDiskIndexCache } from '@/lib/diskIndex/storage';
 import { loadGroups } from '@/lib/groups/storage';
+import { handleApiError } from '@/lib/api-error';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 
@@ -71,7 +72,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     invalidateDiskIndexCache(groupId);
 
     return NextResponse.json({ ok: true, deletedMessages });
-  } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+  } catch (e) {
+    return handleApiError(e, 'groups/reset POST');
   }
 }
