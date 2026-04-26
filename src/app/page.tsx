@@ -401,10 +401,10 @@ export default function Dashboard() {
   };
 
   const handleFolderDrop = async (e: React.DragEvent, targetFolder: DriveItem) => {
-    e.preventDefault();
-    e.stopPropagation();
     const dataStr = e.dataTransfer.getData('application/x-unlimidrive-items');
     if (!dataStr) return;
+    e.preventDefault();
+    e.stopPropagation();
     const { ids, type } = JSON.parse(dataStr);
     if (type !== 'internal-move') return;
     const targetPath = targetFolder.path === '/' ? `/${targetFolder.name}` : `${targetFolder.path}/${targetFolder.name}`;
