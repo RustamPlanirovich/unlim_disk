@@ -13,6 +13,7 @@ import GroupsSection from "@/components/backup/GroupsSection";
 import BackupRunner from "@/components/backup/BackupRunner";
 import LogViewer from "@/components/backup/LogViewer";
 import FileListModal from "@/components/backup/FileListModal";
+import GroupMembersModal from "@/components/backup/GroupMembersModal";
 
 interface HealthStatus {
   healthy: boolean;
@@ -46,6 +47,8 @@ export default function BackupPage() {
   // Modals
   const [skippedModalOpen, setSkippedModalOpen] = useState(false);
   const [failedModalOpen, setFailedModalOpen] = useState(false);
+  const [membersGroup, setMembersGroup] = useState<GroupConfig | null>(null);
+  const [memberCounts, setMemberCounts] = useState<Record<string, number>>({});
 
   const groupsHook = useBackupGroups();
   const runnerHook = useBackupRunner(groupsHook.groups);
@@ -90,6 +93,20 @@ export default function BackupPage() {
     runnerHook.fetchStatus();
     fetchHealth();
   }, []);
+
+  useEffect(() => {
+    if (groupsHook.groups.length === 0) return;
+    groupsHook.groups.forEach(g => {
+      fetch(`/api/groups/${encodeURIComponent(g.id)}/members`)
+        .then(r => r.json())
+        .then(data => {
+          if (data.total !== undefined) {
+            setMemberCounts(prev => ({ ...prev, [g.id]: data.total }));
+          }
+        })
+        .catch(() => {});
+    });
+  }, [groupsHook.groups]);
 
   const roleLabel = (role: GroupConfig['role']) =>
     role === 'active' ? 'Активная' : role === 'backup' ? 'Резервная' : 'Вторичная';
@@ -143,6 +160,8 @@ export default function BackupPage() {
             onSaveEdit={groupsHook.saveEdit}
             roleLabel={roleLabel}
             roleBadgeClass={roleBadgeClass}
+            onOpenMembers={setMembersGroup}
+            memberCounts={memberCounts}
           />
 
           <BackupRunner
@@ -189,6 +208,11 @@ export default function BackupPage() {
         onClose={() => setFailedModalOpen(false)}
         title="Файлы с ошибками"
         files={runnerHook.backupState.failedFiles ?? []}
+      />
+      <GroupMembersModal
+        groupId={membersGroup?.id ?? null}
+        groupName={membersGroup?.name ?? ''}
+        onClose={() => setMembersGroup(null)}
       />
     </div>
   );

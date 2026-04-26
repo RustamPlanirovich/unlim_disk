@@ -1,6 +1,7 @@
 'use client';
 
-import { Loader2, Plus, Check, X, Edit2, Trash2, AlertCircle } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Loader2, Plus, Check, X, Edit2, Trash2, AlertCircle, ExternalLink, Users } from 'lucide-react';
 import type { GroupConfig } from '@/lib/groups/types';
 import styles from '@/app/backup/page.module.css';
 
@@ -22,6 +23,8 @@ interface GroupsSectionProps {
   onSaveEdit: () => void;
   roleLabel: (role: GroupConfig['role']) => string;
   roleBadgeClass: (role: GroupConfig['role']) => string;
+  onOpenMembers: (g: GroupConfig) => void;
+  memberCounts: Record<string, number>;
 }
 
 export default function GroupsSection({
@@ -29,6 +32,7 @@ export default function GroupsSection({
   newGroupId, setNewGroupId, newGroupName, setNewGroupName, newGroupRole, setNewGroupRole,
   editingGroup, setEditingGroup, editName, setEditName, editRole, setEditRole,
   error, onAdd, onDelete, onStartEdit, onSaveEdit, roleLabel, roleBadgeClass,
+  onOpenMembers, memberCounts,
 }: GroupsSectionProps) {
   return (
     <section className={styles.section}>
@@ -76,6 +80,24 @@ export default function GroupsSection({
                 <span className={styles.groupName}>{g.name}</span>
                 <span className={styles.groupId}>{g.id}</span>
                 <span className={`${styles.badge} ${roleBadgeClass(g.role)}`}>{roleLabel(g.role)}</span>
+                {memberCounts[g.id] !== undefined && (
+                  <button
+                    className={styles.memberCount}
+                    onClick={() => onOpenMembers(g)}
+                    title="Показать участников"
+                  >
+                    <Users size={12} style={{ display: 'inline', marginRight: 3 }} />
+                    {memberCounts[g.id]}
+                  </button>
+                )}
+                <a
+                  className={styles.iconBtn}
+                  href={`https://t.me/c/${g.id.replace(/^-100/, '')}/1`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Открыть группу"
+                ><ExternalLink size={15} /></a>
+                <button className={styles.iconBtn} onClick={() => onOpenMembers(g)} title="Участники"><Users size={15} /></button>
                 <button className={styles.iconBtn} onClick={() => onStartEdit(g)} title="Редактировать"><Edit2 size={15} /></button>
                 <button className={styles.iconBtn} onClick={() => onDelete(g.id)} title="Удалить"><Trash2 size={15} /></button>
               </>

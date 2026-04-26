@@ -239,6 +239,7 @@
   color: var(--md-sys-color-on-surface-variant);
   cursor: pointer;
   transition: background 0.15s;
+  text-decoration: none;
 }
 
 .iconBtn:hover {
@@ -765,4 +766,23 @@
   color: var(--md-sys-color-on-surface-variant);
   font-size: 0.72rem;
   word-break: break-all;
+}
+
+.centered {
+  display: flex;
+  justify-content: center;
+  padding: 24px 0;
+}
+
+.errorText {
+  color: var(--md-sys-color-error);
+  font-size: 0.85rem;
+}
+
+.memberCount {
+  font-size: 0.78rem;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  text-decoration: underline dotted;
+  margin-left: 4px;
 }
