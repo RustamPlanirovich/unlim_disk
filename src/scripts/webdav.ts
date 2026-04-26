@@ -1,20 +1,49 @@
 /**
  * Custom WebDAV server for macOS Finder compatibility.
- * 
+ *
  * Built with raw Node.js http module because the `webdav-server` npm library
  * produces responses that macOS Finder rejects. This implementation generates
  * the exact XML and headers that Finder expects.
- * 
- * Delegates all storage operations to the Next.js API at localhost:3000.
+ *
+ * Delegates all storage operations to the Next.js API.
+ *
+ * Configuration (via environment variables – see .env.local.example):
+ *   PORT             – Next.js app port          (default: 4010)
+ *   WEBDAV_PORT      – this server's port         (default: 1900)
+ *   WEBDAV_API_BASE  – full Next.js API base URL  (overrides PORT)
+ *   WEBDAV_SECRET    – shared secret for API auth (REQUIRED)
+ *
+ * Trust boundary: this process runs locally (127.0.0.1) and authenticates
+ * to the Next.js API via X-WebDAV-Secret instead of user session cookies.
+ * See src/lib/webdav/config.ts for the full trust-boundary documentation.
  */
 
 import http from 'http';
 import { exec } from 'child_process';
 import os from 'os';
 import { Readable } from 'stream';
+import {
+  API_BASE,
+  WEBDAV_PORT as PORT,
+  WEBDAV_SECRET,
+  WEBDAV_SECRET_HEADER,
+} from '../lib/webdav/config';
 
-const API_BASE = 'http://localhost:4010/api';
-const PORT = 1900;
+// ─── Startup guard ────────────────────────────────────────────────────────────
+if (!WEBDAV_SECRET) {
+  console.error(
+    '[WebDAV] WEBDAV_SECRET is not set.\n' +
+    '  Add WEBDAV_SECRET=<random string> to your .env.local file.\n' +
+    '  Without it the WebDAV server cannot authenticate to the Next.js API.',
+  );
+  process.exit(1);
+}
+
+/** Headers attached to every outbound request to the Next.js API. */
+function apiHeaders(extra?: Record<string, string>): Record<string, string> {
+  return { [WEBDAV_SECRET_HEADER]: WEBDAV_SECRET, ...extra };
+}
+
 const UPLOAD_DELAY_MS = 500;  // delay between sequential uploads
 const WEBDAV_UPLOAD_RETRIES = 2;
 
@@ -66,7 +95,9 @@ async function fetchItems(targetPath: string): Promise<any[]> {
   if (cached && now - cached.time < CACHE_TTL) return cached.items;
 
   try {
-    const res = await fetch(`${API_BASE}/files?path=${encodeURIComponent(targetPath)}`);
+    const res = await fetch(`${API_BASE}/files?path=${encodeURIComponent(targetPath)}`, {
+      headers: apiHeaders(),
+    });
     if (!res.ok) throw new Error(`API ${res.status}`);
     const data = await res.json();
     const items = data.items || [];
@@ -258,7 +289,7 @@ const server = http.createServer(async (req, res) => {
           ? `${API_BASE}/stream?ids=${item.chunkIds.join(',')}`
           : `${API_BASE}/stream?id=${item.id}`;
 
-        const upstream = await fetch(streamUrl);
+        const upstream = await fetch(streamUrl, { headers: apiHeaders() });
         if (!upstream.ok || !upstream.body) {
           res.writeHead(502);
           res.end('Upstream error');
@@ -319,7 +350,7 @@ const server = http.createServer(async (req, res) => {
             try {
               const upRes = await fetch(`${API_BASE}/upload`, {
                 method: 'POST',
-                headers: { 'Content-Type': contentType },
+                headers: apiHeaders({ 'Content-Type': contentType }),
                 body: multipartBody as any,
               });
 
@@ -358,7 +389,7 @@ const server = http.createServer(async (req, res) => {
         const ok = await enqueueUpload(async () => {
           const mkRes = await fetch(`${API_BASE}/create-folder`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: apiHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ name: folderName, parentPath }),
           });
 
@@ -386,7 +417,7 @@ const server = http.createServer(async (req, res) => {
         const idsToDelete = item.isChunked ? item.chunkIds : [item.id];
         const delRes = await fetch(`${API_BASE}/delete`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: apiHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ ids: idsToDelete }),
         });
 
@@ -433,7 +464,7 @@ const server = http.createServer(async (req, res) => {
         const idsToMove = item.isChunked ? item.chunkIds : [item.id];
         const mvRes = await fetch(`${API_BASE}/move`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: apiHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ ids: idsToMove, filename: newFilename, newPath: newParentPath }),
         });
 
@@ -510,8 +541,9 @@ const server = http.createServer(async (req, res) => {
 
 process.on('uncaughtException', (err) => console.error('[uncaughtException]', err));
 
-server.listen(PORT, () => {
-  console.log(`WebDAV Server running on http://localhost:${PORT}`);
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`WebDAV Server running on http://127.0.0.1:${PORT}`);
+  console.log(`  → proxying to ${API_BASE}`);
 
   // Auto-mount on macOS
   if (os.platform() === 'darwin') {

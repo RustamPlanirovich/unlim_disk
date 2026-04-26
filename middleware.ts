@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyAppSessionCookie } from '@/lib/auth/session';
+import { WEBDAV_SECRET, WEBDAV_SECRET_HEADER } from '@/lib/webdav/config';
 
 const PROTECTED_PATHS = ['/', '/books', '/backup'];
 const AUTH_EXEMPT_PATHS = ['/setup'];
@@ -22,6 +23,21 @@ function isPublicApiPath(pathname: string): boolean {
   return PUBLIC_API_PREFIXES.some(path => pathname === path || pathname.startsWith(path));
 }
 
+/**
+ * Returns true when the request carries a valid WebDAV shared secret.
+ *
+ * The WebDAV server is a trusted local process (127.0.0.1, same user).
+ * It authenticates via a symmetric secret in the X-WebDAV-Secret header
+ * instead of forwarding user session cookies across process boundaries.
+ *
+ * The check is intentionally skipped when WEBDAV_SECRET is not configured
+ * so that a missing env var never accidentally opens a backdoor.
+ */
+function isWebDAVRequest(req: NextRequest): boolean {
+  if (!WEBDAV_SECRET) return false;
+  return req.headers.get(WEBDAV_SECRET_HEADER) === WEBDAV_SECRET;
+}
+
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
@@ -31,6 +47,11 @@ export async function middleware(req: NextRequest) {
 
   if (pathname.startsWith('/api')) {
     if (isPublicApiPath(pathname)) {
+      return NextResponse.next();
+    }
+
+    // Allow requests from the local WebDAV process authenticated via shared secret.
+    if (isWebDAVRequest(req)) {
       return NextResponse.next();
     }
 
