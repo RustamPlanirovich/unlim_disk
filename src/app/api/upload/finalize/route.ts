@@ -51,25 +51,23 @@ export async function POST(req: Request) {
         isChunked: true,
         chunkIds,
       });
-
-      markSessionCompleted(uploadId);
-      notifyUploadCreated(session.filename, session.path, "upload").catch(() => {});
-      logUploadEvent("info", "Chunked upload finalized", {
-        filename: session.filename,
-        path: session.path,
+    } catch (indexErr) {
+      logUploadEvent("error", "Failed to index chunked upload", {
         uploadId,
-        chunks: chunkIds.length,
+        message: indexErr instanceof Error ? indexErr.message : String(indexErr),
       });
-
-      return NextResponse.json({ success: true, chunkIds });
-    } catch (err) {
-      markSessionFailed(uploadId);
-      logUploadEvent("error", "Chunked upload finalize failed", {
-        uploadId,
-        message: err instanceof Error ? err.message : String(err),
-      });
-      return handleApiError(err, 'upload/finalize inner');
     }
+
+    markSessionCompleted(uploadId);
+    notifyUploadCreated(session.filename, session.path, "upload").catch(() => {});
+    logUploadEvent("info", "Chunked upload finalized", {
+      filename: session.filename,
+      path: session.path,
+      uploadId,
+      chunks: chunkIds.length,
+    });
+
+    return NextResponse.json({ success: true, chunkIds });
   } catch (error) {
     return handleApiError(error, 'upload/finalize POST');
   }

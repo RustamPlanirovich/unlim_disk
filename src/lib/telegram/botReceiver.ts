@@ -6,6 +6,7 @@ import { addItem } from '@/lib/diskIndex/operations';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { logUploadEvent } from '@/lib/upload/uploadLog';
 import { getBotToken, isBotReceiverEnabled } from '@/lib/settings/storage';
+import { WorkerLease } from '@/lib/state/lease';
 const POLL_INTERVAL_MS = 3000;
 const STATE_FILE = path.join(process.cwd(), 'data', 'bot-receiver-state.json');
 
@@ -27,6 +28,7 @@ class BotReceiver {
   private isRunning = false;
   private isShuttingDown = false;
   private offset = 0;
+  private readonly lease = new WorkerLease('bot-receiver');
 
   private loadState(): void {
     try {
@@ -53,6 +55,10 @@ class BotReceiver {
   async start(): Promise<void> {
     if (!isBotReceiverEnabled()) return;
     if (this.isRunning) return;
+    if (!this.lease.acquire()) {
+      logUploadEvent('info', 'Bot receiver: another process holds the lease — skipping start');
+      return;
+    }
     const BOT_TOKEN = getBotToken();
     if (!BOT_TOKEN) {
       logUploadEvent('warn', 'Bot receiver skipped because TELEGRAM_BOT_TOKEN is missing');
@@ -78,6 +84,7 @@ class BotReceiver {
   stop(): void {
     this.isShuttingDown = true;
     this.isRunning = false;
+    this.lease.release();
   }
 
   private async pollOnce(): Promise<void> {
@@ -90,8 +97,8 @@ class BotReceiver {
 
     for (const update of data.result || []) {
       this.offset = Math.max(this.offset, update.update_id);
-      await this.handleUpdate(update);
       this.saveState();
+      await this.handleUpdate(update);
     }
   }
 
@@ -99,6 +106,7 @@ class BotReceiver {
     const message = update.message;
     if (!message) return;
     if (message.from?.is_bot) return;
+    if (message.chat?.type !== 'private') return;
 
     const file = message.document || message.photo?.[message.photo.length - 1];
     if (!file) return;

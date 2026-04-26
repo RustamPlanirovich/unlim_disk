@@ -298,15 +298,22 @@ export async function POST(req: Request) {
             const doc = (sentMessage as any).media?.document;
             const size = parseInt(doc?.size || '0');
             const mimeType = doc?.mimeType || 'application/octet-stream';
-            addItem(groupId, {
-              id: (sentMessage as any).id,
-              type: 'file',
-              filename: finalFilename,
-              path: finalPath,
-              size,
-              mimeType,
-              date: (sentMessage as any).date,
-            });
+            try {
+              addItem(groupId, {
+                id: (sentMessage as any).id,
+                type: 'file',
+                filename: finalFilename,
+                path: finalPath,
+                size,
+                mimeType,
+                date: (sentMessage as any).date,
+              });
+            } catch (indexErr: any) {
+              logUploadEvent('error', 'Failed to index uploaded file', {
+                filename: finalFilename,
+                message: indexErr?.message || String(indexErr),
+              });
+            }
           }
 
           return NextResponse.json({ success: true });

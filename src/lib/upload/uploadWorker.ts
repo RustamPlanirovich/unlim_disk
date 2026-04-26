@@ -57,6 +57,8 @@ class UploadWorker {
   private isOffline = false;
   private readonly lease = new WorkerLease('upload-worker');
 
+  private signalHandlersRegistered = false;
+
   async start(): Promise<void> {
     if (this.isRunning) {
       logger.info('Already running');
@@ -73,8 +75,11 @@ class UploadWorker {
 
     logger.info('Started');
 
-    process.on('SIGTERM', () => this.shutdown());
-    process.on('SIGINT', () => this.shutdown());
+    if (!this.signalHandlersRegistered) {
+      this.signalHandlersRegistered = true;
+      process.on('SIGTERM', () => this.shutdown());
+      process.on('SIGINT', () => this.shutdown());
+    }
 
     getBotReceiver().start().catch(err => {
       logUploadEvent('error', 'Bot receiver failed to start', { message: err instanceof Error ? err.message : String(err) });
@@ -356,6 +361,8 @@ class UploadWorker {
 
     logger.info('Shutting down gracefully...');
     this.isShuttingDown = true;
+
+    getBotReceiver().stop();
 
     const timeout = 60000;
     const startTime = Date.now();
