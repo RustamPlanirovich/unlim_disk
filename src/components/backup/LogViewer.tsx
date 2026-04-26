@@ -40,6 +40,13 @@ export default function LogViewer({ entries, loading, level, open, onToggle, onR
         </div>
       </div>
 
+      <p className={styles.sectionHint}>
+        Журнал операций загрузки файлов. Фильтруйте по уровню: <strong>Ошибка</strong> — сбои при пересылке,
+        <strong> Предупреждение</strong> — нештатные ситуации (rate limit, пропуски),
+        <strong> Инфо</strong> — обычный ход работы.
+        Логи не обновляются автоматически — нажмите кнопку обновления или раскройте раздел заново.
+      </p>
+
       {open && (
         <div className={styles.logList}>
           {loading && <div className={styles.empty}><Loader2 size={14} className={styles.spin} /> Loading…</div>}

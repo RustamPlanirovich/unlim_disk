@@ -26,6 +26,12 @@ export default function HealthStatusCard({ health, healthLoading, onRefresh }: H
         </button>
       </div>
 
+      <p className={styles.sectionHint}>
+        Показывает текущее состояние двух подсистем: бота-приёмника файлов и канала уведомлений.
+        Зелёная точка — параметр настроен и активен. Оранжевая — необязательно, но отсутствует. Красная — критически не настроено.
+        Нажмите кнопку обновления, чтобы перепроверить состояние прямо сейчас.
+      </p>
+
       {health ? (
         <div className={styles.healthGrid}>
           <div className={styles.healthCard}>

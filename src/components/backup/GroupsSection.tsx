@@ -43,6 +43,15 @@ export default function GroupsSection({
         </button>
       </div>
 
+      <p className={styles.sectionHint}>
+        Группы — это Telegram-чаты, между которыми выполняется резервное копирование.
+        <strong> Активная</strong> группа — источник файлов.
+        <strong> Резервная</strong> — основная цель копирования.
+        <strong> Вторичная</strong> — дополнительная цель.
+        ID группы можно найти в ссылке на чат (формат <code>-100XXXXXXXXXX</code>).
+        Значок с числом показывает количество участников — нажмите, чтобы открыть список.
+      </p>
+
       {error && <div className={styles.errorBox}><AlertCircle size={16} /> {error}</div>}
 
       {showAddGroup && (

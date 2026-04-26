@@ -101,6 +101,30 @@
   margin-bottom: 16px;
 }
 
+.sectionHint {
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface-variant);
+  line-height: 1.55;
+  margin: -4px 0 14px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 60%, transparent);
+  border-left: 3px solid var(--md-sys-color-outline-variant);
+  border-radius: 0 6px 6px 0;
+}
+
+.sectionHint strong {
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+}
+
+.sectionHint code {
+  font-family: monospace;
+  font-size: 0.8rem;
+  background: var(--md-sys-color-surface-variant);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
 .sectionHeader h2,
 .sectionTitle {
   font-size: 1rem;
