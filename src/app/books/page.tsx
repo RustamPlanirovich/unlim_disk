@@ -89,8 +89,9 @@ export default function LibraryPage() {
       try {
         const checkRes = await fetch('/api/disk-index');
         const indexData = await checkRes.json();
-        const allItems: any[] = Object.values(indexData.items).flat();
-        const folderExists = allItems.some((item: any) => item.type === 'folder' && item.name === categoryName && item.path === '/');
+        interface IndexEntry { type: string; name?: string; path?: string; }
+        const allItems = (Object.values(indexData.items as Record<string, IndexEntry[]>).flat() as IndexEntry[]);
+        const folderExists = allItems.some(item => item.type === 'folder' && item.name === categoryName && item.path === '/');
         if (!folderExists) {
           await fetch('/api/create-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: categoryName, path: '/' }) });
           await new Promise(res => setTimeout(res, 1500));

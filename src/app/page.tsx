@@ -506,8 +506,8 @@ export default function Dashboard() {
         setTimeout(() => setShareFolderCopied(false), 2000);
       })
       .catch(() => {
-        setShareFolderError('Не удалось скопировать ссылку автоматически.');
-        prompt('Скопируйте ссылку:', shareFolderUrl);
+        // Clipboard API failed — the URL remains visible in the modal for manual copying
+        setShareFolderError('Не удалось скопировать ссылку автоматически. Скопируйте её вручную.');
       });
   };
 

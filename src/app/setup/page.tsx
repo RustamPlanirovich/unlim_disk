@@ -44,8 +44,8 @@ export default function SetupPage() {
       setTempSession(data.tempSession);
       setPhoneCodeHash(data.phoneCodeHash);
       setStep("code");
-    } catch (e: any) {
-      setError(e.message || "Failed to send code.");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to send code.");
     } finally {
       setLoading(false);
     }
@@ -81,8 +81,8 @@ export default function SetupPage() {
       setFinalSession(data.finalSession);
       setStep("success");
       router.replace('/');
-    } catch (e: any) {
-      setError(e.message || "Failed to sign in.");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to sign in.");
     } finally {
       setLoading(false);
     }
@@ -110,8 +110,8 @@ export default function SetupPage() {
       setFinalSession(data.finalSession);
       setStep("success");
       router.replace('/');
-    } catch (e: any) {
-      setError(e.message || "Incorrect password.");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Incorrect password.");
     } finally {
       setLoading(false);
     }

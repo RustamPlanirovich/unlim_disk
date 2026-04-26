@@ -61,8 +61,8 @@ export default function SettingsPage() {
       }
       setResetDone(groupId);
       setTimeout(() => setResetDone(null), 4000);
-    } catch (e: any) {
-      setResetError(e.message);
+    } catch (e: unknown) {
+      setResetError(e instanceof Error ? e.message : 'Reset failed');
     } finally {
       setResettingId(null);
       setResetConfirm(null);
@@ -84,8 +84,8 @@ export default function SettingsPage() {
       setBotToken('');
       setData(prev => ({ ...prev, botTokenSet: prev.botTokenSet || !!botToken, notifyChatId, botReceiverEnabled }));
       setTimeout(() => setSaved(false), 3000);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Save failed');
     } finally {
       setSaving(false);
     }
