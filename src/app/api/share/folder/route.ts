@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createShareToken } from "@/lib/shareTokens/storage";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { validatePath, ValidationError } from "@/lib/core/validation";
 
 const TTL_OPTIONS: Record<string, number> = {
   "1h":  1 * 60 * 60 * 1000,
@@ -25,9 +26,13 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing groupId" }, { status: 500 });
     }
 
-    const shareToken = createShareToken(folderPath, groupId, ttlMs);
+    const validatedFolderPath = validatePath(folderPath);
+    const shareToken = createShareToken(validatedFolderPath, groupId, ttlMs);
     return NextResponse.json({ token: shareToken.token, expiresAt: shareToken.expiresAt });
   } catch (e) {
+    if (e instanceof ValidationError) {
+      return NextResponse.json({ error: e.message }, { status: 400 });
+    }
     const message = e instanceof Error ? e.message : "Unknown error";
     return NextResponse.json({ error: message }, { status: 500 });
   }

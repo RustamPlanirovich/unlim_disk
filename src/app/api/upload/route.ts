@@ -16,6 +16,12 @@ import {
   recordChunk,
   pruneOldSessions,
 } from "@/lib/upload/chunkSessions";
+import {
+  joinValidatedPath,
+  validateFilename,
+  validatePath,
+  ValidationError,
+} from "@/lib/core/validation";
 
 const STATE_FILE = path.join(process.cwd(), "data", "backup-state.json");
 const MAX_RETRIES = 4;
@@ -64,7 +70,7 @@ export async function POST(req: Request) {
   try {
     const formData = await req.formData();
     const file = formData.get('file') as File;
-    const uploadPath = formData.get('path') as string || '/';
+    const uploadPath = validatePath((formData.get('path') as string) || '/');
     const groupId = (formData.get('groupId') as string) || getActiveGroupId();
 
     if (fs.existsSync(STATE_FILE)) {
@@ -84,21 +90,26 @@ export async function POST(req: Request) {
 
     const chunkMetadataStr = formData.get('chunkMetadata') as string | null;
     let finalPath = uploadPath;
-    let finalFilename = file.name;
+    let finalFilename: string;
 
     if (file.name.includes('/')) {
       const parts = file.name.split('/');
-      finalFilename = parts.pop() || file.name;
-      const folderPath = parts.join('/');
-      finalPath = uploadPath === '/' ? `/${folderPath}` : `${uploadPath}/${folderPath}`;
+      const nestedFilename = parts.pop();
+      if (!nestedFilename) {
+        throw new ValidationError('Filename is required');
+      }
+      finalFilename = validateFilename(nestedFilename);
+      finalPath = joinValidatedPath(uploadPath, parts.join('/'));
+    } else {
+      finalFilename = validateFilename(file.name);
     }
 
     // --- Chunked upload path ---
     if (chunkMetadataStr) {
       const chunkMeta = JSON.parse(chunkMetadataStr);
       const { uploadId, chunkIndex, totalChunks, originalSize, mimeType: chunkMimeType } = chunkMeta;
-      const realFilename: string = chunkMeta.filename || finalFilename;
-      const realPath: string = chunkMeta.path || finalPath;
+      const realFilename = validateFilename(String(chunkMeta.filename || finalFilename));
+      const realPath = validatePath(String(chunkMeta.path || finalPath));
 
       if (!uploadId || chunkIndex === undefined || !totalChunks) {
         return NextResponse.json({ error: "Invalid chunkMetadata" }, { status: 400 });
@@ -280,6 +291,9 @@ export async function POST(req: Request) {
     });
     return NextResponse.json({ error: lastError?.message || 'Upload failed' }, { status: 500 });
   } catch (error: any) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     logUploadEvent('error', 'Upload route crashed', { message: error?.message || String(error) });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

@@ -1,6 +1,7 @@
 import { loadDiskIndex } from "@/lib/diskIndex/storage";
 import { validateShareToken } from "@/lib/shareTokens/storage";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
+import { validatePath, ValidationError } from "@/lib/core/validation";
 
 function formatSize(bytes: number): string {
   if (!bytes) return "0 B";
@@ -15,12 +16,13 @@ function formatDate(ts: number): string {
   return new Date(ts * 1000).toLocaleDateString();
 }
 
-function streamUrl(item: Extract<DiskIndexItem, { type: "file" }>): string {
+function streamUrl(item: Extract<DiskIndexItem, { type: "file" }>, token: string): string {
   const filename = encodeURIComponent(item.filename || "file");
+  const encodedToken = encodeURIComponent(token);
   if (item.isChunked && item.chunkIds?.length) {
-    return `/api/stream?ids=${item.chunkIds.join(",")}&download=true&filename=${filename}`;
+    return `/api/stream?ids=${item.chunkIds.join(",")}&download=true&filename=${filename}&token=${encodedToken}`;
   }
-  return `/api/stream?id=${item.id}&download=true&filename=${filename}`;
+  return `/api/stream?id=${item.id}&download=true&filename=${filename}&token=${encodedToken}`;
 }
 
 function escHtml(s: string): string {
@@ -56,7 +58,16 @@ export async function GET(
   const shareToken = validateShareToken(token);
   if (!shareToken) return expiredPage();
 
-  const folderPath = "/" + segments.join("/");
+  let folderPath: string;
+  try {
+    folderPath = validatePath(`/${segments.join("/")}`);
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return new Response("Not found", { status: 404 });
+    }
+    throw error;
+  }
+
   if (shareToken.folderPath !== folderPath) {
     return new Response("Not found", { status: 404 });
   }
@@ -85,7 +96,7 @@ export async function GET(
         <td>${escHtml(f.filename)}</td>
         <td>${formatSize(f.size)}</td>
         <td>${formatDate(f.date)}</td>
-        <td><a href="${streamUrl(f)}" class="dl">↓ Скачать</a></td>
+        <td><a href="${streamUrl(f, token)}" class="dl">↓ Скачать</a></td>
       </tr>`),
   ].join("");
 

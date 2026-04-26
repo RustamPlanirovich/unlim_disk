@@ -1,0 +1,20 @@
+{"ts":"2026-04-26T15:31:24.623Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-26T15:31:24.679Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-26T15:31:25.119Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-26T15:31:25.120Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-26T15:31:25.120Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-26T15:31:25.120Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-26T15:31:25.193Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-04-26T15:31:25.217Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-04-26T15:33:59.231Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-26T15:33:59.276Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-26T15:33:59.482Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-26T15:33:59.864Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-26T15:33:59.864Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-26T15:33:59.865Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-26T15:33:59.865Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-26T15:33:59.865Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-26T15:33:59.865Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-26T15:34:00.014Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-04-26T15:34:00.305Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-04-26T15:34:00.328Z","level":"info","module":"UploadWorker","message":"Stopped"}

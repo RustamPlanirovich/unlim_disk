@@ -1,6 +1,4 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
 import { logBackupEvent } from '@/lib/backupLogger';
 import { notifyBackupEvent } from '@/lib/backupNotifications';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
@@ -11,12 +9,10 @@ import { CustomFile } from 'telegram/client/uploads';
 import { loadDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
 import { addItem } from '@/lib/diskIndex/operations';
 import { createLogger } from '@/lib/logger';
+import { getStateDb } from '@/lib/state/db';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
 
 const logger = createLogger('backup');
-
-const DATA_DIR = path.join(process.cwd(), 'data');
-const STATE_FILE = path.join(DATA_DIR, 'backup-state.json');
 
 export interface SkippedFile {
   filename: string;
@@ -57,20 +53,112 @@ export interface BackupState {
 }
 
 function readState(): BackupState | null {
-  if (!fs.existsSync(STATE_FILE)) return null;
-  try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8')); } catch { return null; }
+  const row = getStateDb().prepare(`
+    SELECT status, source_group_id, target_group_ids, started_at, total, copied, skipped, failed,
+           last_processed_index, current_file, next_allowed_at, errors, skipped_files, failed_files, targets
+    FROM backup_state WHERE id = 1
+  `).get() as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    status: row.status as BackupState['status'],
+    sourceGroupId: row.source_group_id as string,
+    targetGroupIds: JSON.parse(row.target_group_ids as string),
+    startedAt: row.started_at as number,
+    total: row.total as number,
+    copied: row.copied as number,
+    skipped: row.skipped as number,
+    failed: row.failed as number,
+    lastProcessedIndex: row.last_processed_index as number,
+    currentFile: row.current_file as string,
+    nextAllowedAt: row.next_allowed_at as number | undefined,
+    errors: JSON.parse(row.errors as string),
+    skippedFiles: JSON.parse(row.skipped_files as string),
+    failedFiles: JSON.parse(row.failed_files as string),
+    targets: JSON.parse(row.targets as string),
+  };
 }
 
 function writeState(state: BackupState) {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = STATE_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf-8');
-  fs.renameSync(tmp, STATE_FILE);
+  getStateDb().prepare(`
+    INSERT INTO backup_state (
+      id, status, source_group_id, target_group_ids, started_at, total, copied, skipped, failed,
+      last_processed_index, current_file, next_allowed_at, errors, skipped_files, failed_files, targets, updated_at
+    ) VALUES (
+      1, @status, @sourceGroupId, @targetGroupIds, @startedAt, @total, @copied, @skipped, @failed,
+      @lastProcessedIndex, @currentFile, @nextAllowedAt, @errors, @skippedFiles, @failedFiles, @targets, @updatedAt
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      status = excluded.status,
+      source_group_id = excluded.source_group_id,
+      target_group_ids = excluded.target_group_ids,
+      started_at = excluded.started_at,
+      total = excluded.total,
+      copied = excluded.copied,
+      skipped = excluded.skipped,
+      failed = excluded.failed,
+      last_processed_index = excluded.last_processed_index,
+      current_file = excluded.current_file,
+      next_allowed_at = excluded.next_allowed_at,
+      errors = excluded.errors,
+      skipped_files = excluded.skipped_files,
+      failed_files = excluded.failed_files,
+      targets = excluded.targets,
+      updated_at = excluded.updated_at
+  `).run({
+    status: state.status,
+    sourceGroupId: state.sourceGroupId,
+    targetGroupIds: JSON.stringify(state.targetGroupIds),
+    startedAt: state.startedAt,
+    total: state.total,
+    copied: state.copied,
+    skipped: state.skipped,
+    failed: state.failed,
+    lastProcessedIndex: state.lastProcessedIndex,
+    currentFile: state.currentFile,
+    nextAllowedAt: state.nextAllowedAt ?? null,
+    errors: JSON.stringify(state.errors),
+    skippedFiles: JSON.stringify(state.skippedFiles),
+    failedFiles: JSON.stringify(state.failedFiles),
+    targets: JSON.stringify(state.targets),
+    updatedAt: Date.now(),
+  });
 }
 
 function isPaused(): boolean {
-  const s = readState();
-  return s?.status === 'paused';
+  const row = getStateDb().prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
+  return row?.status === 'paused';
+}
+
+/**
+ * Atomically claim the backup slot. Returns true only if this call
+ * transitioned the row from a non-running state (or no row) to 'running'.
+ * Concurrent callers on any process will get false.
+ */
+function claimBackupSlot(sourceGroupId: string, targetGroupIds: string[]): boolean {
+  const db = getStateDb();
+  return db.transaction(() => {
+    const row = db.prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
+    if (row?.status === 'running') return false;
+    const now = Date.now();
+    db.prepare(`
+      INSERT INTO backup_state (
+        id, status, source_group_id, target_group_ids, started_at, total, copied, skipped, failed,
+        last_processed_index, current_file, next_allowed_at, errors, skipped_files, failed_files, targets, updated_at
+      ) VALUES (1, 'running', ?, ?, ?, 0, 0, 0, 0, 0, '', NULL, '[]', '[]', '[]', '[]', ?)
+      ON CONFLICT(id) DO UPDATE SET
+        status = 'running',
+        source_group_id = excluded.source_group_id,
+        target_group_ids = excluded.target_group_ids,
+        started_at = excluded.started_at,
+        total = 0, copied = 0, skipped = 0, failed = 0,
+        last_processed_index = 0, current_file = '', next_allowed_at = NULL,
+        errors = '[]', skipped_files = '[]', failed_files = '[]', targets = '[]',
+        updated_at = excluded.updated_at
+        WHERE backup_state.status != 'running'
+    `).run(sourceGroupId, JSON.stringify(targetGroupIds), now, now);
+    const after = db.prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string };
+    return after.status === 'running';
+  })();
 }
 
 async function sleep(ms: number) {
@@ -244,31 +332,10 @@ function normalizeGroupId(id: string): string {
 async function runBackup(sourceGroupId: string, targetGroupIds: string[], resumeFrom: number = 0) {
   sourceGroupId = normalizeGroupId(sourceGroupId);
   targetGroupIds = targetGroupIds.map(normalizeGroupId);
-  const existing = readState();
-  const isResume = resumeFrom > 0 && existing?.status !== 'idle';
+  const isResume = resumeFrom > 0;
 
-  const state: BackupState = isResume && existing ? {
-    ...existing,
-    status: 'running',
-    nextAllowedAt: undefined,
-  } : {
-    status: 'running',
-    sourceGroupId,
-    targetGroupIds,
-    startedAt: Date.now(),
-    total: 0,
-    copied: 0,
-    skipped: 0,
-    failed: 0,
-    lastProcessedIndex: 0,
-    currentFile: '',
-    errors: [],
-    skippedFiles: [],
-    failedFiles: [],
-    targets: targetGroupIds.map(id => ({ groupId: id, copied: 0, skipped: 0, failed: 0, status: 'pending' })),
-  };
-  state.status = 'running';
-  writeState(state);
+  // State row was already written atomically by the caller (claimBackupSlot or resumeBackupSlot)
+  const state = readState()!;
   const lifecycleEventId = randomUUID();
   const lifecycleEventType = isResume ? 'backup_resumed' : 'backup_started';
   const lifecyclePayload = {
@@ -487,22 +554,34 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Source and target must be different groups' }, { status: 400 });
     }
 
+    const normSource = normalizeGroupId(sourceGroupId);
+    const normTargets = targetGroupIds.map(normalizeGroupId);
+
     const existing = readState();
 
-    // Resume from pause or interruption
+    // Resume from pause or interruption — atomically flip status back to running
     if (existing && (existing.status === 'paused' || existing.status === 'interrupted')) {
-      if (existing.sourceGroupId === sourceGroupId &&
-          JSON.stringify(existing.targetGroupIds.sort()) === JSON.stringify([...targetGroupIds].sort())) {
-    runBackup(sourceGroupId, targetGroupIds, existing.lastProcessedIndex).catch(err => logger.error('runBackup failed', { message: err?.message }));
+      if (existing.sourceGroupId === normSource &&
+          JSON.stringify([...existing.targetGroupIds].sort()) === JSON.stringify([...normTargets].sort())) {
+        const resumed = getStateDb().transaction(() => {
+          const row = getStateDb().prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
+          if (!row || (row.status !== 'paused' && row.status !== 'interrupted')) return false;
+          getStateDb().prepare(`UPDATE backup_state SET status = 'running', next_allowed_at = NULL, updated_at = ? WHERE id = 1`).run(Date.now());
+          return true;
+        })();
+        if (!resumed) {
+          return NextResponse.json({ error: 'Backup already in progress' }, { status: 409 });
+        }
+        runBackup(normSource, normTargets, existing.lastProcessedIndex).catch(err => logger.error('runBackup failed', { message: err?.message }));
         return NextResponse.json({ ok: true, resumed: true });
       }
     }
 
-    if (existing?.status === 'running') {
+    if (!claimBackupSlot(normSource, normTargets)) {
       return NextResponse.json({ error: 'Backup already in progress' }, { status: 409 });
     }
 
-    runBackup(sourceGroupId, targetGroupIds, 0).catch(err => logger.error('runBackup failed', { message: err?.message }));
+    runBackup(normSource, normTargets, 0).catch(err => logger.error('runBackup failed', { message: err?.message }));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });

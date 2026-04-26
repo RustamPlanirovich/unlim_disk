@@ -1,27 +1,26 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
 import { logBackupEvent } from '@/lib/backupLogger';
 import { notifyBackupEvent } from '@/lib/backupNotifications';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
 import { randomUUID } from 'crypto';
-
-const STATE_FILE = path.join(process.cwd(), 'data', 'backup-state.json');
+import { getStateDb } from '@/lib/state/db';
 
 export async function POST() {
-  if (!fs.existsSync(STATE_FILE)) {
-    return NextResponse.json({ error: 'No backup in progress' }, { status: 400 });
-  }
   try {
-    const state = JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8'));
-    if (state.status !== 'running') {
-      return NextResponse.json({ error: 'Backup is not running' }, { status: 400 });
+    const db = getStateDb();
+    const changed = db.transaction(() => {
+      const row = db.prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
+      if (!row) return false;
+      if (row.status !== 'running') return false;
+      db.prepare(`UPDATE backup_state SET status = 'paused', updated_at = ? WHERE id = 1`).run(Date.now());
+      return true;
+    })();
+
+    if (!changed) {
+      return NextResponse.json({ error: 'No running backup to pause' }, { status: 400 });
     }
-    state.status = 'paused';
-    const tmp = STATE_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), 'utf-8');
-    fs.renameSync(tmp, STATE_FILE);
-    const payload = { status: state.status };
+
+    const payload = { status: 'paused' };
     logBackupEvent('warn', 'backup_paused', payload);
     insertBackupEvent({
       id: randomUUID(),
@@ -30,7 +29,7 @@ export async function POST() {
       timestamp: Date.now(),
       payload,
     });
-    notifyBackupEvent('paused', { status: state.status }).catch(() => {});
+    notifyBackupEvent('paused', { status: 'paused' }).catch(() => {});
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });

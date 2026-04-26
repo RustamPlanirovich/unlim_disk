@@ -1,57 +1,71 @@
-import fs from "fs";
-import path from "path";
-import crypto from "crypto";
-
-const DATA_DIR = path.join(process.cwd(), "data");
-const TOKENS_FILE = path.join(DATA_DIR, "share-tokens.json");
+import crypto from 'crypto';
+import { getStateDb } from '../state/db';
 
 export interface ShareToken {
   token: string;
   folderPath: string;
   groupId: string;
-  expiresAt: number; // unix ms
+  expiresAt: number;
   createdAt: number;
 }
 
-function readTokens(): ShareToken[] {
-  try {
-    if (fs.existsSync(TOKENS_FILE)) {
-      return JSON.parse(fs.readFileSync(TOKENS_FILE, "utf-8"));
-    }
-  } catch {}
-  return [];
-}
-
-function writeTokens(tokens: ShareToken[]): void {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = TOKENS_FILE + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(tokens, null, 2), "utf-8");
-  fs.renameSync(tmp, TOKENS_FILE);
+function rowToShareToken(row: {
+  token: string;
+  folder_path: string;
+  group_id: string;
+  expires_at: number;
+  created_at: number;
+}): ShareToken {
+  return {
+    token: row.token,
+    folderPath: row.folder_path,
+    groupId: row.group_id,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+  };
 }
 
 export function createShareToken(folderPath: string, groupId: string, ttlMs: number): ShareToken {
-  const tokens = readTokens().filter(t => t.expiresAt > Date.now());
+  const database = getStateDb();
+  const now = Date.now();
   const token: ShareToken = {
-    token: crypto.randomBytes(24).toString("hex"),
+    token: crypto.randomBytes(24).toString('hex'),
     folderPath,
     groupId,
-    expiresAt: Date.now() + ttlMs,
-    createdAt: Date.now(),
+    expiresAt: now + ttlMs,
+    createdAt: now,
   };
-  tokens.push(token);
-  writeTokens(tokens);
+
+  const transaction = database.transaction((nextToken: ShareToken) => {
+    database.prepare('DELETE FROM share_tokens WHERE expires_at <= ? OR revoked_at IS NOT NULL').run(Date.now());
+    database.prepare(`
+      INSERT INTO share_tokens (token, folder_path, group_id, expires_at, created_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, NULL)
+    `).run(nextToken.token, nextToken.folderPath, nextToken.groupId, nextToken.expiresAt, nextToken.createdAt);
+  });
+
+  transaction(token);
   return token;
 }
 
 export function validateShareToken(token: string): ShareToken | null {
-  const tokens = readTokens();
-  const found = tokens.find(t => t.token === token);
-  if (!found) return null;
-  if (found.expiresAt < Date.now()) return null;
-  return found;
+  const database = getStateDb();
+  const row = database.prepare(`
+    SELECT token, folder_path, group_id, expires_at, created_at
+    FROM share_tokens
+    WHERE token = ? AND revoked_at IS NULL AND expires_at > ?
+  `).get(token, Date.now()) as {
+    token: string;
+    folder_path: string;
+    group_id: string;
+    expires_at: number;
+    created_at: number;
+  } | undefined;
+
+  return row ? rowToShareToken(row) : null;
 }
 
 export function revokeShareToken(token: string): void {
-  const tokens = readTokens().filter(t => t.token !== token);
-  writeTokens(tokens);
+  const database = getStateDb();
+  database.prepare('UPDATE share_tokens SET revoked_at = ? WHERE token = ?').run(Date.now(), token);
 }

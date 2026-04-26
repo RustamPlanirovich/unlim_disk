@@ -5,6 +5,12 @@ import { createLogger } from "@/lib/logger";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import {
+  joinValidatedPath,
+  validateFilename,
+  validatePath,
+  ValidationError,
+} from "@/lib/core/validation";
 
 const logger = createLogger('BulkUpload');
 
@@ -13,7 +19,7 @@ const TEMP_DIR = path.join(process.cwd(), 'data', 'temp-uploads');
 export async function POST(req: Request) {
   try {
     const formData = await req.formData();
-    const uploadPath = formData.get('path') as string || '/';
+    const uploadPath = validatePath((formData.get('path') as string) || '/');
 
     // Ensure temp directory exists
     if (!fs.existsSync(TEMP_DIR)) {
@@ -34,17 +40,31 @@ export async function POST(req: Request) {
     for (const [key, value] of formData.entries()) {
       if (key.startsWith('file') && value instanceof File) {
         const file = value as File;
+        let validatedFilename: string;
+        let validatedFilePath = uploadPath;
+
+        if (file.name.includes('/')) {
+          const parts = file.name.split('/');
+          const nestedFilename = parts.pop();
+          if (!nestedFilename) {
+            throw new ValidationError('Filename is required');
+          }
+          validatedFilename = validateFilename(nestedFilename);
+          validatedFilePath = joinValidatedPath(uploadPath, parts.join('/'));
+        } else {
+          validatedFilename = validateFilename(file.name);
+        }
 
         // Save file temporarily
-        const tempFilename = `${batchId}_${crypto.randomUUID()}_${file.name}`;
+        const tempFilename = `${batchId}_${crypto.randomUUID()}_${validatedFilename}`;
         const tempPath = path.join(TEMP_DIR, tempFilename);
 
         const buffer = Buffer.from(await file.arrayBuffer());
         fs.writeFileSync(tempPath, buffer);
 
         files.push({
-          filename: file.name,
-          path: uploadPath,
+          filename: validatedFilename,
+          path: validatedFilePath,
           size: file.size,
           mimeType: file.type || 'application/octet-stream',
           tempPath,
@@ -95,6 +115,9 @@ export async function POST(req: Request) {
     });
 
   } catch (error: any) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     logger.error('Error in bulk upload', { message: error.message });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

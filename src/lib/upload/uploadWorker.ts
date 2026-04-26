@@ -9,6 +9,7 @@ import { loadDiskIndex } from '../diskIndex/storage';
 import { logUploadEvent } from './uploadLog';
 import { getBotReceiver } from '../telegram/botReceiver';
 import { createLogger } from '../logger';
+import { WorkerLease } from '../state/lease';
 
 const logger = createLogger('UploadWorker');
 
@@ -52,12 +53,18 @@ class UploadWorker {
   private currentItem: QueueItem | null = null;
   private activeUploads = 0;
   private uploadPromises: Set<Promise<void>> = new Set();
-  private networkRetryCount = 0; // consecutive network failures across all uploads
+  private networkRetryCount = 0;
   private isOffline = false;
+  private readonly lease = new WorkerLease('upload-worker');
 
   async start(): Promise<void> {
     if (this.isRunning) {
       logger.info('Already running');
+      return;
+    }
+
+    if (!this.lease.acquire()) {
+      logger.info('Another process holds the upload-worker lease — skipping start');
       return;
     }
 
@@ -116,7 +123,6 @@ class UploadWorker {
 
     this.activeUploads++;
     this.currentItem = item;
-    queue.updateStatus(item.id, 'processing');
 
     let uploadPromise: Promise<void> | null = null;
 
@@ -351,19 +357,16 @@ class UploadWorker {
     logger.info('Shutting down gracefully...');
     this.isShuttingDown = true;
 
-    // Wait for all active uploads to finish (with timeout)
-    const timeout = 60000; // 60 seconds for multiple uploads
+    const timeout = 60000;
     const startTime = Date.now();
 
     while (this.uploadPromises.size > 0 && (Date.now() - startTime) < timeout) {
-      // Wait for any upload to complete
       await Promise.race([
         ...Array.from(this.uploadPromises),
         this.sleep(100)
       ]);
     }
 
-    // If still have active uploads, mark them as interrupted
     if (this.uploadPromises.size > 0) {
       logger.warn(`Shutdown timeout - ${this.uploadPromises.size} uploads may be incomplete`);
       if (this.currentItem) {
@@ -372,10 +375,10 @@ class UploadWorker {
       }
     }
 
-    // Clean up resources
     this.uploadPromises.clear();
     this.activeUploads = 0;
     this.isRunning = false;
+    this.lease.release();
 
     logger.info('Shutdown complete');
   }

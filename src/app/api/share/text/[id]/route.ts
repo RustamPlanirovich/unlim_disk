@@ -38,7 +38,7 @@ export async function GET(
     } catch {}
 
     const chunks: Uint8Array[] = [];
-    for await (const chunk of client.iterDownload({ file: message.media } as any)) {
+    for await (const chunk of client.iterDownload({ file: message.media, requestSize: 1024 * 1024 })) {
       chunks.push(chunk);
     }
 

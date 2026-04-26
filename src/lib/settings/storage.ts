@@ -1,7 +1,4 @@
-import fs from 'fs';
-import path from 'path';
-
-const SETTINGS_FILE = path.join(process.cwd(), 'data', 'settings.json');
+import { getStateDb } from '../state/db';
 
 export interface AppSettings {
   botToken?: string;
@@ -9,17 +6,41 @@ export interface AppSettings {
   botReceiverEnabled?: boolean;
 }
 
+const SETTINGS_KEYS: Array<keyof AppSettings> = ['botToken', 'notifyChatId', 'botReceiverEnabled'];
+
 export function readSettings(): AppSettings {
-  try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8')) as AppSettings;
-    }
-  } catch {}
-  return {};
+  const database = getStateDb();
+  const rows = database.prepare('SELECT key, value_json FROM app_settings').all() as Array<{ key: keyof AppSettings; value_json: string }>;
+  const settings: AppSettings = {};
+
+  for (const row of rows) {
+    settings[row.key] = JSON.parse(row.value_json) as never;
+  }
+
+  return settings;
 }
 
 export function writeSettings(settings: AppSettings): void {
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf-8');
+  const database = getStateDb();
+  const deleteStatement = database.prepare('DELETE FROM app_settings WHERE key = ?');
+  const upsertStatement = database.prepare(`
+    INSERT OR REPLACE INTO app_settings (key, value_json, updated_at)
+    VALUES (?, ?, ?)
+  `);
+
+  const transaction = database.transaction((nextSettings: AppSettings) => {
+    const now = Date.now();
+    for (const key of SETTINGS_KEYS) {
+      const value = nextSettings[key];
+      if (value === undefined) {
+        deleteStatement.run(key);
+      } else {
+        upsertStatement.run(key, JSON.stringify(value), now);
+      }
+    }
+  });
+
+  transaction(settings);
 }
 
 export function getBotToken(): string | undefined {

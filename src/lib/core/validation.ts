@@ -4,6 +4,7 @@ const MAX_DESCRIPTION_LENGTH = 5000;
 const MIN_YEAR = 1900;
 const MAX_YEAR = 2100;
 const MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024; // 2GB
+const INVALID_PATH_CHARS = /[<>:"|?*\x00-\x1f]/;
 
 export class ValidationError extends Error {
   constructor(message: string) {
@@ -12,29 +13,76 @@ export class ValidationError extends Error {
   }
 }
 
-export function validatePath(path: string): string {
-  if (!path) {
-    throw new ValidationError('Path is required');
+function validatePathSegments(rawPath: string, kind: 'absolute' | 'relative'): string[] {
+  if (!rawPath) {
+    throw new ValidationError(kind === 'absolute' ? 'Path is required' : 'Relative path is required');
   }
 
-  if (!path.startsWith('/')) {
-    throw new ValidationError('Path must start with /');
-  }
-
-  if (path.length > MAX_PATH_LENGTH) {
+  if (rawPath.length > MAX_PATH_LENGTH) {
     throw new ValidationError(`Path exceeds maximum length of ${MAX_PATH_LENGTH}`);
   }
 
-  if (path.includes('..')) {
-    throw new ValidationError('Path traversal detected');
+  if (rawPath.includes('\\')) {
+    throw new ValidationError('Path must use forward slashes only');
   }
 
-  if (/[<>:"|?*\x00-\x1f]/.test(path)) {
+  if (INVALID_PATH_CHARS.test(rawPath)) {
     throw new ValidationError('Path contains invalid characters');
   }
 
-  const normalized = path.replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-  return normalized;
+  if (kind === 'absolute') {
+    if (!rawPath.startsWith('/')) {
+      throw new ValidationError('Path must start with /');
+    }
+  } else if (rawPath.startsWith('/')) {
+    throw new ValidationError('Relative path must not start with /');
+  }
+
+  if (rawPath.includes('//')) {
+    throw new ValidationError('Path contains empty segments');
+  }
+
+  const normalizedPath = rawPath === '/' ? '/' : rawPath.replace(/\/+$/, '');
+  const pathWithoutPrefix = kind === 'absolute'
+    ? normalizedPath.slice(1)
+    : normalizedPath;
+
+  if (pathWithoutPrefix === '') {
+    return [];
+  }
+
+  const segments = pathWithoutPrefix.split('/');
+  for (const segment of segments) {
+    if (!segment) {
+      throw new ValidationError('Path contains empty segments');
+    }
+    if (segment === '.' || segment === '..') {
+      throw new ValidationError('Path contains forbidden segments');
+    }
+  }
+
+  return segments;
+}
+
+export function validatePath(path: string): string {
+  const segments = validatePathSegments(path, 'absolute');
+  return segments.length === 0 ? '/' : `/${segments.join('/')}`;
+}
+
+export function validateRelativePath(path: string): string {
+  const segments = validatePathSegments(path, 'relative');
+  if (segments.length === 0) {
+    throw new ValidationError('Relative path is required');
+  }
+  return segments.join('/');
+}
+
+export function joinValidatedPath(basePath: string, relativePath: string): string {
+  const normalizedBasePath = validatePath(basePath);
+  const normalizedRelativePath = validateRelativePath(relativePath);
+  return normalizedBasePath === '/'
+    ? `/${normalizedRelativePath}`
+    : `${normalizedBasePath}/${normalizedRelativePath}`;
 }
 
 export function validateFilename(filename: string): string {

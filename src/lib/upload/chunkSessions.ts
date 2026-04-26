@@ -1,8 +1,4 @@
-import fs from 'fs';
-import path from 'path';
-
-const DATA_DIR = path.join(process.cwd(), 'data');
-const SESSIONS_FILE = path.join(DATA_DIR, 'chunk-sessions.json');
+import { getStateDb } from '../state/db';
 
 export interface ChunkSession {
   uploadId: string;
@@ -11,68 +7,129 @@ export interface ChunkSession {
   mimeType: string;
   originalSize: number;
   totalChunks: number;
-  // chunkIndex -> telegram message id
   chunkMessageIds: Record<number, number>;
   status: 'uploading' | 'completed' | 'failed';
   createdAt: number;
   updatedAt: number;
 }
 
-function readSessions(): Record<string, ChunkSession> {
-  try {
-    if (fs.existsSync(SESSIONS_FILE)) {
-      return JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf-8'));
-    }
-  } catch {}
-  return {};
-}
+type ChunkSessionRow = {
+  upload_id: string;
+  filename: string;
+  path: string;
+  mime_type: string;
+  original_size: number;
+  total_chunks: number;
+  status: ChunkSession['status'];
+  created_at: number;
+  updated_at: number;
+};
 
-function writeSessions(sessions: Record<string, ChunkSession>): void {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = SESSIONS_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(sessions, null, 2), 'utf-8');
-  fs.renameSync(tmp, SESSIONS_FILE);
+function buildChunkSession(row: ChunkSessionRow, messageRows: Array<{ chunk_index: number; message_id: number }>): ChunkSession {
+  const chunkMessageIds: Record<number, number> = {};
+  for (const messageRow of messageRows) {
+    chunkMessageIds[messageRow.chunk_index] = messageRow.message_id;
+  }
+
+  return {
+    uploadId: row.upload_id,
+    filename: row.filename,
+    path: row.path,
+    mimeType: row.mime_type,
+    originalSize: row.original_size,
+    totalChunks: row.total_chunks,
+    chunkMessageIds,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 export function getSession(uploadId: string): ChunkSession | null {
-  return readSessions()[uploadId] ?? null;
+  const database = getStateDb();
+  const row = database.prepare(`
+    SELECT upload_id, filename, path, mime_type, original_size, total_chunks, status, created_at, updated_at
+    FROM chunk_sessions
+    WHERE upload_id = ?
+  `).get(uploadId) as ChunkSessionRow | undefined;
+
+  if (!row) return null;
+
+  const messageRows = database.prepare(`
+    SELECT chunk_index, message_id
+    FROM chunk_session_messages
+    WHERE upload_id = ?
+    ORDER BY chunk_index ASC
+  `).all(uploadId) as Array<{ chunk_index: number; message_id: number }>;
+
+  return buildChunkSession(row, messageRows);
 }
 
 export function upsertSession(session: ChunkSession): void {
-  const sessions = readSessions();
-  sessions[session.uploadId] = { ...session, updatedAt: Date.now() };
-  writeSessions(sessions);
+  const database = getStateDb();
+  const upsertSessionStatement = database.prepare(`
+    INSERT OR REPLACE INTO chunk_sessions (
+      upload_id, filename, path, mime_type, original_size, total_chunks, status, created_at, updated_at
+    ) VALUES (
+      @uploadId, @filename, @path, @mimeType, @originalSize, @totalChunks, @status, @createdAt, @updatedAt
+    )
+  `);
+  const deleteMessagesStatement = database.prepare('DELETE FROM chunk_session_messages WHERE upload_id = ?');
+  const insertMessageStatement = database.prepare(`
+    INSERT INTO chunk_session_messages (upload_id, chunk_index, message_id)
+    VALUES (?, ?, ?)
+  `);
+
+  const transaction = database.transaction((nextSession: ChunkSession) => {
+    const updatedAt = Date.now();
+    upsertSessionStatement.run({
+      ...nextSession,
+      updatedAt,
+    });
+    deleteMessagesStatement.run(nextSession.uploadId);
+    for (const [chunkIndex, messageId] of Object.entries(nextSession.chunkMessageIds)) {
+      insertMessageStatement.run(nextSession.uploadId, Number(chunkIndex), messageId);
+    }
+  });
+
+  transaction(session);
 }
 
 export function recordChunk(uploadId: string, chunkIndex: number, messageId: number): ChunkSession | null {
-  const sessions = readSessions();
-  const session = sessions[uploadId];
-  if (!session) return null;
-  session.chunkMessageIds[chunkIndex] = messageId;
-  session.updatedAt = Date.now();
-  writeSessions(sessions);
-  return session;
+  const database = getStateDb();
+  const transaction = database.transaction((nextUploadId: string, nextChunkIndex: number, nextMessageId: number) => {
+    const exists = database.prepare('SELECT 1 FROM chunk_sessions WHERE upload_id = ?').get(nextUploadId);
+    if (!exists) return null;
+
+    database.prepare(`
+      INSERT OR REPLACE INTO chunk_session_messages (upload_id, chunk_index, message_id)
+      VALUES (?, ?, ?)
+    `).run(nextUploadId, nextChunkIndex, nextMessageId);
+    database.prepare('UPDATE chunk_sessions SET updated_at = ? WHERE upload_id = ?').run(Date.now(), nextUploadId);
+    return getSession(nextUploadId);
+  });
+
+  return transaction(uploadId, chunkIndex, messageId);
 }
 
 export function markSessionCompleted(uploadId: string): void {
-  const sessions = readSessions();
-  if (sessions[uploadId]) {
-    sessions[uploadId].status = 'completed';
-    sessions[uploadId].updatedAt = Date.now();
-    writeSessions(sessions);
-  }
+  const database = getStateDb();
+  database.prepare(`
+    UPDATE chunk_sessions
+    SET status = 'completed', updated_at = ?
+    WHERE upload_id = ?
+  `).run(Date.now(), uploadId);
 }
 
 export function markSessionFailed(uploadId: string): void {
-  const sessions = readSessions();
-  if (sessions[uploadId]) {
-    sessions[uploadId].status = 'failed';
-    sessions[uploadId].updatedAt = Date.now();
-    writeSessions(sessions);
-  }
+  const database = getStateDb();
+  database.prepare(`
+    UPDATE chunk_sessions
+    SET status = 'failed', updated_at = ?
+    WHERE upload_id = ?
+  `).run(Date.now(), uploadId);
 }
 
-// Returns sorted chunk message IDs if all chunks are present, otherwise null
 export function getCompletedChunkIds(session: ChunkSession): number[] | null {
   const ids: number[] = [];
   for (let i = 0; i < session.totalChunks; i++) {
@@ -83,16 +140,11 @@ export function getCompletedChunkIds(session: ChunkSession): number[] | null {
   return ids;
 }
 
-// Prune sessions older than 7 days that are completed or failed
 export function pruneOldSessions(): void {
-  const sessions = readSessions();
+  const database = getStateDb();
   const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  let changed = false;
-  for (const [id, s] of Object.entries(sessions)) {
-    if ((s.status === 'completed' || s.status === 'failed') && s.updatedAt < cutoff) {
-      delete sessions[id];
-      changed = true;
-    }
-  }
-  if (changed) writeSessions(sessions);
+  database.prepare(`
+    DELETE FROM chunk_sessions
+    WHERE status IN ('completed', 'failed') AND updated_at < ?
+  `).run(cutoff);
 }

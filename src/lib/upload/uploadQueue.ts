@@ -1,14 +1,8 @@
-import fs from 'fs';
-import path from 'path';
 import crypto from 'crypto';
 import { createLogger } from '../logger';
+import { getStateDb } from '../state/db';
 
 const logger = createLogger('UploadQueue');
-
-/**
- * Persistent upload queue with JSON storage
- * Supports atomic operations, priority ordering, and retry logic
- */
 
 export type UploadStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'paused' | 'deferred';
 
@@ -39,70 +33,51 @@ export interface QueueStats {
   total: number;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
-const QUEUE_FILE = path.join(DATA_DIR, 'upload-queue.json');
 const MAX_RETRIES = 3;
 
+type QueueRow = {
+  id: string;
+  filename: string;
+  path: string;
+  size: number;
+  mime_type: string;
+  priority: number;
+  status: UploadStatus;
+  retry_count: number;
+  error_message: string | null;
+  chunk_index: number | null;
+  total_chunks: number | null;
+  upload_id: string | null;
+  batch_id: string | null;
+  created_at: number;
+  started_at: number | null;
+  completed_at: number | null;
+};
+
+function mapQueueRow(row: QueueRow): QueueItem {
+  return {
+    id: row.id,
+    filename: row.filename,
+    path: row.path,
+    size: row.size,
+    mimeType: row.mime_type,
+    priority: row.priority,
+    status: row.status,
+    retryCount: row.retry_count,
+    errorMessage: row.error_message ?? undefined,
+    chunkIndex: row.chunk_index ?? undefined,
+    totalChunks: row.total_chunks ?? undefined,
+    uploadId: row.upload_id ?? undefined,
+    batchId: row.batch_id ?? undefined,
+    createdAt: row.created_at,
+    startedAt: row.started_at ?? undefined,
+    completedAt: row.completed_at ?? undefined,
+  };
+}
+
 class UploadQueue {
-  private queue: QueueItem[] = [];
-  private lockFile: string;
+  private readonly database = getStateDb();
 
-  constructor() {
-    this.lockFile = QUEUE_FILE + '.lock';
-    this.loadQueue();
-  }
-
-  private loadQueue(): void {
-    try {
-      if (fs.existsSync(QUEUE_FILE)) {
-        const data = fs.readFileSync(QUEUE_FILE, 'utf-8');
-        this.queue = JSON.parse(data);
-
-        // Reset any items stuck in 'processing' state (from previous crash)
-        let resetCount = 0;
-        this.queue.forEach(item => {
-          if (item.status === 'processing') {
-            item.status = 'pending';
-            resetCount++;
-          }
-        });
-        // Reset deferred items on startup (auto-resume after restart)
-        this.queue.forEach(item => {
-          if (item.status === 'deferred') {
-            item.status = 'pending';
-            resetCount++;
-          }
-        });
-
-        if (resetCount > 0) {
-          logger.info(`Reset ${resetCount} stuck items to pending`);
-          this.saveQueue();
-        }
-      }
-    } catch (err) {
-      logger.error('Failed to load queue', { message: err instanceof Error ? err.message : String(err) });
-      this.queue = [];
-    }
-  }
-
-  private saveQueue(): void {
-    try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-      }
-
-      // Atomic write: temp file + rename
-      const tempFile = QUEUE_FILE + '.tmp';
-      fs.writeFileSync(tempFile, JSON.stringify(this.queue, null, 2), 'utf-8');
-      fs.renameSync(tempFile, QUEUE_FILE);
-    } catch (err) {
-      logger.error('Failed to save queue', { message: err instanceof Error ? err.message : String(err) });
-    }
-  }
-
-  /**
-   * Add files to the queue
-   */
   addToQueue(files: Array<{
     filename: string;
     path: string;
@@ -115,243 +90,284 @@ class UploadQueue {
   }>, batchId?: string): string[] {
     const generatedBatchId = batchId || crypto.randomUUID();
     const ids: string[] = [];
+    const insertStatement = this.database.prepare(`
+      INSERT INTO upload_queue (
+        id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+        chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at, updated_at
+      ) VALUES (
+        @id, @filename, @path, @size, @mimeType, @priority, @status, @retryCount, @errorMessage,
+        @chunkIndex, @totalChunks, @uploadId, @batchId, @createdAt, @startedAt, @completedAt, @updatedAt
+      )
+    `);
 
-    files.forEach(file => {
-      const item: QueueItem = {
-        id: crypto.randomUUID(),
-        filename: file.filename,
-        path: file.path,
-        size: file.size,
-        mimeType: file.mimeType,
-        priority: file.priority || 0,
-        status: 'pending',
-        retryCount: 0,
-        chunkIndex: file.chunkIndex,
-        totalChunks: file.totalChunks,
-        uploadId: file.uploadId,
-        batchId: generatedBatchId,
-        createdAt: Date.now(),
-      };
-
-      this.queue.push(item);
-      ids.push(item.id);
+    const transaction = this.database.transaction((nextFiles: typeof files) => {
+      for (const file of nextFiles) {
+        const now = Date.now();
+        const item: QueueItem = {
+          id: crypto.randomUUID(),
+          filename: file.filename,
+          path: file.path,
+          size: file.size,
+          mimeType: file.mimeType,
+          priority: file.priority || 0,
+          status: 'pending',
+          retryCount: 0,
+          chunkIndex: file.chunkIndex,
+          totalChunks: file.totalChunks,
+          uploadId: file.uploadId,
+          batchId: generatedBatchId,
+          createdAt: now,
+        };
+        insertStatement.run({
+          ...item,
+          errorMessage: null,
+          startedAt: null,
+          completedAt: null,
+          updatedAt: now,
+        });
+        ids.push(item.id);
+      }
     });
 
-    this.saveQueue();
+    transaction(files);
     logger.info(`Added ${files.length} files to queue`, { batchId: generatedBatchId });
-
     return ids;
   }
 
-  /**
-   * Get next pending item (sorted by priority desc, then createdAt asc)
-   */
   getNextPending(): QueueItem | null {
-    const pending = this.queue
-      .filter(item => item.status === 'pending')
-      .sort((a, b) => {
-        if (a.priority !== b.priority) {
-          return b.priority - a.priority; // Higher priority first
-        }
-        return a.createdAt - b.createdAt; // Older first
-      });
+    const transaction = this.database.transaction(() => {
+      const row = this.database.prepare(`
+        SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+               chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+        FROM upload_queue
+        WHERE status = 'pending'
+        ORDER BY priority DESC, created_at ASC
+        LIMIT 1
+      `).get() as QueueRow | undefined;
 
-    return pending[0] || null;
+      if (!row) return null;
+
+      const now = Date.now();
+      this.database.prepare(`
+        UPDATE upload_queue
+        SET status = 'processing', started_at = ?, updated_at = ?, error_message = NULL
+        WHERE id = ? AND status = 'pending'
+      `).run(now, now, row.id);
+
+      const claimedRow = this.database.prepare(`
+        SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+               chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+        FROM upload_queue
+        WHERE id = ?
+      `).get(row.id) as QueueRow;
+
+      if (claimedRow.status !== 'processing') return null;
+      return mapQueueRow(claimedRow);
+    });
+
+    return transaction();
   }
 
-  /**
-   * Update item status
-   */
   updateStatus(id: string, status: UploadStatus, errorMessage?: string): void {
-    const item = this.queue.find(i => i.id === id);
-    if (!item) {
+    const current = this.getItem(id);
+    if (!current) {
       logger.warn(`Item ${id} not found`);
       return;
     }
 
-    item.status = status;
-    item.errorMessage = errorMessage;
+    const now = Date.now();
+    const nextRetryCount = status === 'failed' ? current.retryCount + 1 : current.retryCount;
+    const nextStartedAt = status === 'processing'
+      ? (current.startedAt ?? now)
+      : current.startedAt ?? null;
+    const nextCompletedAt = status === 'completed'
+      ? now
+      : (status === 'pending' || status === 'processing' || status === 'paused' || status === 'deferred'
+        ? null
+        : current.completedAt ?? null);
 
-    if (status === 'processing') {
-      item.startedAt = Date.now();
-    } else if (status === 'completed') {
-      item.completedAt = Date.now();
-    } else if (status === 'failed') {
-      item.retryCount++;
-    }
-
-    this.saveQueue();
+    this.database.prepare(`
+      UPDATE upload_queue
+      SET status = ?,
+          retry_count = ?,
+          error_message = ?,
+          started_at = ?,
+          completed_at = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(
+      status,
+      nextRetryCount,
+      errorMessage ?? null,
+      nextStartedAt,
+      nextCompletedAt,
+      now,
+      id,
+    );
   }
 
-  /**
-   * Get item by ID
-   */
   getItem(id: string): QueueItem | null {
-    return this.queue.find(i => i.id === id) || null;
+    const row = this.database.prepare(`
+      SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+             chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+      FROM upload_queue
+      WHERE id = ?
+    `).get(id) as QueueRow | undefined;
+
+    return row ? mapQueueRow(row) : null;
   }
 
-  /**
-   * Get queue statistics
-   */
   getStats(): QueueStats {
-    const stats: QueueStats = {
-      pending: 0,
-      processing: 0,
-      completed: 0,
-      failed: 0,
-      total: this.queue.length,
+    const row = this.database.prepare(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) AS processing,
+        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed
+      FROM upload_queue
+    `).get() as {
+      total: number;
+      pending: number | null;
+      processing: number | null;
+      completed: number | null;
+      failed: number | null;
     };
 
-    this.queue.forEach(item => {
-      if (item.status in stats) (stats as any)[item.status]++;
-    });
-
-    return stats;
+    return {
+      total: row.total,
+      pending: row.pending ?? 0,
+      processing: row.processing ?? 0,
+      completed: row.completed ?? 0,
+      failed: row.failed ?? 0,
+    };
   }
 
-  /**
-   * Get items by batch ID
-   */
   getByBatchId(batchId: string): QueueItem[] {
-    return this.queue.filter(item => item.batchId === batchId);
+    const rows = this.database.prepare(`
+      SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+             chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+      FROM upload_queue
+      WHERE batch_id = ?
+      ORDER BY created_at ASC
+    `).all(batchId) as QueueRow[];
+
+    return rows.map(mapQueueRow);
   }
 
-  /**
-   * Retry failed items (reset to pending if retryCount < MAX_RETRIES)
-   */
   retryFailed(): number {
-    let retried = 0;
+    const result = this.database.prepare(`
+      UPDATE upload_queue
+      SET status = 'pending', error_message = NULL, started_at = NULL, completed_at = NULL, updated_at = ?
+      WHERE status = 'failed' AND retry_count < ?
+    `).run(Date.now(), MAX_RETRIES);
 
-    this.queue.forEach(item => {
-      if (item.status === 'failed' && item.retryCount < MAX_RETRIES) {
-        item.status = 'pending';
-        item.errorMessage = undefined;
-        retried++;
-      }
-    });
-
-    if (retried > 0) {
-      this.saveQueue();
-      logger.info(`Retrying ${retried} failed items`);
+    if (result.changes > 0) {
+      logger.info(`Retrying ${result.changes} failed items`);
     }
 
-    return retried;
+    return result.changes;
   }
 
-  /**
-   * Pause all pending/processing items in a batch (or all if no batchId)
-   */
   pauseBatch(batchId?: string): number {
-    let paused = 0;
-    this.queue.forEach(item => {
-      if (batchId && item.batchId !== batchId) return;
-      if (item.status === 'pending') {
-        item.status = 'paused';
-        paused++;
-      }
-    });
-    if (paused > 0) {
-      this.saveQueue();
-      logger.info(`Paused ${paused} items`);
-    }
-    return paused;
-  }
-
-  /**
-   * Resume paused items in a batch (or all if no batchId)
-   */
-  resumeBatch(batchId?: string): number {
-    let resumed = 0;
-    this.queue.forEach(item => {
-      if (batchId && item.batchId !== batchId) return;
-      if (item.status === 'paused' || item.status === 'deferred') {
-        item.status = 'pending';
-        item.errorMessage = undefined;
-        resumed++;
-      }
-    });
-    if (resumed > 0) {
-      this.saveQueue();
-      logger.info(`Resumed ${resumed} items`);
-    }
-    return resumed;
-  }
-
-  /**
-   * Defer items after network failures — user or auto-resume later
-   */
-  deferPending(batchId?: string): number {
-    let deferred = 0;
-    this.queue.forEach(item => {
-      if (batchId && item.batchId !== batchId) return;
-      if (item.status === 'pending') {
-        item.status = 'deferred';
-        deferred++;
-      }
-    });
-    if (deferred > 0) {
-      this.saveQueue();
-      logger.info(`Deferred ${deferred} items`);
-    }
-    return deferred;
-  }
-
-  /**
-   * Clear completed items older than specified age (in milliseconds)
-   */
-  clearCompleted(olderThanMs: number = 24 * 60 * 60 * 1000): number {
     const now = Date.now();
-    const initialLength = this.queue.length;
+    const result = batchId
+      ? this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'paused', updated_at = ?
+          WHERE batch_id = ? AND status = 'pending'
+        `).run(now, batchId)
+      : this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'paused', updated_at = ?
+          WHERE status = 'pending'
+        `).run(now);
 
-    this.queue = this.queue.filter(item => {
-      if (item.status === 'completed' && item.completedAt) {
-        return (now - item.completedAt) < olderThanMs;
-      }
-      return true;
-    });
-
-    const removed = initialLength - this.queue.length;
-    if (removed > 0) {
-      this.saveQueue();
-      logger.info(`Cleared ${removed} completed items`);
+    if (result.changes > 0) {
+      logger.info(`Paused ${result.changes} items`);
     }
 
-    return removed;
+    return result.changes;
   }
 
-  /**
-   * Remove item by ID
-   */
+  resumeBatch(batchId?: string): number {
+    const now = Date.now();
+    const result = batchId
+      ? this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'pending', error_message = NULL, completed_at = NULL, updated_at = ?
+          WHERE batch_id = ? AND status IN ('paused', 'deferred')
+        `).run(now, batchId)
+      : this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'pending', error_message = NULL, completed_at = NULL, updated_at = ?
+          WHERE status IN ('paused', 'deferred')
+        `).run(now);
+
+    if (result.changes > 0) {
+      logger.info(`Resumed ${result.changes} items`);
+    }
+
+    return result.changes;
+  }
+
+  deferPending(batchId?: string): number {
+    const now = Date.now();
+    const result = batchId
+      ? this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'deferred', updated_at = ?
+          WHERE batch_id = ? AND status = 'pending'
+        `).run(now, batchId)
+      : this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'deferred', updated_at = ?
+          WHERE status = 'pending'
+        `).run(now);
+
+    if (result.changes > 0) {
+      logger.info(`Deferred ${result.changes} items`);
+    }
+
+    return result.changes;
+  }
+
+  clearCompleted(olderThanMs: number = 24 * 60 * 60 * 1000): number {
+    const cutoff = Date.now() - olderThanMs;
+    const result = this.database.prepare(`
+      DELETE FROM upload_queue
+      WHERE status = 'completed' AND completed_at IS NOT NULL AND completed_at < ?
+    `).run(cutoff);
+
+    if (result.changes > 0) {
+      logger.info(`Cleared ${result.changes} completed items`);
+    }
+
+    return result.changes;
+  }
+
   removeItem(id: string): boolean {
-    const initialLength = this.queue.length;
-    this.queue = this.queue.filter(item => item.id !== id);
-
-    if (this.queue.length < initialLength) {
-      this.saveQueue();
-      return true;
-    }
-
-    return false;
+    const result = this.database.prepare('DELETE FROM upload_queue WHERE id = ?').run(id);
+    return result.changes > 0;
   }
 
-  /**
-   * Clear all items (for testing)
-   */
   clearAll(): void {
-    this.queue = [];
-    this.saveQueue();
+    this.database.prepare('DELETE FROM upload_queue').run();
     logger.info('Cleared all items');
   }
 
-  /**
-   * Get all items
-   */
   getAllItems(): QueueItem[] {
-    return [...this.queue];
+    const rows = this.database.prepare(`
+      SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+             chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+      FROM upload_queue
+      ORDER BY created_at ASC
+    `).all() as QueueRow[];
+
+    return rows.map(mapQueueRow);
   }
 }
 
-// Singleton instance
 let uploadQueueInstance: UploadQueue | null = null;
 
 export function getUploadQueue(): UploadQueue {
