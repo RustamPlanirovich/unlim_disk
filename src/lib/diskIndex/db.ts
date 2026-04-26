@@ -25,71 +25,77 @@ function getDatabase(): Database.Database {
   return db;
 }
 
-function initDb(database: Database.Database): void {
-  database.exec(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      name TEXT PRIMARY KEY,
-      applied_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS items (
-      id INTEGER PRIMARY KEY,
-      group_id TEXT NOT NULL,
-      type TEXT NOT NULL,
-      name TEXT NOT NULL,
-      path TEXT NOT NULL,
-      size INTEGER,
-      mime_type TEXT,
-      date INTEGER,
-      description TEXT,
-      author TEXT,
-      year TEXT,
-      cover_url TEXT,
-      category TEXT,
-      is_chunked INTEGER DEFAULT 0,
-      chunk_ids TEXT
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_items_group_path ON items(group_id, path);
-    CREATE INDEX IF NOT EXISTS idx_items_group_id ON items(group_id, id);
-
-    CREATE TABLE IF NOT EXISTS disk_meta (
-      group_id TEXT PRIMARY KEY,
-      index_message_id INTEGER,
-      updated_at INTEGER
-    );
-  `);
-}
-
 // ---------------------------------------------------------------------------
-// Migration helpers
+// Migrations
 // ---------------------------------------------------------------------------
-
-function hasMigration(database: Database.Database, name: string): boolean {
-  const row = database.prepare('SELECT 1 FROM schema_migrations WHERE name = ?').get(name);
-  return Boolean(row);
-}
-
-function markMigration(database: Database.Database, name: string): void {
-  database.prepare(`
-    INSERT OR REPLACE INTO schema_migrations (name, applied_at)
-    VALUES (?, ?)
-  `).run(name, Date.now());
-}
 
 /**
- * Idempotent schema migrations for disk.db.
- * Add new entries here when the schema changes; existing entries are skipped
- * on subsequent starts (and after a restore from Telegram).
+ * Each entry is applied exactly once, in order.
+ * To add a new migration — append to this array; never edit existing entries.
+ *
+ * user_version is kept in sync: after all migrations run it equals
+ * MIGRATIONS.length, so SQLite itself tracks the schema version.
  */
+const MIGRATIONS: Array<{ description: string; up: string }> = [
+  {
+    description: 'initial schema',
+    up: `
+      CREATE TABLE IF NOT EXISTS items (
+        id INTEGER PRIMARY KEY,
+        group_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        size INTEGER,
+        mime_type TEXT,
+        date INTEGER,
+        description TEXT,
+        author TEXT,
+        year TEXT,
+        cover_url TEXT,
+        category TEXT,
+        is_chunked INTEGER DEFAULT 0,
+        chunk_ids TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_items_group_path ON items(group_id, path);
+      CREATE INDEX IF NOT EXISTS idx_items_group_id   ON items(group_id, id);
+
+      CREATE TABLE IF NOT EXISTS disk_meta (
+        group_id TEXT PRIMARY KEY,
+        index_message_id INTEGER,
+        updated_at INTEGER
+      );
+    `,
+  },
+  // --- add future migrations here, for example: ---
+  // {
+  //   description: 'add thumbnail_url column',
+  //   up: `ALTER TABLE items ADD COLUMN thumbnail_url TEXT`,
+  // },
+];
+
+function initDb(_database: Database.Database): void {
+  // Nothing to do here — all schema work is handled by runMigrations.
+}
+
 function runMigrations(database: Database.Database): void {
-  // Example future migration:
-  // if (!hasMigration(database, 'add-thumbnail-url-v1')) {
-  //   database.exec('ALTER TABLE items ADD COLUMN thumbnail_url TEXT');
-  //   markMigration(database, 'add-thumbnail-url-v1');
-  // }
-  void hasMigration; // keep helpers referenced so TS/linters don't complain
-  void markMigration;
+  const currentVersion = (database.pragma('user_version', { simple: true }) as number) ?? 0;
+  const pending = MIGRATIONS.slice(currentVersion);
+
+  if (pending.length === 0) return;
+
+  for (let i = 0; i < pending.length; i++) {
+    const version = currentVersion + i + 1;
+    const migration = pending[i];
+
+    database.transaction(() => {
+      database.exec(migration.up);
+      // user_version cannot be set via a bound parameter — interpolation is safe
+      // here because `version` is always a plain integer derived from array length.
+      database.pragma(`user_version = ${version}`);
+    })();
+  }
 }
 
 // ---------------------------------------------------------------------------
