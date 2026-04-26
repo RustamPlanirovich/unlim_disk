@@ -22,6 +22,7 @@ import {
   validatePath,
   ValidationError,
 } from "@/lib/core/validation";
+import { streamToTempFile, MAX_UPLOAD_BYTES } from "@/lib/upload/streamToTempFile";
 
 const STATE_FILE = path.join(process.cwd(), "data", "backup-state.json");
 const MAX_RETRIES = 4;
@@ -145,8 +146,25 @@ export async function POST(req: Request) {
         upsertSession(session);
       }
 
-      const buffer = Buffer.from(await file.arrayBuffer());
-      if (buffer.length === 0) {
+      // Enforce size limit early via Content-Length header when available
+      const contentLength = req.headers.get('content-length');
+      if (contentLength && parseInt(contentLength) > MAX_UPLOAD_BYTES) {
+        return NextResponse.json({ error: "File exceeds the maximum allowed size" }, { status: 413 });
+      }
+
+      // Stream the chunk to a temp file — no full-buffer in memory
+      let tempResult: Awaited<ReturnType<typeof streamToTempFile>> | null = null;
+      try {
+        tempResult = await streamToTempFile(file.stream());
+      } catch (err: any) {
+        logUploadEvent('error', 'Failed to stream chunk to temp file', { filename: realFilename, path: realPath, chunkIndex, message: err?.message });
+        return NextResponse.json({ error: err?.message || 'Failed to buffer chunk' }, { status: 413 });
+      }
+
+      const { tmpPath: chunkTmpPath, size: chunkSize, cleanup: cleanupChunk } = tempResult;
+
+      if (chunkSize === 0) {
+        cleanupChunk();
         logUploadEvent('error', 'Rejected empty chunk', { filename: realFilename, path: realPath, chunkIndex });
         return NextResponse.json({ error: "Chunk is empty (0 bytes)" }, { status: 400 });
       }
@@ -161,53 +179,58 @@ export async function POST(req: Request) {
         mimeType: chunkMimeType || 'application/octet-stream',
       });
 
-      const customFile = new CustomFile(file.name, buffer.length, "", buffer);
+      // Use filePath so the telegram library slices the file from disk in parts
+      const customFile = new CustomFile(file.name, chunkSize, chunkTmpPath);
       const rateLimiter = getRateLimiter();
-      await rateLimiter.waitForToken(buffer.length / (1024 * 1024));
+      await rateLimiter.waitForToken(chunkSize / (1024 * 1024));
 
       let lastError: any;
-      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        try {
-          const client = await getTelegramClient();
-          const fileHandle = await withTimeout(
-            client.uploadFile({ file: customFile, workers: 1, maxBufferSize: buffer.length + 1 }),
-            UPLOAD_ATTEMPT_TIMEOUT_MS,
-            'File upload'
-          );
-          const sentMessage = await withTimeout(
-            client.sendFile(groupId, {
-              file: fileHandle,
-              caption: metadataStr,
-              forceDocument: true,
-              attributes: [new Api.DocumentAttributeFilename({ fileName: realFilename })],
-            }),
-            UPLOAD_ATTEMPT_TIMEOUT_MS,
-            'Telegram send'
-          );
+      try {
+        for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+          try {
+            const client = await getTelegramClient();
+            const fileHandle = await withTimeout(
+              client.uploadFile({ file: customFile, workers: 1 }),
+              UPLOAD_ATTEMPT_TIMEOUT_MS,
+              'File upload'
+            );
+            const sentMessage = await withTimeout(
+              client.sendFile(groupId, {
+                file: fileHandle,
+                caption: metadataStr,
+                forceDocument: true,
+                attributes: [new Api.DocumentAttributeFilename({ fileName: realFilename })],
+              }),
+              UPLOAD_ATTEMPT_TIMEOUT_MS,
+              'Telegram send'
+            );
 
-          if (sentMessage) {
-            addCachedMessages([sentMessage as any]);
-            const msgId = (sentMessage as any).id as number;
-            const updated = recordChunk(uploadId, chunkIndex, msgId);
-            const receivedChunks = updated ? Object.keys(updated.chunkMessageIds).length : chunkIndex + 1;
-            return NextResponse.json({ success: true, chunkIndex, messageId: msgId, receivedChunks, totalChunks });
-          }
+            if (sentMessage) {
+              addCachedMessages([sentMessage as any]);
+              const msgId = (sentMessage as any).id as number;
+              const updated = recordChunk(uploadId, chunkIndex, msgId);
+              const receivedChunks = updated ? Object.keys(updated.chunkMessageIds).length : chunkIndex + 1;
+              return NextResponse.json({ success: true, chunkIndex, messageId: msgId, receivedChunks, totalChunks });
+            }
 
-          return NextResponse.json({ error: 'No message returned' }, { status: 500 });
-        } catch (err: any) {
-          lastError = err;
-          logUploadEvent('error', 'Chunk upload attempt failed', {
-            filename: realFilename, path: realPath, chunkIndex, attempt,
-            message: err instanceof Error ? err.message : String(err),
-          });
-          if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
-            const waitSeconds = err.seconds || 60;
-            rateLimiter.applyBackoff(waitSeconds);
-            await sleep(waitSeconds * 1000);
-            continue;
+            return NextResponse.json({ error: 'No message returned' }, { status: 500 });
+          } catch (err: any) {
+            lastError = err;
+            logUploadEvent('error', 'Chunk upload attempt failed', {
+              filename: realFilename, path: realPath, chunkIndex, attempt,
+              message: err instanceof Error ? err.message : String(err),
+            });
+            if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
+              const waitSeconds = err.seconds || 60;
+              rateLimiter.applyBackoff(waitSeconds);
+              await sleep(waitSeconds * 1000);
+              continue;
+            }
+            if (attempt < MAX_RETRIES) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 60000);
           }
-          if (attempt < MAX_RETRIES) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 60000);
         }
+      } finally {
+        cleanupChunk();
       }
 
       logUploadEvent('error', 'Chunk upload failed permanently', {
@@ -220,69 +243,91 @@ export async function POST(req: Request) {
     // --- Regular (non-chunked) upload path ---
     let metadataStr = JSON.stringify({ filename: finalFilename, path: finalPath });
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    if (buffer.length === 0) {
+    // Enforce size limit early via Content-Length header when available
+    const contentLength = req.headers.get('content-length');
+    if (contentLength && parseInt(contentLength) > MAX_UPLOAD_BYTES) {
+      return NextResponse.json({ error: "File exceeds the maximum allowed size" }, { status: 413 });
+    }
+
+    // Stream to a temp file — no full-buffer in memory
+    let tempResult: Awaited<ReturnType<typeof streamToTempFile>> | null = null;
+    try {
+      tempResult = await streamToTempFile(file.stream());
+    } catch (err: any) {
+      logUploadEvent('error', 'Failed to stream file to temp file', { filename: finalFilename, path: finalPath, message: err?.message });
+      return NextResponse.json({ error: err?.message || 'Failed to buffer file' }, { status: 413 });
+    }
+
+    const { tmpPath: fileTmpPath, size: fileSize, cleanup: cleanupFile } = tempResult;
+
+    if (fileSize === 0) {
+      cleanupFile();
       logUploadEvent('error', 'Rejected empty upload', { filename: finalFilename, path: finalPath });
       return NextResponse.json({ error: "File is empty (0 bytes)" }, { status: 400 });
     }
 
-    const customFile = new CustomFile(file.name, buffer.length, "", buffer);
+    // Use filePath so the telegram library slices the file from disk in parts
+    const customFile = new CustomFile(file.name, fileSize, fileTmpPath);
     const rateLimiter = getRateLimiter();
-    await rateLimiter.waitForToken(buffer.length / (1024 * 1024));
+    await rateLimiter.waitForToken(fileSize / (1024 * 1024));
 
     let lastError: any;
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-      try {
-        const client = await getTelegramClient();
-        const fileHandle = await withTimeout(
-          client.uploadFile({ file: customFile, workers: 1, maxBufferSize: buffer.length + 1 }),
-          UPLOAD_ATTEMPT_TIMEOUT_MS,
-          'File upload'
-        );
-        const sentMessage = await withTimeout(
-          client.sendFile(groupId, {
-            file: fileHandle,
-            caption: metadataStr,
-            forceDocument: true,
-            attributes: [new Api.DocumentAttributeFilename({ fileName: finalFilename })],
-          }),
-          UPLOAD_ATTEMPT_TIMEOUT_MS,
-          'Telegram send'
-        );
+    try {
+      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        try {
+          const client = await getTelegramClient();
+          const fileHandle = await withTimeout(
+            client.uploadFile({ file: customFile, workers: 1 }),
+            UPLOAD_ATTEMPT_TIMEOUT_MS,
+            'File upload'
+          );
+          const sentMessage = await withTimeout(
+            client.sendFile(groupId, {
+              file: fileHandle,
+              caption: metadataStr,
+              forceDocument: true,
+              attributes: [new Api.DocumentAttributeFilename({ fileName: finalFilename })],
+            }),
+            UPLOAD_ATTEMPT_TIMEOUT_MS,
+            'Telegram send'
+          );
 
-        if (sentMessage) {
-          addCachedMessages([sentMessage as any]);
-          notifyUploadCreated(finalFilename, finalPath, 'upload').catch(() => {});
-          const doc = (sentMessage as any).media?.document;
-          const size = parseInt(doc?.size || '0');
-          const mimeType = doc?.mimeType || 'application/octet-stream';
-          addItem(groupId, {
-            id: (sentMessage as any).id,
-            type: 'file',
-            filename: finalFilename,
-            path: finalPath,
-            size,
-            mimeType,
-            date: (sentMessage as any).date,
+          if (sentMessage) {
+            addCachedMessages([sentMessage as any]);
+            notifyUploadCreated(finalFilename, finalPath, 'upload').catch(() => {});
+            const doc = (sentMessage as any).media?.document;
+            const size = parseInt(doc?.size || '0');
+            const mimeType = doc?.mimeType || 'application/octet-stream';
+            addItem(groupId, {
+              id: (sentMessage as any).id,
+              type: 'file',
+              filename: finalFilename,
+              path: finalPath,
+              size,
+              mimeType,
+              date: (sentMessage as any).date,
+            });
+          }
+
+          return NextResponse.json({ success: true });
+        } catch (err: any) {
+          lastError = err;
+          logUploadEvent('error', 'Upload attempt failed', {
+            filename: finalFilename, path: finalPath, attempt,
+            message: err instanceof Error ? err.message : String(err),
           });
+          if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
+            const waitSeconds = err.seconds || 60;
+            logUploadEvent('warn', 'Upload flood wait', { filename: finalFilename, path: finalPath, attempt, waitSeconds });
+            rateLimiter.applyBackoff(waitSeconds);
+            await sleep(waitSeconds * 1000);
+            continue;
+          }
+          if (attempt < MAX_RETRIES) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 60000);
         }
-
-        return NextResponse.json({ success: true });
-      } catch (err: any) {
-        lastError = err;
-        logUploadEvent('error', 'Upload attempt failed', {
-          filename: finalFilename, path: finalPath, attempt,
-          message: err instanceof Error ? err.message : String(err),
-        });
-        if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
-          const waitSeconds = err.seconds || 60;
-          logUploadEvent('warn', 'Upload flood wait', { filename: finalFilename, path: finalPath, attempt, waitSeconds });
-          rateLimiter.applyBackoff(waitSeconds);
-          await sleep(waitSeconds * 1000);
-          continue;
-        }
-        if (attempt < MAX_RETRIES) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 60000);
       }
+    } finally {
+      cleanupFile();
     }
 
     logUploadEvent('error', 'Upload failed permanently', {
