@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   HardDrive, BookOpen, Shield, Settings, X, ChevronLeft,
-  ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2,
+  ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2, Trash2,
 } from "lucide-react";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
 import type { GroupConfig } from "@/lib/groups/types";
@@ -41,12 +41,13 @@ export default function Sidebar({
   const backup = useBackupStatus(5000);
   const isRunning = backup.status === "running";
 
-  const isActive = (page: "drive" | "books" | "backup" | "settings") => {
+  const isActive = (page: "drive" | "books" | "backup" | "settings" | "trash") => {
     if (activePage) return activePage === page;
     if (page === "drive") return pathname === "/";
     if (page === "books") return pathname === "/books";
     if (page === "backup") return pathname === "/backup";
     if (page === "settings") return pathname === "/settings";
+    if (page === "trash") return pathname === "/trash";
     return false;
   };
 
@@ -100,6 +101,10 @@ export default function Sidebar({
           <Link href="/settings" className={`${styles.navItem} ${isActive("settings") ? styles.active : ""}`}>
             <Settings size={18} />
             {!collapsed && <span>Настройки</span>}
+          </Link>
+          <Link href="/trash" className={`${styles.navItem} ${isActive("trash") ? styles.active : ""}`}>
+            <Trash2 size={18} />
+            {!collapsed && <span>Корзина</span>}
           </Link>
 
           {!collapsed && groups.length > 0 && onSwitchGroup && (

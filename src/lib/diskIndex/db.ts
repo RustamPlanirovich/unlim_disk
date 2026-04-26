@@ -68,11 +68,10 @@ const MIGRATIONS: Array<{ description: string; up: string }> = [
       );
     `,
   },
-  // --- add future migrations here, for example: ---
-  // {
-  //   description: 'add thumbnail_url column',
-  //   up: `ALTER TABLE items ADD COLUMN thumbnail_url TEXT`,
-  // },
+  {
+    description: 'add soft-delete column',
+    up: `ALTER TABLE items ADD COLUMN deleted_at INTEGER DEFAULT NULL`,
+  },
 ];
 
 function initDb(_database: Database.Database): void {
@@ -179,7 +178,7 @@ export function deleteItems(groupId: string, ids: number[]): void {
 
   const transaction = database.transaction(() => {
     database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
-    const rows = database.prepare('SELECT id, chunk_ids FROM items WHERE group_id = ? AND is_chunked = 1').all(groupId) as Array<{ id: number; chunk_ids: string | null }>;
+    const rows = database.prepare('SELECT id, chunk_ids FROM items WHERE group_id = ? AND is_chunked = 1 AND deleted_at IS NULL').all(groupId) as Array<{ id: number; chunk_ids: string | null }>;
     for (const row of rows) {
       if (!row.chunk_ids) continue;
       const chunkIds = JSON.parse(row.chunk_ids) as number[];
@@ -190,6 +189,71 @@ export function deleteItems(groupId: string, ids: number[]): void {
   });
 
   transaction();
+}
+
+export function softDeleteItems(groupId: string, ids: number[], deletedAt: number): void {
+  if (ids.length === 0) return;
+  const database = getDatabase();
+  const placeholders = ids.map(() => '?').join(', ');
+  database.prepare(`UPDATE items SET deleted_at = ? WHERE group_id = ? AND id IN (${placeholders})`).run(deletedAt, groupId, ...ids);
+}
+
+export function restoreItemsDb(groupId: string, ids: number[]): void {
+  if (ids.length === 0) return;
+  const database = getDatabase();
+  const placeholders = ids.map(() => '?').join(', ');
+  database.prepare(`UPDATE items SET deleted_at = NULL WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
+}
+
+export function getTrashedItems(groupId: string): Array<any> {
+  const database = getDatabase();
+  return database.prepare('SELECT * FROM items WHERE group_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC').all(groupId);
+}
+
+export function purgeExpiredItems(groupId: string): number[] {
+  const database = getDatabase();
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const rows = database.prepare('SELECT id FROM items WHERE group_id = ? AND deleted_at IS NOT NULL AND deleted_at < ?').all(groupId, cutoff) as Array<{ id: number }>;
+  const ids = rows.map(r => r.id);
+  if (ids.length > 0) {
+    const placeholders = ids.map(() => '?').join(', ');
+    database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
+  }
+  return ids;
+}
+
+export function purgeItemsByIds(groupId: string, ids: number[]): void {
+  if (ids.length === 0) return;
+  const database = getDatabase();
+  const placeholders = ids.map(() => '?').join(', ');
+  database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
+}
+
+export function getLiveChildCount(groupId: string, folderPath: string): number {
+  const database = getDatabase();
+  const like = folderPath.endsWith('/') ? `${folderPath}%` : `${folderPath}/%`;
+  const row = database.prepare(
+    `SELECT COUNT(*) AS count FROM items WHERE group_id = ? AND deleted_at IS NULL AND (path = ? OR path LIKE ?)`
+  ).get(groupId, folderPath, like) as { count: number };
+  return row.count;
+}
+
+export function getItemsByIds(groupId: string, ids: number[]): Array<{ id: number; type: string; name: string; path: string }> {
+  if (ids.length === 0) return [];
+  const database = getDatabase();
+  const placeholders = ids.map(() => '?').join(', ');
+  return database.prepare(
+    `SELECT id, type, name, path FROM items WHERE group_id = ? AND id IN (${placeholders}) AND deleted_at IS NULL`
+  ).all(groupId, ...ids) as Array<{ id: number; type: string; name: string; path: string }>;
+}
+
+export function getLiveChildIds(groupId: string, folderPath: string): number[] {
+  const database = getDatabase();
+  const like = folderPath.endsWith('/') ? `${folderPath}%` : `${folderPath}/%`;
+  const rows = database.prepare(
+    `SELECT id FROM items WHERE group_id = ? AND deleted_at IS NULL AND (path = ? OR path LIKE ?)`
+  ).all(groupId, folderPath, like) as Array<{ id: number }>;
+  return rows.map(r => r.id);
 }
 
 export function renameItem(groupId: string, id: number, newName: string): void {
@@ -230,6 +294,7 @@ export function rowsToDiskIndex(_groupId: string, rows: Array<any>, indexMessage
   const items: DiskIndex['items'] = { '/': [] };
 
   for (const row of rows) {
+    if (row.deleted_at != null) continue;
     const item = deserializeRow(row);
     if (!items[item.path]) items[item.path] = [];
     items[item.path].push(item);

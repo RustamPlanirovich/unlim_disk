@@ -15,6 +15,7 @@ import {
   rowsToDiskIndex,
   setDiskMeta,
 } from './db';
+import { purgeExpired } from './operations';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const INDEX_CAPTION = JSON.stringify({ type: 'disk-index-db' });
@@ -140,14 +141,30 @@ async function restoreDbFromTelegram(groupId: string): Promise<boolean> {
 
 async function ensureDb(groupId: string): Promise<void> {
   getDb();
-  if (!isDiskDbEmpty()) return;
+  if (!isDiskDbEmpty()) {
+    autoPurgeExpired(groupId);
+    return;
+  }
 
-  if (await restoreDbFromTelegram(groupId)) return;
+  if (await restoreDbFromTelegram(groupId)) {
+    autoPurgeExpired(groupId);
+    return;
+  }
 
   const legacy = readMeta(groupId);
   if (legacy) return;
 
   await rebuildDiskIndex(groupId);
+}
+
+function autoPurgeExpired(groupId: string): void {
+  try {
+    const ids = purgeExpired(groupId);
+    if (ids.length === 0) return;
+    getTelegramClient().then(client =>
+      client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: ids }))
+    ).catch(() => {});
+  } catch {}
 }
 
 export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {

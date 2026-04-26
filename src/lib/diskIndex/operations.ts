@@ -1,5 +1,11 @@
 import type { DiskIndexFileItem, DiskIndexFolderItem } from './types';
-import { addFolderRecord, deleteItems, moveItems as moveItemsDb, renameItem as renameItemDb, upsertItems } from './db';
+import {
+  addFolderRecord, deleteItems, moveItems as moveItemsDb, renameItem as renameItemDb, upsertItems,
+  softDeleteItems, restoreItemsDb, getTrashedItems, purgeExpiredItems, purgeItemsByIds,
+  getLiveChildCount, getLiveChildIds, getItemsByIds,
+} from './db';
+
+export { getItemsByIds };
 import { invalidateDiskIndexCache } from './storage';
 
 export function addItem(groupId: string, item: DiskIndexFileItem): void {
@@ -18,10 +24,44 @@ export function removeItems(groupId: string, ids: number[]): void {
   invalidateDiskIndexCache(groupId);
 }
 
+export function softRemoveItems(groupId: string, ids: number[]): void {
+  softDeleteItems(groupId, ids, Date.now());
+  invalidateDiskIndexCache(groupId);
+}
+
+export function restoreItems(groupId: string, ids: number[]): void {
+  restoreItemsDb(groupId, ids);
+  invalidateDiskIndexCache(groupId);
+}
+
+export function getTrash(groupId: string) {
+  return getTrashedItems(groupId);
+}
+
+export function purgeExpired(groupId: string): number[] {
+  const ids = purgeExpiredItems(groupId);
+  if (ids.length > 0) invalidateDiskIndexCache(groupId);
+  return ids;
+}
+
+export function purgeByIds(groupId: string, ids: number[]): void {
+  purgeItemsByIds(groupId, ids);
+  if (ids.length > 0) invalidateDiskIndexCache(groupId);
+}
+
+export function getFolderChildCount(groupId: string, folderPath: string): number {
+  return getLiveChildCount(groupId, folderPath);
+}
+
+export function getFolderChildIds(groupId: string, folderPath: string): number[] {
+  return getLiveChildIds(groupId, folderPath);
+}
+
 export function renameItem(groupId: string, id: number, newName: string): void {
   renameItemDb(groupId, id, newName);
   invalidateDiskIndexCache(groupId);
 }
+
 export function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): void {
   moveItemsDb(groupId, ids, newPath, newFilename);
   invalidateDiskIndexCache(groupId);

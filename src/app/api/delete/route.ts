@@ -1,27 +1,48 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram/client";
-import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
-import { removeItems } from "@/lib/diskIndex/operations";
+import { softRemoveItems, getFolderChildCount, getFolderChildIds } from "@/lib/diskIndex/operations";
+import { getItemsByIds } from "@/lib/diskIndex/db";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { handleApiError } from "@/lib/api-error";
 
 export async function POST(req: Request) {
   try {
-    const { id, ids } = await req.json();
+    const { id, ids, force } = await req.json();
     const groupId = getActiveGroupId();
-    const idsToDelete = ids || (id ? [id] : []);
+    const idsToDelete: number[] = ids || (id ? [id] : []);
 
     if (!groupId || idsToDelete.length === 0) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
-    const client = await getTelegramClient();
-    await client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: idsToDelete }));
+    const items = getItemsByIds(groupId, idsToDelete);
+    const folders = items.filter(i => i.type === 'folder');
+
+    if (!force && folders.length > 0) {
+      let childCount = 0;
+      for (const folder of folders) {
+        const folderPath = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
+        childCount += getFolderChildCount(groupId, folderPath);
+      }
+      if (childCount > 0) {
+        return NextResponse.json({ error: 'folder_not_empty', childCount }, { status: 400 });
+      }
+    }
+
+    let allIds = [...idsToDelete];
+    if (force && folders.length > 0) {
+      for (const folder of folders) {
+        const folderPath = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
+        const childIds = getFolderChildIds(groupId, folderPath);
+        allIds.push(...childIds);
+      }
+      allIds = [...new Set(allIds)];
+    }
+
+    softRemoveItems(groupId, allIds);
     invalidateMessageCache();
-    removeItems(groupId, idsToDelete);
-    notifyUploadCreated(`Deleted ${idsToDelete.length} item(s)`, '/', 'delete').catch(() => {});
+    notifyUploadCreated(`Moved ${allIds.length} item(s) to trash`, '/', 'delete').catch(() => {});
 
     return NextResponse.json({ success: true });
   } catch (error) {

@@ -224,21 +224,27 @@ export default function Dashboard() {
     }
   };
 
-  const handleDelete = async (item: DriveItem) => {
-    if (!confirm("Вы уверены, что хотите удалить этот элемент?")) return;
+  const handleDelete = async (item: DriveItem, force = false) => {
+    if (!force && !confirm("Вы уверены, что хотите удалить этот элемент?")) return;
     try {
       const idsToDelete = getItemIds(item);
       const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: idsToDelete }),
+        body: JSON.stringify({ ids: idsToDelete, force }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        if (data.error === 'folder_not_empty') {
+          if (confirm(`Папка содержит ${data.childCount} элемент${data.childCount === 1 ? '' : 'ов'}. Удалить всё содержимое?`)) {
+            await handleDelete(item, true);
+          }
+          return;
+        }
         throw new Error(data.error || 'Не удалось удалить');
       }
       setItems((prev) => prev.filter((i) => i.id !== item.id));
-      pushNotice(`"${item.filename || item.name}" удалён`, 'success');
+      pushNotice(`"${item.filename || item.name}" перемещён в корзину`, 'success');
     } catch (e) {
       pushNotice(e instanceof Error ? e.message : 'Не удалось удалить', 'error');
     }
@@ -424,9 +430,9 @@ export default function Dashboard() {
     clearSelection();
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = async (force = false) => {
     const count = selectedIds.size;
-    if (!confirm(`Вы уверены, что хотите удалить ${count} элемент${count > 1 ? 'ов' : ''}?`)) return;
+    if (!force && !confirm(`Вы уверены, что хотите удалить ${count} элемент${count > 1 ? 'ов' : ''}?`)) return;
     try {
       const itemsToDelete = items.filter(i => selectedIds.has(i.id));
       const allIds: number[] = [];
@@ -434,15 +440,21 @@ export default function Dashboard() {
       const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: allIds }),
+        body: JSON.stringify({ ids: allIds, force }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        if (data.error === 'folder_not_empty') {
+          if (confirm(`Выбранные папки содержат ${data.childCount} элемент${data.childCount === 1 ? '' : 'ов'}. Удалить всё содержимое?`)) {
+            await handleBulkDelete(true);
+          }
+          return;
+        }
         throw new Error(data.error || 'Не удалось удалить');
       }
       setItems(prev => prev.filter(i => !selectedIds.has(i.id)));
       clearSelection();
-      pushNotice(`${count} элемент${count === 1 ? '' : 'ов'} удалено`, 'success');
+      pushNotice(`${count} элемент${count === 1 ? '' : 'ов'} перемещено в корзину`, 'success');
     } catch (e) {
       pushNotice(e instanceof Error ? e.message : 'Не удалось удалить некоторые элементы. Попробуйте снова.', 'error');
     }
