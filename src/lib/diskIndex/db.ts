@@ -19,12 +19,19 @@ function getDatabase(): Database.Database {
   db = new Database(DB_FILE);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
   initDb(db);
+  runMigrations(db);
   return db;
 }
 
 function initDb(database: Database.Database): void {
   database.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      name TEXT PRIMARY KEY,
+      applied_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS items (
       id INTEGER PRIMARY KEY,
       group_id TEXT NOT NULL,
@@ -52,6 +59,53 @@ function initDb(database: Database.Database): void {
       updated_at INTEGER
     );
   `);
+}
+
+// ---------------------------------------------------------------------------
+// Migration helpers
+// ---------------------------------------------------------------------------
+
+function hasMigration(database: Database.Database, name: string): boolean {
+  const row = database.prepare('SELECT 1 FROM schema_migrations WHERE name = ?').get(name);
+  return Boolean(row);
+}
+
+function markMigration(database: Database.Database, name: string): void {
+  database.prepare(`
+    INSERT OR REPLACE INTO schema_migrations (name, applied_at)
+    VALUES (?, ?)
+  `).run(name, Date.now());
+}
+
+/**
+ * Idempotent schema migrations for disk.db.
+ * Add new entries here when the schema changes; existing entries are skipped
+ * on subsequent starts (and after a restore from Telegram).
+ */
+function runMigrations(database: Database.Database): void {
+  // Example future migration:
+  // if (!hasMigration(database, 'add-thumbnail-url-v1')) {
+  //   database.exec('ALTER TABLE items ADD COLUMN thumbnail_url TEXT');
+  //   markMigration(database, 'add-thumbnail-url-v1');
+  // }
+  void hasMigration; // keep helpers referenced so TS/linters don't complain
+  void markMigration;
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle
+// ---------------------------------------------------------------------------
+
+/**
+ * Close the live connection and clear the singleton so the next `getDb()` call
+ * opens a fresh connection. Must be called before atomically replacing the DB
+ * file on disk (e.g. during a restore from Telegram).
+ */
+export function closeDb(): void {
+  if (db) {
+    db.close();
+    db = null;
+  }
 }
 
 export function getDb(): Database.Database {

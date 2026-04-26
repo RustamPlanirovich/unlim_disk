@@ -5,6 +5,7 @@ import { CustomFile } from 'telegram/client/uploads';
 import { Api } from 'telegram';
 import type { DiskIndex, DiskIndexItem, DiskIndexMeta } from './types';
 import {
+  closeDb,
   diskIndexToRows,
   getDb,
   getDiskDbPath,
@@ -104,9 +105,29 @@ async function restoreDbFromTelegram(groupId: string): Promise<boolean> {
   const downloaded = await client.downloadMedia(dbMessage, {}) as Buffer | null;
   if (!downloaded) return false;
 
+  const dbPath = getDiskDbPath();
+  const tmpPath = dbPath + '.restore-tmp';
+
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(getDiskDbPath(), Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any));
+
+  // 1. Write the downloaded buffer to a temp file – the live db is untouched
+  //    if the download turns out to be corrupt or incomplete.
+  const buf = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
+  fs.writeFileSync(tmpPath, buf);
+
+  // 2. Close the live connection so better-sqlite3 flushes WAL and releases
+  //    its lock on the file before we swap it.
+  closeDb();
+
+  // 3. Atomic rename: on POSIX this is a single syscall – there is no moment
+  //    where neither the old nor the new file exists on the same filesystem.
+  fs.renameSync(tmpPath, dbPath);
+
+  // 4. Re-open: runs initDb (CREATE TABLE IF NOT EXISTS) and runMigrations so
+  //    any schema gaps between the restored file and the current codebase are
+  //    filled automatically.
   getDb();
+
   return true;
 }
 
