@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
-import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
 import { renameItem } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { loadDiskIndex } from "@/lib/diskIndex/storage";
 
 export async function POST(req: Request) {
   try {
-    const { id, newName, path = '/' } = await req.json();
+    const { id, newName } = await req.json();
     const groupId = getActiveGroupId();
 
     if (!id || !newName) {
@@ -17,31 +17,43 @@ export async function POST(req: Request) {
 
     const client = await getTelegramClient();
 
-    // The metadata JSON replaces the caption completely
-    const newMetadata = JSON.stringify({ filename: newName, path });
+    // For chunked files we need to update all chunk messages
+    const index = await loadDiskIndex(groupId);
+    const allItems = Object.values(index.items).flat();
+    const item = allItems.find(i => i.id === id && i.type === 'file') as any;
 
-    // Telegram allows editing captions of messages
-    await client.invoke(
-      new Api.messages.EditMessage({
+    const idsToUpdate: number[] = item?.isChunked && item?.chunkIds?.length
+      ? item.chunkIds
+      : [id];
+
+    const messages = await client.getMessages(groupId, { ids: idsToUpdate });
+    for (const msg of messages) {
+      let parsed: any = {};
+      try {
+        if (msg.message) parsed = JSON.parse(msg.message);
+      } catch {
+        parsed = {};
+      }
+
+      // Preserve chunk metadata — update originalFilename for chunks, filename for regular
+      if (parsed.uploadId) {
+        parsed.originalFilename = newName;
+      } else {
+        parsed.filename = newName;
+      }
+
+      await client.invoke(new Api.messages.EditMessage({
         peer: groupId,
-        id: id,
-        message: newMetadata, // changing caption
-      })
-    );
+        id: msg.id,
+        message: JSON.stringify(parsed),
+      }));
+    }
 
     invalidateMessageCache();
-
-    try {
-      const index = await loadDiskIndex(groupId);
-      renameItem(index, id, newName);
-      await saveDiskIndex(index, groupId);
-    } catch (e) {
-      console.warn('[rename] Failed to update disk index:', e);
-    }
+    renameItem(groupId, id, newName);
 
     return NextResponse.json({ success: true, newName });
   } catch (error: any) {
-    console.error("Error renaming file:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

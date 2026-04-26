@@ -3,8 +3,14 @@ import { CustomFile } from 'telegram/client/uploads';
 import { addCachedMessages } from '../telegram/messageCache';
 import { getRateLimiter } from './rateLimiter';
 import { getUploadQueue, type QueueItem } from './uploadQueue';
-import { loadDiskIndex, saveDiskIndex } from '../diskIndex/storage';
+import { getActiveGroupId } from '../groups/storage';
 import { addItem } from '../diskIndex/operations';
+import { loadDiskIndex } from '../diskIndex/storage';
+import { logUploadEvent } from './uploadLog';
+import { getBotReceiver } from '../telegram/botReceiver';
+import { createLogger } from '../logger';
+
+const logger = createLogger('UploadWorker');
 
 /**
  * Background worker for processing upload queue
@@ -18,6 +24,26 @@ const POLL_INTERVAL_MS = 500;
 const MAX_RETRIES = 3;
 const MAX_CONCURRENT_UPLOADS = 2;
 const NETWORK_RETRY_DELAYS_MS = [5000, 15000, 30000]; // delays between network retries
+const UPLOAD_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  const timeoutPromise = new Promise<T>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      const error = new Error(`${label} timed out after ${timeoutMs}ms`);
+      (error as Error & { code?: string }).code = 'ETIMEDOUT';
+      reject(error);
+    }, timeoutMs);
+  });
+
+  return Promise.race([
+    promise.finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+    }),
+    timeoutPromise,
+  ]);
+}
 
 class UploadWorker {
   private isRunning = false;
@@ -31,17 +57,21 @@ class UploadWorker {
 
   async start(): Promise<void> {
     if (this.isRunning) {
-      console.log('[UploadWorker] Already running');
+      logger.info('Already running');
       return;
     }
 
     this.isRunning = true;
     this.isShuttingDown = false;
 
-    console.log('[UploadWorker] Started');
+    logger.info('Started');
 
     process.on('SIGTERM', () => this.shutdown());
     process.on('SIGINT', () => this.shutdown());
+
+    getBotReceiver().start().catch(err => {
+      logUploadEvent('error', 'Bot receiver failed to start', { message: err instanceof Error ? err.message : String(err) });
+    });
 
     while (this.isRunning && !this.isShuttingDown) {
       try {
@@ -49,25 +79,27 @@ class UploadWorker {
           await this.processNext();
         }
       } catch (err) {
-        console.error('[UploadWorker] Error in processing loop:', err);
+        const message = err instanceof Error ? err.message : String(err);
+        logger.error('Error in processing loop', { message });
+        logUploadEvent('error', 'Upload worker processing loop error', { message });
       }
 
       await this.sleep(POLL_INTERVAL_MS);
     }
 
-    console.log('[UploadWorker] Stopped');
+    logger.info('Stopped');
   }
 
   pause(): void {
     this.isPaused = true;
-    console.log('[UploadWorker] Paused');
+    logger.info('Paused');
   }
 
   resume(): void {
     this.isPaused = false;
     this.isOffline = false;
     this.networkRetryCount = 0;
-    console.log('[UploadWorker] Resumed');
+    logger.info('Resumed');
   }
 
   private async processNext(): Promise<void> {
@@ -94,7 +126,7 @@ class UploadWorker {
         queue.updateStatus(item.id, 'completed');
         this.networkRetryCount = 0;
         this.isOffline = false;
-        console.log(`[UploadWorker] Completed: ${item.filename}`);
+        logger.info('Completed', { filename: item.filename });
       } catch (err: any) {
         const errorMessage = err.message || String(err);
         const isNetworkError = this.isNetworkError(err);
@@ -103,10 +135,12 @@ class UploadWorker {
           await this.handleNetworkFailure(item, errorMessage, queue);
         } else if (item.retryCount < MAX_RETRIES) {
           queue.updateStatus(item.id, 'pending', errorMessage);
-          console.warn(`[UploadWorker] Failed (will retry): ${item.filename} - ${errorMessage}`);
+          logger.warn('Failed (will retry)', { filename: item.filename, message: errorMessage });
+          logUploadEvent('warn', 'Upload worker retryable failure', { filename: item.filename, path: item.path, message: errorMessage, retryCount: item.retryCount });
         } else {
           queue.updateStatus(item.id, 'failed', errorMessage);
-          console.error(`[UploadWorker] Failed permanently: ${item.filename} - ${errorMessage}`);
+          logger.error('Failed permanently', { filename: item.filename, message: errorMessage });
+          logUploadEvent('error', 'Upload worker permanent failure', { filename: item.filename, path: item.path, message: errorMessage, retryCount: item.retryCount });
         }
       } finally {
         this.activeUploads--;
@@ -138,18 +172,19 @@ class UploadWorker {
 
   private async handleNetworkFailure(item: QueueItem, errorMessage: string, queue: ReturnType<typeof getUploadQueue>): Promise<void> {
     this.networkRetryCount++;
-    console.warn(`[UploadWorker] Network failure #${this.networkRetryCount}: ${item.filename} - ${errorMessage}`);
+        logger.warn(`Network failure #${this.networkRetryCount}`, { filename: item.filename, message: errorMessage });
 
     if (this.networkRetryCount <= NETWORK_RETRY_DELAYS_MS.length) {
       const delay = NETWORK_RETRY_DELAYS_MS[this.networkRetryCount - 1];
-      console.log(`[UploadWorker] Retrying in ${delay / 1000}s (attempt ${this.networkRetryCount}/${NETWORK_RETRY_DELAYS_MS.length})`);
+      logger.info(`Retrying in ${delay / 1000}s`, { attempt: this.networkRetryCount, max: NETWORK_RETRY_DELAYS_MS.length });
       queue.updateStatus(item.id, 'pending', `Network error, retrying... (${this.networkRetryCount}/${NETWORK_RETRY_DELAYS_MS.length})`);
       await this.sleep(delay);
     } else {
       // 3 retries exhausted — defer all pending items
       this.isOffline = true;
       this.isPaused = true;
-      console.error('[UploadWorker] Network unavailable after 3 retries — deferring all pending uploads');
+      logger.error('Network unavailable after 3 retries — deferring all pending uploads');
+      logUploadEvent('warn', 'Upload worker offline and deferred pending uploads', { filename: item.filename, path: item.path, networkRetryCount: this.networkRetryCount });
       queue.updateStatus(item.id, 'deferred', 'Network unavailable');
       queue.deferPending();
     }
@@ -188,11 +223,15 @@ class UploadWorker {
 
     try {
       const client = await getTelegramClient();
-      const sentMessage = await client.sendFile(groupId, {
-        file: customFile,
-        caption: metadataStr,
-        forceDocument: true,
-      });
+      const sentMessage = await withTimeout(
+        client.sendFile(groupId, {
+          file: customFile,
+          caption: metadataStr,
+          forceDocument: true,
+        }),
+        UPLOAD_ATTEMPT_TIMEOUT_MS,
+        'Telegram send'
+      );
 
       if (sentMessage) {
         addCachedMessages([sentMessage as any]);
@@ -201,11 +240,11 @@ class UploadWorker {
         // Chunked files are assembled by the caller after all chunks complete
         if (item.chunkIndex === undefined) {
           try {
-            const index = await loadDiskIndex();
+            const groupId = getActiveGroupId();
             const doc = (sentMessage as any).media?.document;
             const size = parseInt(doc?.size || '0') || item.size;
             const mimeType = doc?.mimeType || item.mimeType;
-            addItem(index, {
+            addItem(groupId, {
               id: (sentMessage as any).id,
               type: 'file',
               filename: item.filename,
@@ -214,9 +253,9 @@ class UploadWorker {
               mimeType,
               date: (sentMessage as any).date,
             });
-            await saveDiskIndex(index);
           } catch (e) {
-            console.warn('[UploadWorker] Failed to update disk index:', e);
+            logger.warn('Failed to update disk index', { filename: item.filename, message: e instanceof Error ? e.message : String(e) });
+            logUploadEvent('warn', 'Upload worker failed to update disk index', { filename: item.filename, path: item.path, message: e instanceof Error ? e.message : String(e) });
           }
         }
       }
@@ -227,10 +266,14 @@ class UploadWorker {
     } catch (err: any) {
       if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
         const waitSeconds = err.seconds || 60;
-        console.warn(`[UploadWorker] FloodWaitError: waiting ${waitSeconds}s`);
+        logger.warn(`FloodWaitError: waiting ${waitSeconds}s`, { filename: item.filename });
+        logUploadEvent('warn', 'Upload worker flood wait', { filename: item.filename, path: item.path, waitSeconds });
         rateLimiter.applyBackoff(waitSeconds);
         await this.sleep(waitSeconds * 1000);
         throw err; // Will retry
+      }
+      if ((err?.code === 'ETIMEDOUT') || (err?.message && err.message.includes('timed out'))) {
+        logUploadEvent('warn', 'Upload worker timeout', { filename: item.filename, path: item.path, message: err.message || String(err) });
       }
       throw err;
     }
@@ -281,7 +324,7 @@ class UploadWorker {
 
       if (tempPath && fs.existsSync(tempPath)) {
         fs.unlinkSync(tempPath);
-        console.log(`[UploadWorker] Cleaned up temp file: ${tempPath}`);
+      logger.info('Cleaned up temp file', { path: tempPath });
       }
 
       // Remove from mapping
@@ -290,12 +333,13 @@ class UploadWorker {
       // If mapping is empty, delete mapping file
       if (Object.keys(mapping).length === 0) {
         fs.unlinkSync(mappingPath);
-        console.log(`[UploadWorker] Cleaned up mapping file: ${mappingPath}`);
+        logger.info('Cleaned up mapping file', { path: mappingPath });
       } else {
         fs.writeFileSync(mappingPath, JSON.stringify(mapping, null, 2));
       }
     } catch (err) {
-      console.warn('[UploadWorker] Failed to cleanup temp file:', err);
+      logger.warn('Failed to cleanup temp file', { filename: item.filename, message: err instanceof Error ? err.message : String(err) });
+      logUploadEvent('warn', 'Upload worker temp cleanup failed', { filename: item.filename, path: item.path, message: err instanceof Error ? err.message : String(err) });
     }
   }
 
@@ -304,7 +348,7 @@ class UploadWorker {
       return;
     }
 
-    console.log('[UploadWorker] Shutting down gracefully...');
+    logger.info('Shutting down gracefully...');
     this.isShuttingDown = true;
 
     // Wait for all active uploads to finish (with timeout)
@@ -321,7 +365,7 @@ class UploadWorker {
 
     // If still have active uploads, mark them as interrupted
     if (this.uploadPromises.size > 0) {
-      console.warn(`[UploadWorker] Shutdown timeout - ${this.uploadPromises.size} uploads may be incomplete`);
+      logger.warn(`Shutdown timeout - ${this.uploadPromises.size} uploads may be incomplete`);
       if (this.currentItem) {
         const queue = getUploadQueue();
         queue.updateStatus(this.currentItem.id, 'pending', 'Interrupted by shutdown');
@@ -333,7 +377,7 @@ class UploadWorker {
     this.activeUploads = 0;
     this.isRunning = false;
 
-    console.log('[UploadWorker] Shutdown complete');
+    logger.info('Shutdown complete');
   }
 
   stop(): void {
@@ -369,6 +413,6 @@ export function getUploadWorker(): UploadWorker {
 if (process.env.NODE_ENV === 'production') {
   const worker = getUploadWorker();
   worker.start().catch(err => {
-    console.error('[UploadWorker] Failed to start:', err);
+    logger.error('Failed to start', { message: err instanceof Error ? err.message : String(err) });
   });
 }

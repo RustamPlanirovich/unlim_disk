@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { UploadProvider } from "@/contexts/UploadContext";
+import { NotificationProvider } from "@/contexts/NotificationContext";
 import UploadPanelOverlay from "@/components/upload/UploadPanelOverlay";
 
 const geistSans = Geist({
@@ -36,12 +37,15 @@ export default function RootLayout({
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
       <body>
         <ThemeProvider>
-          <UploadProvider>
-            {children}
-            <UploadPanelOverlay />
-          </UploadProvider>
+          <NotificationProvider>
+            <UploadProvider>
+              {children}
+              <UploadPanelOverlay />
+            </UploadProvider>
+          </NotificationProvider>
         </ThemeProvider>
       </body>
     </html>
   );
 }
+

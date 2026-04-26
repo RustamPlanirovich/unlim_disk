@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { CustomFile } from "telegram/client/uploads";
 import { addCachedMessages } from "@/lib/telegram/messageCache";
 import { getTelegramClient } from "@/lib/telegram/client";
+import { createLogger } from "@/lib/logger";
+
+const logger = createLogger('create-text');
 import {
   validateFilename,
   validateFileSize,
@@ -9,6 +12,7 @@ import {
   ValidationError,
 } from "@/lib/core/validation";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 
 export async function POST(req: Request) {
   try {
@@ -42,6 +46,7 @@ export async function POST(req: Request) {
 
     if (sentMessage) {
       addCachedMessages([sentMessage as any]);
+      notifyUploadCreated(validatedFilename, validatedPath, 'text-create').catch(() => {});
     }
 
     return NextResponse.json({
@@ -59,7 +64,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
 
-    console.error("Error creating text file:", error);
+    logger.error('Error creating text file', { message: error instanceof Error ? error.message : String(error) });
     const message = error instanceof Error ? error.message : "Unknown error";
     return NextResponse.json({ error: message }, { status: 500 });
   }

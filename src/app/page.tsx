@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback } from "react";
+import { matchesDiskIndexSearch } from "@/lib/search/search";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -51,6 +52,7 @@ import { useBackupStatus } from "@/hooks/useBackupStatus";
 import EpubViewer from "@/components/viewers/EpubViewer";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { useUpload } from "@/contexts/UploadContext";
+import { useNotification } from "@/contexts/NotificationContext";
 import {
   DriveItem,
   BulkMoveContext,
@@ -155,6 +157,8 @@ export default function Dashboard() {
   const [shareFolderUrl, setShareFolderUrl] = useState<string | null>(null);
   const [shareFolderLoading, setShareFolderLoading] = useState(false);
   const [shareFolderCopied, setShareFolderCopied] = useState(false);
+  const [shareFolderError, setShareFolderError] = useState<string | null>(null);
+  const { pushNotice } = useNotification();
 
   // FAB speed dial state
   const [fabOpen, setFabOpen] = useState(false);
@@ -206,6 +210,7 @@ export default function Dashboard() {
     return `${window.location.origin}/api/share/text/${id}`;
   }, []);
 
+
   const shareTextFile = useCallback(async () => {
     if (!savedTextFileId) {
       setTextEditorError('Сначала сохраните файл, чтобы поделиться ссылкой.');
@@ -234,11 +239,19 @@ export default function Dashboard() {
 
     try {
       await navigator.clipboard.writeText(shareUrl);
-      alert('Публичная ссылка скопирована в буфер обмена.');
+      pushNotice('Публичная ссылка скопирована', 'success');
     } catch {
       prompt('Скопируйте публичную ссылку:', shareUrl);
     }
-  }, [getNormalizedTextFilename, getTextShareUrl, savedTextFileId, textForm.content, textForm.filename]);
+  }, [getNormalizedTextFilename, getTextShareUrl, savedTextFileId, textForm.content, textForm.filename, pushNotice]);
+
+  const shareFolderLink = useCallback((item: DriveItem) => {
+    setShareFolderContext(item);
+    setShareFolderTtl('1d');
+    setShareFolderUrl(null);
+    setShareFolderCopied(false);
+    setShareFolderError(null);
+  }, []);
 
   const copyShareLink = useCallback(async () => {
     const shareUrl = getTextShareUrl(savedTextFileId);
@@ -249,23 +262,17 @@ export default function Dashboard() {
 
     try {
       await navigator.clipboard.writeText(shareUrl);
-      alert('Ссылка скопирована.');
+      pushNotice('Ссылка скопирована', 'success');
     } catch {
       prompt('Скопируйте ссылку:', shareUrl);
     }
-  }, [getTextShareUrl, savedTextFileId]);
-
-  const shareFolderLink = useCallback((item: DriveItem) => {
-    setShareFolderContext(item);
-    setShareFolderTtl('1d');
-    setShareFolderUrl(null);
-    setShareFolderCopied(false);
-  }, []);
+  }, [getTextShareUrl, savedTextFileId, pushNotice]);
 
   const generateFolderShareLink = useCallback(async () => {
     if (!shareFolderContext) return;
     setShareFolderLoading(true);
     setShareFolderUrl(null);
+    setShareFolderError(null);
     try {
       const folderPath = shareFolderContext.path === '/' ? `/${shareFolderContext.name}` : `${shareFolderContext.path}/${shareFolderContext.name}`;
       const res = await fetch('/api/share/folder', {
@@ -279,22 +286,21 @@ export default function Dashboard() {
       const url = `${window.location.origin}/api/share/folder/${segments}?token=${data.token}`;
       setShareFolderUrl(url);
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'Ошибка генерации ссылки');
+      const message = e instanceof Error ? e.message : 'Ошибка генерации ссылки';
+      setShareFolderError(message);
+      pushNotice(message, 'error');
     } finally {
       setShareFolderLoading(false);
     }
-  }, [shareFolderContext, shareFolderTtl, selectedGroupId]);
+  }, [shareFolderContext, shareFolderTtl, selectedGroupId, pushNotice]);
 
-  const copyFolderShareUrl = useCallback(async () => {
-    if (!shareFolderUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareFolderUrl);
-      setShareFolderCopied(true);
-      setTimeout(() => setShareFolderCopied(false), 2000);
-    } catch {
-      prompt('Скопируйте ссылку:', shareFolderUrl);
-    }
-  }, [shareFolderUrl]);
+  const openShareFolderModal = useCallback((item: DriveItem) => {
+    setShareFolderContext(item);
+    setShareFolderTtl('1d');
+    setShareFolderUrl(null);
+    setShareFolderCopied(false);
+    setShareFolderError(null);
+  }, []);
 
   // Returns true for any audio MIME type or audio file extension
   const isAudioFile = useCallback((item: DriveItem): boolean => {
@@ -444,7 +450,7 @@ export default function Dashboard() {
         if (data.allPaths) setAllPaths(data.allPaths);
       }
     } catch (e) {
-      console.error("Failed to load files", e);
+      pushNotice('Не удалось загрузить файлы', 'error');
     }
     setLoading(false);
     clearSelection();
@@ -480,6 +486,7 @@ export default function Dashboard() {
       setSavedTextFileId(data.file?.id ?? null);
       setEditingTextFile(data.file ?? editingTextFile);
       await fetchItems(currentPath, '', true);
+      pushNotice('Файл сохранён', 'success');
     } catch (error) {
       setTextEditorError(error instanceof Error ? error.message : 'Не удалось сохранить текстовый файл.');
     } finally {
@@ -490,10 +497,16 @@ export default function Dashboard() {
   useEffect(() => {
     const delayDebounceFn = setTimeout(() => {
       fetchItems(currentPath, searchQuery);
-    }, 300);
+    }, 150);
 
     return () => clearTimeout(delayDebounceFn);
   }, [currentPath, searchQuery, fetchItems]);
+
+  const previewSearchResults = useCallback((query: string) => {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) return;
+    setItems(prev => prev.filter(item => matchesDiskIndexSearch(item as any, normalized)));
+  }, []);
 
   // Ref to current path so the upload worker can detect folder changes without stale closures
   const currentPathRef = useRef(currentPath);
@@ -667,14 +680,19 @@ export default function Dashboard() {
     if (!folderName) return;
 
     try {
-      await fetch("/api/create-folder", {
+      const res = await fetch("/api/create-folder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: folderName, path: currentPath }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Не удалось создать папку');
+      }
       await fetchItems(currentPath, '', true);
+      pushNotice(`Папка "${folderName}" создана`, 'success');
     } catch (e) {
-      console.error("Folder creation failed", e);
+      pushNotice(e instanceof Error ? e.message : 'Не удалось создать папку', 'error');
     }
   };
 
@@ -682,14 +700,19 @@ export default function Dashboard() {
     if (!confirm("Are you sure you want to delete this?")) return;
     try {
       const idsToDelete = getItemIds(item);
-      await fetch("/api/delete", {
+      const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: idsToDelete }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Не удалось удалить');
+      }
       setItems((prev) => prev.filter((i) => i.id !== item.id));
+      pushNotice(`"${item.filename || item.name}" удалён`, 'success');
     } catch (e) {
-      console.error("Delete failed", e);
+      pushNotice(e instanceof Error ? e.message : 'Не удалось удалить', 'error');
     }
   };
 
@@ -714,7 +737,7 @@ export default function Dashboard() {
     }
 
     if (moveContext.type === 'folder' && isFolderNonEmpty(moveContext)) {
-      alert("Невозможно переместить папку, которая содержит файлы или другие папки");
+      pushNotice("Невозможно переместить папку, которая содержит файлы или другие папки", 'error');
       return;
     }
 
@@ -722,16 +745,21 @@ export default function Dashboard() {
 
     try {
       const idsToMove = getItemIds(moveContext);
-      await fetch("/api/move", {
+      const res = await fetch("/api/move", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: idsToMove, filename: currentName, newPath }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Не удалось переместить');
+      }
       const movedItemId = moveContext.id;
       setMoveContext(null);
       setItems(prev => prev.filter(i => i.id !== movedItemId));
+      pushNotice(`"${currentName}" перемещён в ${newPath}`, 'success');
     } catch (e) {
-      console.error("Move failed", e);
+      pushNotice(e instanceof Error ? e.message : 'Не удалось переместить', 'error');
     }
   };
 
@@ -750,19 +778,24 @@ export default function Dashboard() {
     if (!metadataContext) return;
     try {
       const idsToUpdate = getItemIds(metadataContext);
-      await fetch("/api/metadata", {
+      const res = await fetch("/api/metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ 
-          ids: idsToUpdate, 
+        body: JSON.stringify({
+          ids: idsToUpdate,
           path: metadataContext.path,
           ...metaForm
         }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Не удалось сохранить');
+      }
       setMetadataContext(null);
       await fetchItems(currentPath, '', true);
+      pushNotice('Метаданные сохранены', 'success');
     } catch (e) {
-      console.error("Metadata save failed", e);
+      pushNotice(e instanceof Error ? e.message : 'Не удалось сохранить метаданные', 'error');
     }
   };
 
@@ -905,7 +938,7 @@ export default function Dashboard() {
     });
 
     if (hasInvalidMove) {
-      alert("Невозможно переместить папку в саму себя или в подпапку");
+      pushNotice("Невозможно переместить папку в саму себя или в подпапку", 'error');
       return;
     }
 
@@ -920,7 +953,7 @@ export default function Dashboard() {
 
       const nonEmptyFolder = itemsToMove.find(i => i.type === 'folder' && isFolderNonEmpty(i));
       if (nonEmptyFolder) {
-        alert(`Невозможно переместить папку "${nonEmptyFolder.name}", которая содержит файлы или другие папки`);
+        pushNotice(`Невозможно переместить папку "${nonEmptyFolder.name}", которая содержит файлы или другие папки`, 'error');
         return;
       }
 
@@ -939,11 +972,10 @@ export default function Dashboard() {
         });
       }
 
-      // Удаляем перемещенные элементы из текущего списка без перезагрузки
       setItems(prev => prev.filter(i => !ids.includes(i.id)));
+      pushNotice(`${itemsToMove.length} элемент${itemsToMove.length === 1 ? '' : 'ов'} перемещено в ${newPath}`, 'success');
     } catch (e) {
-      console.error("Bulk move failed", e);
-      alert("Не удалось переместить некоторые элементы. Попробуйте снова.");
+      pushNotice('Не удалось переместить некоторые элементы. Попробуйте снова.', 'error');
     }
   };
 
@@ -959,17 +991,21 @@ export default function Dashboard() {
         allIds.push(...getItemIds(item));
       }
 
-      await fetch("/api/delete", {
+      const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids: allIds }),
       });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Не удалось удалить');
+      }
 
       setItems(prev => prev.filter(i => !selectedIds.has(i.id)));
       clearSelection();
+      pushNotice(`${count} элемент${count === 1 ? '' : 'ов'} удалено`, 'success');
     } catch (e) {
-      console.error("Bulk delete failed", e);
-      alert("Не удалось удалить некоторые элементы. Попробуйте снова.");
+      pushNotice(e instanceof Error ? e.message : 'Не удалось удалить некоторые элементы. Попробуйте снова.', 'error');
     }
   };
 
@@ -977,7 +1013,7 @@ export default function Dashboard() {
     const itemsToDownload = items.filter(i => selectedIds.has(i.id) && i.type === 'file');
 
     if (itemsToDownload.length === 0) {
-      alert("Не выбрано файлов для скачивания");
+      pushNotice('Не выбрано файлов для скачивания', 'error');
       return;
     }
 
@@ -1233,7 +1269,7 @@ export default function Dashboard() {
                         </button>
                       )}
                       {item.type === 'folder' && (
-                        <button className={styles.actionBtn} onClick={() => shareFolderLink(item)} title="Share Folder">
+                        <button className={styles.actionBtn} onClick={() => openShareFolderModal(item)} title="Share Folder">
                           <Share2 size={16} />
                         </button>
                       )}
@@ -1646,7 +1682,7 @@ export default function Dashboard() {
                 <select
                   className={styles.inputField}
                   value={shareFolderTtl}
-                  onChange={e => { setShareFolderTtl(e.target.value); setShareFolderUrl(null); }}
+                  onChange={e => { setShareFolderTtl(e.target.value); setShareFolderUrl(null); setShareFolderError(null); }}
                 >
                   <option value="1h">1 час</option>
                   <option value="1d">1 день</option>
@@ -1655,6 +1691,10 @@ export default function Dashboard() {
                   <option value="30d">30 дней</option>
                 </select>
               </div>
+
+              {shareFolderError && (
+                <div className={styles.textEditorError} style={{ marginBottom: '8px' }}>{shareFolderError}</div>
+              )}
 
               {shareFolderUrl && (
                 <div>
@@ -1667,7 +1707,19 @@ export default function Dashboard() {
                       style={{ flex: 1, cursor: 'text' }}
                       onFocus={e => e.target.select()}
                     />
-                    <button className={styles.modalBtn} onClick={copyFolderShareUrl} style={{ whiteSpace: 'nowrap' }}>
+                    <button className={styles.modalBtn} onClick={() => {
+                      if (!shareFolderUrl) return;
+                      navigator.clipboard.writeText(shareFolderUrl)
+                        .then(() => {
+                          setShareFolderCopied(true);
+                          pushNotice('Публичная папка скопирована', 'success');
+                          setTimeout(() => setShareFolderCopied(false), 2000);
+                        })
+                        .catch(() => {
+                          setShareFolderError('Не удалось скопировать ссылку автоматически.');
+                          prompt('Скопируйте ссылку:', shareFolderUrl);
+                        });
+                    }} style={{ whiteSpace: 'nowrap' }}>
                       <Copy size={16} /> {shareFolderCopied ? 'Скопировано!' : 'Копировать'}
                     </button>
                   </div>

@@ -3,15 +3,21 @@ import path from 'path';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { CustomFile } from 'telegram/client/uploads';
 import { Api } from 'telegram';
-import type { DiskIndex, DiskIndexMeta } from './types';
+import type { DiskIndex, DiskIndexItem, DiskIndexMeta } from './types';
+import {
+  diskIndexToRows,
+  getDb,
+  getDiskDbPath,
+  getDiskMeta,
+  isDiskDbEmpty,
+  replaceGroupItems,
+  rowsToDiskIndex,
+  setDiskMeta,
+} from './db';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
-const INDEX_CAPTION = JSON.stringify({ type: 'disk-index' });
-const INDEX_FILENAME = 'disk-index.json';
-
-// Per-group in-memory cache
-const cache = new Map<string, { index: DiskIndex; timestamp: number }>();
-const CACHE_TTL = 60_000;
+const INDEX_CAPTION = JSON.stringify({ type: 'disk-index-db' });
+const INDEX_FILENAME = 'disk.db';
 
 function sanitizeGroupId(groupId: string): string {
   return groupId.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -22,19 +28,17 @@ function metaFile(groupId: string): string {
 }
 
 function readMeta(groupId: string): DiskIndexMeta | null {
-  // Support legacy single-group meta file
   const legacyMeta = path.join(DATA_DIR, 'disk-index-meta.json');
   const file = metaFile(groupId);
   try {
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf-8'));
-    // Migrate legacy meta on first access
     if (fs.existsSync(legacyMeta)) {
       const meta = JSON.parse(fs.readFileSync(legacyMeta, 'utf-8'));
       writeMeta(groupId, meta);
       return meta;
     }
   } catch {}
-  return null;
+  return getDiskMeta(groupId);
 }
 
 function writeMeta(groupId: string, meta: DiskIndexMeta): void {
@@ -43,114 +47,106 @@ function writeMeta(groupId: string, meta: DiskIndexMeta): void {
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), 'utf-8');
   fs.renameSync(tmp, file);
+  setDiskMeta(groupId, meta.indexMessageId);
 }
 
 function emptyIndex(indexMessageId: number): DiskIndex {
   return { version: 1, updatedAt: Date.now(), indexMessageId, items: { '/': [] } };
 }
 
+const diskIndexCache = new Map<string, { index: DiskIndex; updatedAt: number }>();
+const DISK_INDEX_CACHE_TTL_MS = 30_000;
+
 export function invalidateDiskIndexCache(groupId?: string): void {
   if (groupId) {
-    cache.delete(groupId);
-  } else {
-    cache.clear();
+    diskIndexCache.delete(groupId);
+    return;
   }
+  diskIndexCache.clear();
 }
 
 export function setCachedDiskIndex(groupId: string, index: DiskIndex): void {
-  cache.set(groupId, { index, timestamp: Date.now() });
+  diskIndexCache.set(groupId, { index, updatedAt: Date.now() });
 }
 
 export function getCachedDiskIndex(groupId: string): DiskIndex | null {
-  const entry = cache.get(groupId);
-  if (!entry) return null;
-  if (Date.now() - entry.timestamp > CACHE_TTL) {
-    cache.delete(groupId);
+  const cached = diskIndexCache.get(groupId);
+  if (!cached) return null;
+  if (Date.now() - cached.updatedAt > DISK_INDEX_CACHE_TTL_MS) {
+    diskIndexCache.delete(groupId);
     return null;
   }
-  return entry.index;
+  return cached.index;
+}
+
+function rowsToIndex(groupId: string): DiskIndex {
+  getDb();
+  const rows = getDb()
+    .prepare('SELECT * FROM items WHERE group_id = ? ORDER BY path, date, id')
+    .all(groupId);
+  const meta = readMeta(groupId);
+  return rowsToDiskIndex(groupId, rows, meta?.indexMessageId ?? 0);
+}
+
+async function restoreDbFromTelegram(groupId: string): Promise<boolean> {
+  const client = await getTelegramClient();
+  const messages = await client.getMessages(groupId, { limit: 1000 });
+  const dbMessage = (messages as any[]).find(msg => {
+    try {
+      return msg.message && JSON.parse(msg.message)?.type === 'disk-index-db';
+    } catch {
+      return false;
+    }
+  });
+
+  if (!dbMessage?.media) return false;
+
+  const downloaded = await client.downloadMedia(dbMessage, {}) as Buffer | null;
+  if (!downloaded) return false;
+
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(getDiskDbPath(), Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any));
+  getDb();
+  return true;
+}
+
+async function ensureDb(groupId: string): Promise<void> {
+  getDb();
+  if (!isDiskDbEmpty()) return;
+
+  if (await restoreDbFromTelegram(groupId)) return;
+
+  const legacy = readMeta(groupId);
+  if (legacy) return;
+
+  await rebuildDiskIndex(groupId);
 }
 
 export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
+  await ensureDb(groupId);
   const cached = getCachedDiskIndex(groupId);
   if (cached) return cached;
-
-  const meta = readMeta(groupId);
-  if (!meta) return rebuildDiskIndex(groupId);
-
-  const client = await getTelegramClient();
-  const messages = await client.getMessages(groupId, { ids: [meta.indexMessageId] });
-  const msg = messages[0];
-
-  if (!msg || !msg.media) return rebuildDiskIndex(groupId);
-
-  const downloaded = await client.downloadMedia(msg, {}) as Buffer | null;
-  if (!downloaded) return rebuildDiskIndex(groupId);
-  const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
-  const index: DiskIndex = JSON.parse(buffer.toString('utf-8'));
-
-  const totalItems = Object.values(index.items).reduce((sum, arr) => sum + arr.length, 0);
-  if (totalItems === 0) {
-    console.log('[diskIndex] Index is empty, rebuilding from Telegram...');
-    return rebuildDiskIndex(groupId);
+  if (isDiskDbEmpty()) {
+    const empty = emptyIndex(readMeta(groupId)?.indexMessageId ?? 0);
+    setCachedDiskIndex(groupId, empty);
+    return empty;
   }
-
+  const index = rowsToIndex(groupId);
   setCachedDiskIndex(groupId, index);
   return index;
 }
 
-export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<void> {
-  index.updatedAt = Date.now();
-
-  const idsToDelete = [
-    ...(index.indexMessageId ? [index.indexMessageId] : []),
-    ...(index.staleIndexIds ?? []),
-  ];
-  delete index.staleIndexIds;
-
+async function backupDbToTelegram(groupId: string): Promise<void> {
   const client = await getTelegramClient();
-  const jsonBuffer = Buffer.from(JSON.stringify(index), 'utf-8');
-  const customFile = new CustomFile(INDEX_FILENAME, jsonBuffer.length, '', jsonBuffer);
-
-  const fileHandle = await client.uploadFile({
-    file: customFile,
-    workers: 1,
-    maxBufferSize: jsonBuffer.length + 1,
-  });
-
-  if (idsToDelete.length > 0) {
+  const dbBuffer = fs.readFileSync(getDiskDbPath());
+  const customFile = new CustomFile(INDEX_FILENAME, dbBuffer.length, '', dbBuffer);
+  const fileHandle = await client.uploadFile({ file: customFile, workers: 1, maxBufferSize: dbBuffer.length + 1 });
+  const previous = readMeta(groupId);
+  if (previous?.indexMessageId) {
     try {
-      await client.invoke(
-        new Api.channels.DeleteMessages({
-          channel: groupId,
-          id: idsToDelete,
-        })
-      );
+      await client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: [previous.indexMessageId] }));
     } catch {}
   }
-
-  const sent = await client.sendFile(groupId, {
-    file: fileHandle,
-    caption: INDEX_CAPTION,
-    forceDocument: true,
-    attributes: [new Api.DocumentAttributeFilename({ fileName: INDEX_FILENAME })],
-  });
-  index.indexMessageId = (sent as any).id;
-  writeMeta(groupId, { indexMessageId: index.indexMessageId });
-
-  setCachedDiskIndex(groupId, index);
-}
-
-export async function getOrCreateDiskIndex(groupId: string): Promise<DiskIndex> {
-  const client = await getTelegramClient();
-  const jsonBuffer = Buffer.from(JSON.stringify({ version: 1, updatedAt: Date.now(), indexMessageId: 0, items: { '/': [] } }), 'utf-8');
-  const customFile = new CustomFile(INDEX_FILENAME, jsonBuffer.length, '', jsonBuffer);
-
-  const fileHandle = await client.uploadFile({
-    file: customFile,
-    workers: 1,
-    maxBufferSize: jsonBuffer.length + 1,
-  });
 
   const sent = await client.sendFile(groupId, {
     file: fileHandle,
@@ -161,42 +157,39 @@ export async function getOrCreateDiskIndex(groupId: string): Promise<DiskIndex> 
 
   const indexMessageId = (sent as any).id;
   writeMeta(groupId, { indexMessageId });
+}
 
-  const index = emptyIndex(indexMessageId);
+export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<void> {
+  const rows = diskIndexToRows(groupId, index);
+  replaceGroupItems(groupId, rows);
   setCachedDiskIndex(groupId, index);
-  return index;
+  await backupDbToTelegram(groupId);
+}
+
+export async function getOrCreateDiskIndex(groupId: string): Promise<DiskIndex> {
+  await ensureDb(groupId);
+  return loadDiskIndex(groupId);
 }
 
 export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
   const client = await getTelegramClient();
   const fetched = await client.getMessages(groupId, { limit: 1000 });
 
-  console.log(`[rebuildDiskIndex] groupId=${groupId} fetched=${fetched.length} messages`);
-
-  const meta = readMeta(groupId);
-
-  // Collect all disk-index message ids so saveDiskIndex can delete them all
   const existingIndexIds: number[] = [];
   for (const msg of fetched as any[]) {
     try {
       if (msg.message) {
         const parsed = JSON.parse(msg.message);
-        if (parsed?.type === 'disk-index') existingIndexIds.push(msg.id);
+        if (parsed?.type === 'disk-index-db') existingIndexIds.push(msg.id);
       }
     } catch {}
   }
 
-  console.log(`[rebuildDiskIndex] existingIndexIds=${JSON.stringify(existingIndexIds)}`);
-
-  // Use the most recent known index id, or the last found one
-  const knownIndexId = meta?.indexMessageId ?? (existingIndexIds[0] ?? 0);
-  const staleIds = existingIndexIds.filter(id => id !== knownIndexId);
-
+  const knownIndexId = readMeta(groupId)?.indexMessageId ?? (existingIndexIds[0] ?? 0);
   const index: DiskIndex = {
     version: 1,
     updatedAt: Date.now(),
     indexMessageId: knownIndexId,
-    staleIndexIds: staleIds.length > 0 ? staleIds : undefined,
     items: { '/': [] },
   };
 
@@ -214,8 +207,6 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
     } catch {
       metadata.filename = msg.message || 'Unknown';
     }
-
-    if (metadata.type === 'disk-index') continue;
 
     if (!msg.media && metadata.type === 'folder') {
       const bucket = metadata.path || '/';
@@ -291,10 +282,6 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
     index.items[bucket].push(group);
   }
 
-  const totalFound = Object.values(index.items).reduce((sum, arr) => sum + arr.length, 0);
-  console.log(`[rebuildDiskIndex] totalFound=${totalFound} items across paths: ${JSON.stringify(Object.keys(index.items))}`);
-
-  // Reconstruct virtual folder entries from file paths (backup doesn't copy folder messages)
   const allPaths = Object.keys(index.items).filter(p => p !== '/');
   for (const filePath of allPaths) {
     const parts = filePath.split('/').filter(Boolean);
@@ -302,9 +289,7 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
       const parentPath = i === 0 ? '/' : '/' + parts.slice(0, i).join('/');
       const folderName = parts[i];
       if (!index.items[parentPath]) index.items[parentPath] = [];
-      const alreadyExists = index.items[parentPath].some(
-        item => item.type === 'folder' && item.name === folderName
-      );
+      const alreadyExists = index.items[parentPath].some(item => item.type === 'folder' && item.name === folderName);
       if (!alreadyExists) {
         const virtualId = -Math.abs((parentPath + '/' + folderName).split('').reduce((h, c) => (Math.imul(31, h) + c.charCodeAt(0)) | 0, 0)) - 1;
         index.items[parentPath].push({ id: virtualId, type: 'folder', name: folderName, path: parentPath, date: 0 });
@@ -312,6 +297,8 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
     }
   }
 
-  await saveDiskIndex(index, groupId);
+  replaceGroupItems(groupId, Object.values(index.items).flat());
+  setCachedDiskIndex(groupId, index);
+  await backupDbToTelegram(groupId);
   return index;
 }

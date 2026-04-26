@@ -4,6 +4,9 @@ import { Api } from "telegram";
 import { updateCachedMessages } from "@/lib/telegram/messageCache";
 import { validateMetadata, sanitizeMetadata, ValidationError } from "@/lib/core/validation";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { createLogger } from "@/lib/logger";
+
+const logger = createLogger('metadata');
 
 export async function POST(req: Request) {
   try {
@@ -62,7 +65,7 @@ export async function POST(req: Request) {
         // Ignore MESSAGE_NOT_MODIFIED errors (happens when content is the same)
         const errorMessage = editError instanceof Error ? editError.message : String(editError);
         if (errorMessage.includes('MESSAGE_NOT_MODIFIED')) {
-          console.log(`Message ${msg.id} not modified, skipping`);
+          logger.info(`Message ${msg.id} not modified, skipping`);
         } else {
           throw editError;
         }
@@ -79,7 +82,7 @@ export async function POST(req: Request) {
     if (error instanceof ValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
-    console.error("Error updating metadata:", error);
+    logger.error('Error updating metadata', { message: error instanceof Error ? error.message : String(error) });
     const message = error instanceof Error ? error.message : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });
   }

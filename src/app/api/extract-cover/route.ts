@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import JSZip from "jszip";
+import { createLogger } from "@/lib/logger";
+
+const logger = createLogger('extract-cover');
 
 export async function GET(req: Request) {
   try {
@@ -73,7 +76,7 @@ export async function GET(req: Request) {
     return new Response("No cover found", { status: 404 });
 
   } catch (error) {
-    console.error("Cover extraction error:", error);
+    logger.error('Cover extraction error', { message: error instanceof Error ? error.message : String(error) });
     const message = error instanceof Error ? error.message : 'Unknown error';
     return new Response(message, { status: 500 });
   }
@@ -140,7 +143,7 @@ async function extractEpubCover(buffer: Buffer): Promise<{ buffer: Buffer; mimeT
 
     return null;
   } catch (error) {
-    console.error("EPUB cover extraction failed:", error);
+    logger.error('EPUB cover extraction failed', { message: error instanceof Error ? error.message : String(error) });
     return null;
   }
 }

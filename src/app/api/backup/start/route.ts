@@ -1,12 +1,19 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import { logBackupEvent } from '@/lib/backupLogger';
+import { notifyBackupEvent } from '@/lib/backupNotifications';
+import { insertBackupEvent } from '@/lib/backup/eventsDb';
+import { randomUUID } from 'crypto';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
 import { loadDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
 import { addItem } from '@/lib/diskIndex/operations';
+import { createLogger } from '@/lib/logger';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
+
+const logger = createLogger('backup');
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const STATE_FILE = path.join(DATA_DIR, 'backup-state.json');
@@ -70,6 +77,33 @@ async function sleep(ms: number) {
   return new Promise(r => setTimeout(r, ms));
 }
 
+async function copyMessageToTarget(
+  client: any,
+  sourceGroupId: string,
+  targetGroupId: string,
+  msgId: number,
+  caption: string,
+  filename: string,
+): Promise<number> {
+  const messages = await client.getMessages(sourceGroupId, { ids: [msgId] });
+  const msg = messages[0];
+  if (!msg || !msg.media) throw new Error(`Message ${msgId} not found`);
+
+  const downloaded = await client.downloadMedia(msg, {}) as Buffer | null;
+  if (!downloaded) throw new Error(`Download failed for message ${msgId}`);
+  const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
+
+  const customFile = new CustomFile(filename, buffer.length, '', buffer);
+  const fileHandle = await client.uploadFile({ file: customFile, workers: 1, maxBufferSize: buffer.length + 1 });
+  const sent = await client.sendFile(targetGroupId, {
+    file: fileHandle,
+    caption,
+    forceDocument: true,
+    attributes: [new Api.DocumentAttributeFilename({ fileName: filename })],
+  });
+  return (sent as any).id as number;
+}
+
 async function uploadFileToTarget(
   client: any,
   file: DiskIndexFileItem,
@@ -87,6 +121,51 @@ async function uploadFileToTarget(
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     if (isPaused()) return 'paused';
     try {
+      if (file.isChunked && file.chunkIds?.length) {
+        // Copy each chunk to target group, preserving chunk metadata
+        const newChunkIds: number[] = [];
+        const uploadId = `backup-${file.id}-${Date.now()}`;
+
+        for (let i = 0; i < file.chunkIds.length; i++) {
+          const chunkMsgId = file.chunkIds[i];
+          const chunkCaption = JSON.stringify({
+            filename: file.filename,
+            path: file.path,
+            uploadId,
+            chunkIndex: i,
+            totalChunks: file.chunkIds.length,
+            originalSize: file.size,
+            mimeType: file.mimeType,
+          });
+          const newMsgId = await copyMessageToTarget(
+            client, sourceGroupId, targetGroupId,
+            chunkMsgId, chunkCaption, `${file.filename}.part${i}`,
+          );
+          newChunkIds.push(newMsgId);
+          if (i < file.chunkIds.length - 1) await sleep(1000);
+        }
+
+        addItem(targetIndex, {
+          id: newChunkIds[0],
+          type: 'file',
+          filename: file.filename,
+          path: file.path,
+          size: file.size,
+          mimeType: file.mimeType,
+          date: Math.floor(Date.now() / 1000),
+          description: file.description,
+          author: file.author,
+          year: file.year,
+          coverUrl: file.coverUrl,
+          category: file.category,
+          isChunked: true,
+          chunkIds: newChunkIds,
+        });
+        targetKeys.add(key);
+        return 'copied';
+      }
+
+      // Regular (non-chunked) file
       const messages = await client.getMessages(sourceGroupId, { ids: [file.id] });
       const msg = messages[0];
       if (!msg || !msg.media) return { error: `Not found: ${file.filename}` };
@@ -134,7 +213,6 @@ async function uploadFileToTarget(
       return 'copied';
     } catch (err: any) {
       lastErr = err;
-      // Handle FLOOD_WAIT
       if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
         const waitSec = (err.seconds || 30) + 2;
         const state = readState();
@@ -145,7 +223,6 @@ async function uploadFileToTarget(
         await sleep(waitSec * 1000);
         continue;
       }
-      // Network errors — exponential backoff
       const isNetwork = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.message?.includes('network') || err.message?.includes('connect');
       if (isNetwork && attempt < MAX_RETRIES) {
         await sleep(1000 * Math.pow(3, attempt - 1));
@@ -185,6 +262,28 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
   };
   state.status = 'running';
   writeState(state);
+  const lifecycleEventId = randomUUID();
+  const lifecycleEventType = isResume ? 'backup_resumed' : 'backup_started';
+  const lifecyclePayload = {
+    sourceGroupId,
+    targetGroupIds,
+    status: state.status,
+    lastProcessedIndex: state.lastProcessedIndex,
+  };
+
+  logBackupEvent('info', lifecycleEventType, lifecyclePayload);
+  insertBackupEvent({
+    id: lifecycleEventId,
+    groupId: sourceGroupId,
+    eventType: lifecycleEventType,
+    timestamp: Date.now(),
+    payload: lifecyclePayload,
+  });
+  notifyBackupEvent(isResume ? 'resumed' : 'started', {
+    sourceGroupId,
+    targetGroupIds,
+    status: state.status,
+  }).catch(() => {});
 
   try {
     const client = await getTelegramClient();
@@ -193,7 +292,7 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
     const allSourceFiles: DiskIndexFileItem[] = [];
     for (const items of Object.values(sourceIndex.items)) {
       for (const item of items) {
-        if (item.type === 'file' && !item.isChunked) allSourceFiles.push(item);
+        if (item.type === 'file') allSourceFiles.push(item);
       }
     }
 
@@ -223,6 +322,27 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
         state.status = 'paused';
         state.lastProcessedIndex = i;
         writeState(state);
+        const payload = {
+          sourceGroupId,
+          targetGroupIds,
+          status: state.status,
+          currentFile: state.currentFile,
+          lastProcessedIndex: state.lastProcessedIndex,
+        };
+        logBackupEvent('warn', 'backup_paused', payload);
+        insertBackupEvent({
+          id: randomUUID(),
+          groupId: sourceGroupId,
+          eventType: 'backup_paused',
+          timestamp: Date.now(),
+          payload,
+        });
+        notifyBackupEvent('paused', {
+          sourceGroupId,
+          targetGroupIds,
+          status: state.status,
+          currentFile: state.currentFile,
+        }).catch(() => {});
         return;
       }
 
@@ -279,12 +399,56 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
     state.status = 'completed';
     state.currentFile = '';
     writeState(state);
+    const completedPayload = {
+      sourceGroupId,
+      targetGroupIds,
+      status: state.status,
+      copied: state.copied,
+      skipped: state.skipped,
+      failed: state.failed,
+    };
+    logBackupEvent('info', 'backup_completed', completedPayload);
+    insertBackupEvent({
+      id: randomUUID(),
+      groupId: sourceGroupId,
+      eventType: 'backup_completed',
+      timestamp: Date.now(),
+      payload: completedPayload,
+    });
+    notifyBackupEvent('completed', {
+      sourceGroupId,
+      targetGroupIds,
+      status: state.status,
+      copied: state.copied,
+      skipped: state.skipped,
+      failed: state.failed,
+    }).catch(() => {});
   } catch (err: any) {
     // Check if it's a network interruption
     const isNetwork = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.message?.includes('network');
     state.status = isNetwork ? 'interrupted' : 'failed';
     state.errors.push(err.message);
     writeState(state);
+    const failedPayload = {
+      sourceGroupId,
+      targetGroupIds,
+      status: state.status,
+      error: err.message,
+    };
+    logBackupEvent('error', isNetwork ? 'backup_interrupted' : 'backup_failed', failedPayload);
+    insertBackupEvent({
+      id: randomUUID(),
+      groupId: sourceGroupId,
+      eventType: isNetwork ? 'backup_interrupted' : 'backup_failed',
+      timestamp: Date.now(),
+      payload: failedPayload,
+    });
+    notifyBackupEvent(isNetwork ? 'interrupted' : 'failed', {
+      sourceGroupId,
+      targetGroupIds,
+      status: state.status,
+      error: err.message,
+    }).catch(() => {});
   }
 }
 
@@ -306,7 +470,7 @@ export async function POST(req: Request) {
     if (existing && (existing.status === 'paused' || existing.status === 'interrupted')) {
       if (existing.sourceGroupId === sourceGroupId &&
           JSON.stringify(existing.targetGroupIds.sort()) === JSON.stringify([...targetGroupIds].sort())) {
-        runBackup(sourceGroupId, targetGroupIds, existing.lastProcessedIndex).catch(console.error);
+    runBackup(sourceGroupId, targetGroupIds, existing.lastProcessedIndex).catch(err => logger.error('runBackup failed', { message: err?.message }));
         return NextResponse.json({ ok: true, resumed: true });
       }
     }
@@ -315,7 +479,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Backup already in progress' }, { status: 409 });
     }
 
-    runBackup(sourceGroupId, targetGroupIds, 0).catch(console.error);
+    runBackup(sourceGroupId, targetGroupIds, 0).catch(err => logger.error('runBackup failed', { message: err?.message }));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });

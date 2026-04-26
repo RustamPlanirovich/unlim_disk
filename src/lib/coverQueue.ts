@@ -71,7 +71,7 @@ export function renderPdfCover(url: string, signal?: AbortSignal): Promise<HTMLC
       canvas.height = viewport.height;
       canvas.width = viewport.width;
       const ctx = canvas.getContext('2d')!;
-      await page.render({ canvasContext: ctx, viewport }).promise;
+      await page.render({ canvas: canvas, canvasContext: ctx, viewport }).promise;
       return canvas;
     } catch (e) {
       if (signal?.aborted) pdfCache.delete(url);

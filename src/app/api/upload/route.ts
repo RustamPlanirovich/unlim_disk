@@ -6,14 +6,55 @@ import { CustomFile } from "telegram/client/uploads";
 import { Api } from "telegram";
 import { addCachedMessages } from "@/lib/telegram/messageCache";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
-import { loadDiskIndex, saveDiskIndex } from "@/lib/diskIndex/storage";
 import { addItem } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { logUploadEvent } from "@/lib/upload/uploadLog";
+import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
+import {
+  getSession,
+  upsertSession,
+  recordChunk,
+  pruneOldSessions,
+} from "@/lib/upload/chunkSessions";
 
 const STATE_FILE = path.join(process.cwd(), "data", "backup-state.json");
+const MAX_RETRIES = 4;
+const RETRY_DELAYS_MS = [3000, 10000, 30000, 60000];
+const UPLOAD_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;
 
-const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 2000;
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  const timeoutPromise = new Promise<T>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      const error = new Error(`${label} timed out after ${timeoutMs}ms`);
+      (error as Error & { code?: string }).code = 'ETIMEDOUT';
+      reject(error);
+    }, timeoutMs);
+  });
+
+  return Promise.race([
+    promise.finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+    }),
+    timeoutPromise,
+  ]);
+}
+
+function isRetryableUploadError(err: any): boolean {
+  const message = (err?.message || String(err)).toLowerCase();
+  const retryableCodes = ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EPIPE'];
+  return (
+    message.includes('timed out') ||
+    message.includes('econnreset') ||
+    message.includes('econnrefused') ||
+    message.includes('enotfound') ||
+    message.includes('epipe') ||
+    message.includes('network error') ||
+    message.includes('fetch failed') ||
+    retryableCodes.includes(err?.code)
+  );
+}
 
 async function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -21,138 +62,225 @@ async function sleep(ms: number) {
 
 export async function POST(req: Request) {
   try {
-    // Block uploads during backup
+    const formData = await req.formData();
+    const file = formData.get('file') as File;
+    const uploadPath = formData.get('path') as string || '/';
+    const groupId = (formData.get('groupId') as string) || getActiveGroupId();
+
     if (fs.existsSync(STATE_FILE)) {
       try {
         const state = JSON.parse(fs.readFileSync(STATE_FILE, "utf-8"));
         if (state.status === "running") {
+          logUploadEvent('warn', 'Upload blocked because backup is running', { path: uploadPath, groupId });
           return NextResponse.json({ error: "Backup in progress — uploads are disabled" }, { status: 503 });
         }
       } catch {}
     }
 
-    const formData = await req.formData();
-    const file = formData.get('file') as File;
-    const path = formData.get('path') as string || '/';
-    const groupId = (formData.get('groupId') as string) || getActiveGroupId();
-
     if (!file || !groupId) {
+      logUploadEvent('error', 'Missing file or group ID for upload', { hasFile: Boolean(file), hasGroupId: Boolean(groupId), path: uploadPath });
       return NextResponse.json({ error: "No file or group ID provided" }, { status: 400 });
     }
 
     const chunkMetadataStr = formData.get('chunkMetadata') as string | null;
-
-    // Extract folder path and filename from file.name (handles drag-and-drop folders)
-    let finalPath = path;
+    let finalPath = uploadPath;
     let finalFilename = file.name;
 
     if (file.name.includes('/')) {
       const parts = file.name.split('/');
       finalFilename = parts.pop() || file.name;
       const folderPath = parts.join('/');
-      finalPath = path === '/' ? `/${folderPath}` : `${path}/${folderPath}`;
+      finalPath = uploadPath === '/' ? `/${folderPath}` : `${uploadPath}/${folderPath}`;
     }
 
-    // Prepare metadata
-    let metadataStr = "";
+    // --- Chunked upload path ---
     if (chunkMetadataStr) {
       const chunkMeta = JSON.parse(chunkMetadataStr);
-      chunkMeta.filename = finalFilename;
-      chunkMeta.path = finalPath;
-      metadataStr = JSON.stringify(chunkMeta);
-    } else {
-      metadataStr = JSON.stringify({ filename: finalFilename, path: finalPath });
-    }
-    
-    const buffer = Buffer.from(await file.arrayBuffer());
+      const { uploadId, chunkIndex, totalChunks, originalSize, mimeType: chunkMimeType } = chunkMeta;
+      const realFilename: string = chunkMeta.filename || finalFilename;
+      const realPath: string = chunkMeta.path || finalPath;
 
-    // Guard against empty buffers — Telegram's CustomFile requires data
+      if (!uploadId || chunkIndex === undefined || !totalChunks) {
+        return NextResponse.json({ error: "Invalid chunkMetadata" }, { status: 400 });
+      }
+
+      // Idempotency: if this chunk was already uploaded, return its message id
+      let session = getSession(uploadId);
+      if (session?.chunkMessageIds[chunkIndex] !== undefined) {
+        return NextResponse.json({
+          success: true,
+          chunkIndex,
+          messageId: session.chunkMessageIds[chunkIndex],
+          receivedChunks: Object.keys(session.chunkMessageIds).length,
+          totalChunks,
+        });
+      }
+
+      // Create session on first chunk
+      if (!session) {
+        pruneOldSessions();
+        session = {
+          uploadId,
+          filename: realFilename,
+          path: realPath,
+          mimeType: chunkMimeType || 'application/octet-stream',
+          originalSize: originalSize || 0,
+          totalChunks,
+          chunkMessageIds: {},
+          status: 'uploading',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        upsertSession(session);
+      }
+
+      const buffer = Buffer.from(await file.arrayBuffer());
+      if (buffer.length === 0) {
+        logUploadEvent('error', 'Rejected empty chunk', { filename: realFilename, path: realPath, chunkIndex });
+        return NextResponse.json({ error: "Chunk is empty (0 bytes)" }, { status: 400 });
+      }
+
+      const metadataStr = JSON.stringify({
+        filename: realFilename,
+        path: realPath,
+        uploadId,
+        chunkIndex,
+        totalChunks,
+        originalSize: originalSize || 0,
+        mimeType: chunkMimeType || 'application/octet-stream',
+      });
+
+      const customFile = new CustomFile(file.name, buffer.length, "", buffer);
+      const rateLimiter = getRateLimiter();
+      await rateLimiter.waitForToken(buffer.length / (1024 * 1024));
+
+      let lastError: any;
+      for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        try {
+          const client = await getTelegramClient();
+          const fileHandle = await withTimeout(
+            client.uploadFile({ file: customFile, workers: 1, maxBufferSize: buffer.length + 1 }),
+            UPLOAD_ATTEMPT_TIMEOUT_MS,
+            'File upload'
+          );
+          const sentMessage = await withTimeout(
+            client.sendFile(groupId, {
+              file: fileHandle,
+              caption: metadataStr,
+              forceDocument: true,
+              attributes: [new Api.DocumentAttributeFilename({ fileName: realFilename })],
+            }),
+            UPLOAD_ATTEMPT_TIMEOUT_MS,
+            'Telegram send'
+          );
+
+          if (sentMessage) {
+            addCachedMessages([sentMessage as any]);
+            const msgId = (sentMessage as any).id as number;
+            const updated = recordChunk(uploadId, chunkIndex, msgId);
+            const receivedChunks = updated ? Object.keys(updated.chunkMessageIds).length : chunkIndex + 1;
+            return NextResponse.json({ success: true, chunkIndex, messageId: msgId, receivedChunks, totalChunks });
+          }
+
+          return NextResponse.json({ error: 'No message returned' }, { status: 500 });
+        } catch (err: any) {
+          lastError = err;
+          logUploadEvent('error', 'Chunk upload attempt failed', {
+            filename: realFilename, path: realPath, chunkIndex, attempt,
+            message: err instanceof Error ? err.message : String(err),
+          });
+          if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
+            const waitSeconds = err.seconds || 60;
+            rateLimiter.applyBackoff(waitSeconds);
+            await sleep(waitSeconds * 1000);
+            continue;
+          }
+          if (attempt < MAX_RETRIES) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 60000);
+        }
+      }
+
+      logUploadEvent('error', 'Chunk upload failed permanently', {
+        filename: realFilename, path: realPath, chunkIndex,
+        message: lastError?.message || String(lastError),
+      });
+      return NextResponse.json({ error: lastError?.message || 'Chunk upload failed' }, { status: 500 });
+    }
+
+    // --- Regular (non-chunked) upload path ---
+    let metadataStr = JSON.stringify({ filename: finalFilename, path: finalPath });
+
+    const buffer = Buffer.from(await file.arrayBuffer());
     if (buffer.length === 0) {
-      console.warn(`Skipping empty file: ${file.name}`);
+      logUploadEvent('error', 'Rejected empty upload', { filename: finalFilename, path: finalPath });
       return NextResponse.json({ error: "File is empty (0 bytes)" }, { status: 400 });
     }
 
     const customFile = new CustomFile(file.name, buffer.length, "", buffer);
-
-    // Apply rate limiting before upload
     const rateLimiter = getRateLimiter();
-    const fileSizeMB = buffer.length / (1024 * 1024);
-    await rateLimiter.waitForToken(fileSizeMB);
+    await rateLimiter.waitForToken(buffer.length / (1024 * 1024));
 
-    // Retry loop for transient Telegram errors (disconnections during bulk transfers)
     let lastError: any;
-    let sentMessage: any = null;
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
       try {
         const client = await getTelegramClient();
-        // Upload with an explicit large maxBufferSize so the library uses our
-        // in-memory buffer instead of trying to read from CustomFile.path (which is "").
-        const fileHandle = await client.uploadFile({
-          file: customFile,
-          workers: 1,
-          maxBufferSize: buffer.length + 1,
-        });
-        sentMessage = await client.sendFile(groupId, {
-          file: fileHandle,
-          caption: metadataStr,
-          forceDocument: true,
-          attributes: [
-            new Api.DocumentAttributeFilename({ fileName: finalFilename }),
-          ],
-        });
+        const fileHandle = await withTimeout(
+          client.uploadFile({ file: customFile, workers: 1, maxBufferSize: buffer.length + 1 }),
+          UPLOAD_ATTEMPT_TIMEOUT_MS,
+          'File upload'
+        );
+        const sentMessage = await withTimeout(
+          client.sendFile(groupId, {
+            file: fileHandle,
+            caption: metadataStr,
+            forceDocument: true,
+            attributes: [new Api.DocumentAttributeFilename({ fileName: finalFilename })],
+          }),
+          UPLOAD_ATTEMPT_TIMEOUT_MS,
+          'Telegram send'
+        );
 
-        // Add the new message to cache instead of invalidating
         if (sentMessage) {
-          addCachedMessages([sentMessage]);
-
-          // Update disk index
-          if (!chunkMetadataStr) {
-            try {
-              const index = await loadDiskIndex(groupId);
-              const doc = (sentMessage as any).media?.document;
-              const size = parseInt(doc?.size || '0');
-              const mimeType = doc?.mimeType || 'application/octet-stream';
-              addItem(index, {
-                id: (sentMessage as any).id,
-                type: 'file',
-                filename: finalFilename,
-                path: finalPath,
-                size,
-                mimeType,
-                date: (sentMessage as any).date,
-              });
-              await saveDiskIndex(index, groupId);
-            } catch (e) {
-              console.warn('[upload] Failed to update disk index:', e);
-            }
-          }
+          addCachedMessages([sentMessage as any]);
+          notifyUploadCreated(finalFilename, finalPath, 'upload').catch(() => {});
+          const doc = (sentMessage as any).media?.document;
+          const size = parseInt(doc?.size || '0');
+          const mimeType = doc?.mimeType || 'application/octet-stream';
+          addItem(groupId, {
+            id: (sentMessage as any).id,
+            type: 'file',
+            filename: finalFilename,
+            path: finalPath,
+            size,
+            mimeType,
+            date: (sentMessage as any).date,
+          });
         }
 
         return NextResponse.json({ success: true });
       } catch (err: any) {
         lastError = err;
-
-        // Handle FloodWaitError from Telegram
+        logUploadEvent('error', 'Upload attempt failed', {
+          filename: finalFilename, path: finalPath, attempt,
+          message: err instanceof Error ? err.message : String(err),
+        });
         if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
           const waitSeconds = err.seconds || 60;
-          console.warn(`[Upload] FloodWaitError: waiting ${waitSeconds}s before retry`);
+          logUploadEvent('warn', 'Upload flood wait', { filename: finalFilename, path: finalPath, attempt, waitSeconds });
           rateLimiter.applyBackoff(waitSeconds);
           await sleep(waitSeconds * 1000);
-          // Retry immediately after waiting
           continue;
         }
-
-        console.warn(`Upload attempt ${attempt}/${MAX_RETRIES} failed for "${file.name}": ${err.message}`);
-        if (attempt < MAX_RETRIES) {
-          await sleep(RETRY_DELAY_MS * attempt);
-        }
+        if (attempt < MAX_RETRIES) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? 60000);
       }
     }
 
-    console.error("Error uploading file after retries:", lastError);
-    return NextResponse.json({ error: lastError.message }, { status: 500 });
+    logUploadEvent('error', 'Upload failed permanently', {
+      filename: finalFilename, path: finalPath,
+      message: lastError?.message || String(lastError),
+    });
+    return NextResponse.json({ error: lastError?.message || 'Upload failed' }, { status: 500 });
   } catch (error: any) {
-    console.error("Error uploading file:", error);
+    logUploadEvent('error', 'Upload route crashed', { message: error?.message || String(error) });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Shield, Play, CheckCircle2, XCircle, Loader2, AlertCircle, Plus, Trash2, Edit2, Check, X, Pause, RotateCcw, ChevronDown, ChevronUp, Menu } from "lucide-react";
+import { Shield, Play, CheckCircle2, XCircle, Loader2, AlertCircle, Plus, Trash2, Edit2, Check, X, Pause, RotateCcw, ChevronDown, ChevronUp, Menu, RefreshCw, Activity, FileText } from "lucide-react";
 import styles from "./page.module.css";
 import type { GroupConfig, GroupsConfig } from "@/lib/groups/types";
 import Sidebar from "@/components/Sidebar";
@@ -9,6 +9,13 @@ import Sidebar from "@/components/Sidebar";
 interface SkippedFile { filename: string; path: string; reason: string; }
 interface FailedFile { filename: string; path: string; reason: string; }
 interface TargetProgress { groupId: string; copied: number; skipped: number; failed: number; status: string; }
+
+interface HealthStatus {
+  healthy: boolean;
+  botReceiver: { enabled: boolean; configured: boolean; offset: number | null; stateFileExists: boolean };
+  notifications: { configured: boolean; botTokenPresent: boolean; chatIdPresent: boolean };
+  checkedAt: string;
+}
 
 interface BackupState {
   status: "idle" | "running" | "paused" | "interrupted" | "completed" | "failed";
@@ -35,9 +42,21 @@ export default function BackupPage() {
   const [targetIds, setTargetIds] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
   const [pausing, setPausing] = useState(false);
+  const [rebuildingIndex, setRebuildingIndex] = useState(false);
+  const [recoveryStep, setRecoveryStep] = useState<1 | 2 | 3>(1);
+  const [recoveryMessage, setRecoveryMessage] = useState("");
   const [error, setError] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+
+  // Upload logs
+  interface LogEntry { ts: string; level: string; message: string; meta?: Record<string, unknown> }
+  const [logEntries, setLogEntries] = useState<LogEntry[]>([]);
+  const [logLevel, setLogLevel] = useState("");
+  const [logLoading, setLogLoading] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
 
   // Modals
   const [skippedModalOpen, setSkippedModalOpen] = useState(false);
@@ -52,6 +71,33 @@ export default function BackupPage() {
   const [editName, setEditName] = useState("");
   const [editRole, setEditRole] = useState<GroupConfig["role"]>("secondary");
   const [saving, setSaving] = useState(false);
+
+  const fetchLogs = async (level = logLevel) => {
+    setLogLoading(true);
+    try {
+      const url = level ? `/api/upload-log?level=${level}` : "/api/upload-log";
+      const res = await fetch(url);
+      const data = await res.json();
+      setLogEntries(data.entries || []);
+    } catch {
+      setLogEntries([]);
+    } finally {
+      setLogLoading(false);
+    }
+  };
+
+  const fetchHealth = async () => {
+    setHealthLoading(true);
+    try {
+      const res = await fetch("/api/health");
+      const data: HealthStatus = await res.json();
+      setHealth(data);
+    } catch {
+      setHealth(null);
+    } finally {
+      setHealthLoading(false);
+    }
+  };
 
   const fetchGroups = async () => {
     const res = await fetch("/api/groups");
@@ -68,6 +114,7 @@ export default function BackupPage() {
   useEffect(() => {
     fetchGroups();
     fetchStatus();
+    fetchHealth();
   }, []);
 
   useEffect(() => {
@@ -141,6 +188,25 @@ export default function BackupPage() {
     finally { setStarting(false); }
   };
 
+  const rebuildIndex = async () => {
+    setError('');
+    setRecoveryMessage('');
+    setRebuildingIndex(true);
+    try {
+      const res = await fetch('/api/disk-index?action=rebuild', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to rebuild index');
+      setRecoveryMessage(`Index rebuilt successfully (${data.buckets ?? 0} buckets).`);
+      setRecoveryStep(3);
+      await Promise.all([fetchStatus(), fetchGroups()]);
+    } catch (e: any) {
+      setError(e.message);
+      setRecoveryStep(2);
+    } finally {
+      setRebuildingIndex(false);
+    }
+  };
+
   const pauseBackup = async () => {
     setPausing(true);
     try {
@@ -183,13 +249,116 @@ export default function BackupPage() {
         </div>
 
         <div className={styles.content}>
+          {/* System Health */}
+          <section className={styles.section}>
+            <div className={styles.sectionHeader}>
+              <h2><Activity size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />System Health</h2>
+              <button className={styles.healthRefreshBtn} onClick={fetchHealth} disabled={healthLoading} title="Refresh">
+                {healthLoading ? <Loader2 size={16} className={styles.spin} /> : <RefreshCw size={16} />}
+              </button>
+            </div>
+
+            {health ? (
+              <div className={styles.healthGrid}>
+                <div className={styles.healthCard}>
+                  <div className={styles.healthCardTitle}>Bot Receiver</div>
+                  <div className={styles.healthRow}>
+                    <span>Enabled</span>
+                    <span className={`${styles.statusDot} ${health.botReceiver.enabled ? styles.statusDotOk : styles.statusDotWarn}`} />
+                  </div>
+                  <div className={styles.healthRow}>
+                    <span>Token configured</span>
+                    <span className={`${styles.statusDot} ${health.botReceiver.configured ? styles.statusDotOk : styles.statusDotErr}`} />
+                  </div>
+                  <div className={styles.healthRow}>
+                    <span>State file</span>
+                    <span className={`${styles.statusDot} ${health.botReceiver.stateFileExists ? styles.statusDotOk : styles.statusDotWarn}`} />
+                  </div>
+                  {health.botReceiver.offset !== null && (
+                    <div className={styles.healthRow}>
+                      <span>Last offset</span>
+                      <span>{health.botReceiver.offset}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className={styles.healthCard}>
+                  <div className={styles.healthCardTitle}>Notifications</div>
+                  <div className={styles.healthRow}>
+                    <span>Bot token</span>
+                    <span className={`${styles.statusDot} ${health.notifications.botTokenPresent ? styles.statusDotOk : styles.statusDotErr}`} />
+                  </div>
+                  <div className={styles.healthRow}>
+                    <span>Notify chat ID</span>
+                    <span className={`${styles.statusDot} ${health.notifications.chatIdPresent ? styles.statusDotOk : styles.statusDotErr}`} />
+                  </div>
+                  <div className={styles.healthRow}>
+                    <span>Pipeline ready</span>
+                    <span className={`${styles.statusDot} ${health.notifications.configured ? styles.statusDotOk : styles.statusDotErr}`} />
+                  </div>
+                  <div className={styles.healthRow}>
+                    <span>Checked at</span>
+                    <span>{new Date(health.checkedAt).toLocaleTimeString()}</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className={styles.empty}>
+                {healthLoading ? <Loader2 size={16} className={styles.spin} /> : 'Could not load health status.'}
+              </div>
+            )}
+          </section>
+
           {/* Groups Management */}
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
+              <h2>Recovery Wizard</h2>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className={styles.btnSecondary} onClick={() => setRecoveryStep(1)}>
+                  Step {recoveryStep} of 3
+                </button>
+                <button className={styles.addBtn} onClick={rebuildIndex} disabled={rebuildingIndex}>
+                  {rebuildingIndex ? <Loader2 size={16} className={styles.spin} /> : <RotateCcw size={16} />} Rebuild Index
+                </button>
+              </div>
+            </div>
+
+            <div className={styles.recoveryWizard}>
+              <div className={`${styles.recoveryStep} ${recoveryStep >= 1 ? styles.recoveryStepActive : ''}`}>
+                <div className={styles.recoveryStepBadge}>1</div>
+                <div>
+                  <h3>Check groups</h3>
+                  <p>Make sure an active source group is set and at least one backup target exists.</p>
+                </div>
+              </div>
+              <div className={`${styles.recoveryStep} ${recoveryStep >= 2 ? styles.recoveryStepActive : ''}`}>
+                <div className={styles.recoveryStepBadge}>2</div>
+                <div>
+                  <h3>Rebuild index</h3>
+                  <p>Scan Telegram history and reconstruct the SQLite index from messages.</p>
+                </div>
+              </div>
+              <div className={`${styles.recoveryStep} ${recoveryStep >= 3 ? styles.recoveryStepActive : ''}`}>
+                <div className={styles.recoveryStepBadge}>3</div>
+                <div>
+                  <h3>Verify</h3>
+                  <p>Confirm the index is available again and backup status is healthy.</p>
+                </div>
+              </div>
+            </div>
+
+            {recoveryMessage && <div className={styles.recoveryInfo}>{recoveryMessage}</div>}
+            {error && <div className={styles.errorBox}><AlertCircle size={16} /> {error}</div>}
+          </section>
+
+          <section className={styles.section}>
+            <div className={styles.sectionHeader}>
               <h2>Groups</h2>
-              <button className={styles.addBtn} onClick={() => setShowAddGroup(v => !v)}>
-                <Plus size={16} /> Add Group
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className={styles.addBtn} onClick={() => setShowAddGroup(v => !v)}>
+                  <Plus size={16} /> Add Group
+                </button>
+              </div>
             </div>
 
             {showAddGroup && (
@@ -350,6 +519,45 @@ export default function BackupPage() {
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+          </section>
+          {/* Upload Logs */}
+          <section className={styles.section}>
+            <div className={styles.sectionHeader}>
+              <h2><FileText size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />Upload Logs</h2>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <select
+                  className={styles.selectInline}
+                  value={logLevel}
+                  onChange={e => { setLogLevel(e.target.value); if (logOpen) fetchLogs(e.target.value); }}
+                >
+                  <option value="">All levels</option>
+                  <option value="error">Error</option>
+                  <option value="warn">Warn</option>
+                  <option value="info">Info</option>
+                </select>
+                <button className={styles.healthRefreshBtn} onClick={() => fetchLogs(logLevel)} disabled={logLoading} title="Refresh">
+                  {logLoading ? <Loader2 size={16} className={styles.spin} /> : <RefreshCw size={16} />}
+                </button>
+                <button className={styles.addBtn} onClick={() => { if (!logOpen) fetchLogs(logLevel); setLogOpen(v => !v); }}>
+                  {logOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />} {logOpen ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+
+            {logOpen && (
+              <div className={styles.logList}>
+                {logLoading && <div className={styles.empty}><Loader2 size={14} className={styles.spin} /> Loading…</div>}
+                {!logLoading && logEntries.length === 0 && <div className={styles.empty}>No log entries.</div>}
+                {!logLoading && logEntries.map((e, i) => (
+                  <div key={i} className={`${styles.logRow} ${styles[`logLevel_${e.level}`] ?? ''}`}>
+                    <span className={styles.logTs}>{new Date(e.ts).toLocaleString()}</span>
+                    <span className={`${styles.logBadge} ${styles[`logBadge_${e.level}`] ?? ''}`}>{e.level}</span>
+                    <span className={styles.logMsg}>{e.message}</span>
+                    {e.meta && <span className={styles.logMeta}>{JSON.stringify(e.meta)}</span>}
+                  </div>
+                ))}
               </div>
             )}
           </section>

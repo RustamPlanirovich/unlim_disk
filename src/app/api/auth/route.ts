@@ -1,18 +1,32 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions";
+import { clearSessionCookie, setSessionCookie, verifyAppSessionCookie } from "@/lib/auth/session";
 
 const apiId = Number(process.env.TELEGRAM_API_ID);
 const apiHash = process.env.TELEGRAM_API_HASH as string;
 
+function unauthorizedResponse(message = 'Not authenticated') {
+  return NextResponse.json({ authenticated: false, error: message }, { status: 401 });
+}
+
+export async function GET(req: NextRequest) {
+  const cookie = req.cookies.get('ud_session')?.value;
+  return NextResponse.json({ authenticated: verifyAppSessionCookie(cookie) });
+}
+
 export async function POST(req: Request) {
   try {
+    const body = await req.json();
+    const { action, phoneNumber, phoneCodeHash, phoneCode, password, tempSession } = body;
+
+    if (action === 'logout') {
+      return clearSessionCookie(NextResponse.json({ ok: true }));
+    }
+
     if (!apiId || !apiHash) {
       return NextResponse.json({ error: "Missing TELEGRAM_API_ID or TELEGRAM_API_HASH on server" }, { status: 500 });
     }
-
-    const body = await req.json();
-    const { action, phoneNumber, phoneCodeHash, phoneCode, password, tempSession } = body;
 
     const sessionToUse = new StringSession(tempSession || "");
     const client = new TelegramClient(sessionToUse, apiId, apiHash, {
@@ -26,9 +40,9 @@ export async function POST(req: Request) {
 
       const result = await client.invoke(
         new Api.auth.SendCode({
-          phoneNumber: phoneNumber,
-          apiId: apiId,
-          apiHash: apiHash,
+          phoneNumber,
+          apiId,
+          apiHash,
           settings: new Api.CodeSettings({
             allowFlashcall: false,
             currentNumber: true,
@@ -51,23 +65,23 @@ export async function POST(req: Request) {
       try {
         await client.invoke(
           new Api.auth.SignIn({
-            phoneNumber: phoneNumber,
-            phoneCodeHash: phoneCodeHash,
-            phoneCode: phoneCode,
+            phoneNumber,
+            phoneCodeHash,
+            phoneCode,
           })
         );
       } catch (err: any) {
         if (err.message && err.message.includes("SESSION_PASSWORD_NEEDED")) {
-          // Send back a special flag if 2FA is enabled
-          return NextResponse.json({ 
-            requiresPassword: true, 
-            tempSession: client.session.save() 
+          return NextResponse.json({
+            requiresPassword: true,
+            tempSession: client.session.save()
           });
         }
         throw err;
       }
 
-      return NextResponse.json({ finalSession: client.session.save() });
+      const res = NextResponse.json({ finalSession: client.session.save() });
+      return setSessionCookie(res);
     }
 
     if (action === "checkPassword") {
@@ -84,8 +98,8 @@ export async function POST(req: Request) {
           }
         );
 
-        const sessionString = client.session.save() as unknown as string;
-        return NextResponse.json({ finalSession: sessionString });
+        const res = NextResponse.json({ finalSession: client.session.save() as unknown as string });
+        return setSessionCookie(res);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Unknown error';
         return NextResponse.json({ error: message }, { status: 500 });
@@ -94,7 +108,6 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ error: "Invalid action" }, { status: 400 });
   } catch (error) {
-    console.error("Auth Error:", error);
     const message = error instanceof Error ? error.message : 'Unknown error';
     return NextResponse.json({ error: message }, { status: 500 });
   }

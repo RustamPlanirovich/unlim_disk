@@ -1,4 +1,7 @@
 import { getTelegramClient } from "@/lib/telegram/client";
+import { createLogger } from "@/lib/logger";
+
+const logger = createLogger('share-text');
 
 export async function GET(
   _req: Request,
@@ -50,7 +53,7 @@ export async function GET(
       },
     });
   } catch (error) {
-    console.error("Error sharing text file:", error);
+    logger.error('Error sharing text file', { message: error instanceof Error ? error.message : String(error) });
     const message = error instanceof Error ? error.message : "Unknown error";
     return new Response(message, { status: 500 });
   }

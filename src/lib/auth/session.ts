@@ -1,0 +1,81 @@
+const SESSION_COOKIE = 'ud_session';
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+
+function getSecret(): string {
+  return process.env.APP_SESSION_SECRET || `${process.env.TELEGRAM_API_HASH || ''}:${process.env.TELEGRAM_SESSION || ''}`;
+}
+
+function base64urlEncode(input: string): string {
+  return Buffer.from(input).toString('base64url');
+}
+
+function base64urlDecode(input: string): string {
+  return Buffer.from(input, 'base64url').toString('utf-8');
+}
+
+async function hmac(input: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(getSecret()),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(input));
+  return Buffer.from(sig).toString('base64url');
+}
+
+export async function createAppSessionCookie(): Promise<string> {
+  const payload = JSON.stringify({ v: 1, iat: Date.now(), exp: Date.now() + SESSION_TTL_MS });
+  const encoded = base64urlEncode(payload);
+  return `${encoded}.${await hmac(encoded)}`;
+}
+
+export async function verifyAppSessionCookie(value?: string | null): Promise<boolean> {
+  if (!value) return false;
+  const [encoded, sig] = value.split('.');
+  if (!encoded || !sig) return false;
+
+  const expected = await hmac(encoded);
+  if (expected.length !== sig.length) return false;
+
+  const expectedBytes = new TextEncoder().encode(expected);
+  const sigBytes = new TextEncoder().encode(sig);
+  let diff = 0;
+  for (let i = 0; i < expectedBytes.length; i++) diff |= expectedBytes[i] ^ sigBytes[i];
+  if (diff !== 0) return false;
+
+  try {
+    const parsed = JSON.parse(base64urlDecode(encoded)) as { exp?: number };
+    return typeof parsed.exp === 'number' && parsed.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+export async function getAppSession(req: { cookies: { get(name: string): { value: string } | undefined } }): Promise<boolean> {
+  const cookie = req.cookies.get(SESSION_COOKIE)?.value;
+  return verifyAppSessionCookie(cookie);
+}
+
+export async function setSessionCookie<T extends { cookies: { set(name: string, value: string, options: any): void } }>(res: T): Promise<T> {
+  res.cookies.set(SESSION_COOKIE, await createAppSessionCookie(), {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: SESSION_TTL_MS / 1000,
+  });
+  return res;
+}
+
+export function clearSessionCookie<T extends { cookies: { set(name: string, value: string, options: any): void } }>(res: T): T {
+  res.cookies.set(SESSION_COOKIE, '', {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+    maxAge: 0,
+  });
+  return res;
+}

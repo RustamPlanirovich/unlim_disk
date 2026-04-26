@@ -3,6 +3,9 @@ import { Api } from "telegram";
 import { CustomFile } from "telegram/client/uploads";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getTelegramClient } from "@/lib/telegram/client";
+import { createLogger } from "@/lib/logger";
+
+const logger = createLogger('update-text');
 import {
   validateFilename,
   validateFileSize,
@@ -69,7 +72,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
 
-    console.error("Error updating text file:", error);
+    logger.error('Error updating text file', { message: error instanceof Error ? error.message : String(error) });
     const message = error instanceof Error ? error.message : "Unknown error";
     return NextResponse.json({ error: message }, { status: 500 });
   }

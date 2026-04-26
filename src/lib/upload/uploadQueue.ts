@@ -1,6 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { createLogger } from '../logger';
+
+const logger = createLogger('UploadQueue');
 
 /**
  * Persistent upload queue with JSON storage
@@ -72,12 +75,12 @@ class UploadQueue {
         });
 
         if (resetCount > 0) {
-          console.log(`[UploadQueue] Reset ${resetCount} stuck items to pending`);
+          logger.info(`Reset ${resetCount} stuck items to pending`);
           this.saveQueue();
         }
       }
     } catch (err) {
-      console.error('Failed to load upload queue:', err);
+      logger.error('Failed to load queue', { message: err instanceof Error ? err.message : String(err) });
       this.queue = [];
     }
   }
@@ -93,7 +96,7 @@ class UploadQueue {
       fs.writeFileSync(tempFile, JSON.stringify(this.queue, null, 2), 'utf-8');
       fs.renameSync(tempFile, QUEUE_FILE);
     } catch (err) {
-      console.error('Failed to save upload queue:', err);
+      logger.error('Failed to save queue', { message: err instanceof Error ? err.message : String(err) });
     }
   }
 
@@ -135,7 +138,7 @@ class UploadQueue {
     });
 
     this.saveQueue();
-    console.log(`[UploadQueue] Added ${files.length} files to queue (batch: ${generatedBatchId})`);
+    logger.info(`Added ${files.length} files to queue`, { batchId: generatedBatchId });
 
     return ids;
   }
@@ -162,7 +165,7 @@ class UploadQueue {
   updateStatus(id: string, status: UploadStatus, errorMessage?: string): void {
     const item = this.queue.find(i => i.id === id);
     if (!item) {
-      console.warn(`[UploadQueue] Item ${id} not found`);
+      logger.warn(`Item ${id} not found`);
       return;
     }
 
@@ -229,7 +232,7 @@ class UploadQueue {
 
     if (retried > 0) {
       this.saveQueue();
-      console.log(`[UploadQueue] Retrying ${retried} failed items`);
+      logger.info(`Retrying ${retried} failed items`);
     }
 
     return retried;
@@ -249,7 +252,7 @@ class UploadQueue {
     });
     if (paused > 0) {
       this.saveQueue();
-      console.log(`[UploadQueue] Paused ${paused} items`);
+      logger.info(`Paused ${paused} items`);
     }
     return paused;
   }
@@ -269,7 +272,7 @@ class UploadQueue {
     });
     if (resumed > 0) {
       this.saveQueue();
-      console.log(`[UploadQueue] Resumed ${resumed} items`);
+      logger.info(`Resumed ${resumed} items`);
     }
     return resumed;
   }
@@ -288,7 +291,7 @@ class UploadQueue {
     });
     if (deferred > 0) {
       this.saveQueue();
-      console.log(`[UploadQueue] Deferred ${deferred} items`);
+      logger.info(`Deferred ${deferred} items`);
     }
     return deferred;
   }
@@ -310,7 +313,7 @@ class UploadQueue {
     const removed = initialLength - this.queue.length;
     if (removed > 0) {
       this.saveQueue();
-      console.log(`[UploadQueue] Cleared ${removed} completed items`);
+      logger.info(`Cleared ${removed} completed items`);
     }
 
     return removed;
@@ -337,7 +340,7 @@ class UploadQueue {
   clearAll(): void {
     this.queue = [];
     this.saveQueue();
-    console.log('[UploadQueue] Cleared all items');
+    logger.info('Cleared all items');
   }
 
   /**

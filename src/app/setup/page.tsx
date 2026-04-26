@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import styles from "./page.module.css";
 import { Cloud, Lock, PhoneCall, CheckCircle } from "lucide-react";
+import { useRouter } from "next/navigation";
 
 export default function SetupPage() {
   const [step, setStep] = useState<"phone" | "code" | "password" | "success">("phone");
@@ -16,6 +17,14 @@ export default function SetupPage() {
   const [tempSession, setTempSession] = useState("");
   const [phoneCodeHash, setPhoneCodeHash] = useState("");
   const [finalSession, setFinalSession] = useState("");
+
+  const router = useRouter();
+
+  useEffect(() => {
+    fetch('/api/auth').then(r => r.json()).then(data => {
+      if (data.authenticated) router.replace('/');
+    }).catch(() => {});
+  }, [router]);
 
   const requestPhoneCode = async () => {
     if (!phone) return;
@@ -71,6 +80,7 @@ export default function SetupPage() {
 
       setFinalSession(data.finalSession);
       setStep("success");
+      router.replace('/');
     } catch (e: any) {
       setError(e.message || "Failed to sign in.");
     } finally {
@@ -99,6 +109,7 @@ export default function SetupPage() {
 
       setFinalSession(data.finalSession);
       setStep("success");
+      router.replace('/');
     } catch (e: any) {
       setError(e.message || "Incorrect password.");
     } finally {

@@ -42,6 +42,7 @@ import {
   BOOK_EXTENSIONS,
   CATEGORIES,
 } from "@/lib/books/types";
+import { matchesDiskIndexSearch } from "@/lib/search/search";
 
 // Dynamically import EpubViewer to avoid SSR issues
 const EpubViewer = dynamic(() => import("@/components/viewers/EpubViewer"), {
@@ -237,7 +238,6 @@ export default function LibraryPage() {
 
   // Search and sort
   const filteredBooks = books.filter(book => {
-    // Category filter
     if (selectedCategory !== 'all') {
       const bookCategory = book.category || 'uncategorized';
       if (selectedCategory === 'uncategorized') {
@@ -246,16 +246,8 @@ export default function LibraryPage() {
         if (bookCategory !== selectedCategory) return false;
       }
     }
-    
-    // Search filter
-    if (!searchQuery) return true;
-    const query = searchQuery.toLowerCase();
-    return (
-      (book.filename || '').toLowerCase().includes(query) ||
-      (book.author || '').toLowerCase().includes(query) ||
-      (book.year || '').toLowerCase().includes(query) ||
-      (book.description || '').toLowerCase().includes(query)
-    );
+
+    return matchesDiskIndexSearch(book, searchQuery);
   }).sort((a, b) => {
     let comparison = 0;
     switch (sortBy) {

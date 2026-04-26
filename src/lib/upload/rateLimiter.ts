@@ -1,5 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import { createLogger } from '../logger';
+
+const logger = createLogger('RateLimiter');
 
 /**
  * Token Bucket Rate Limiter with adaptive backoff for Telegram API
@@ -50,7 +53,7 @@ class RateLimiter {
         return state;
       }
     } catch (err) {
-      console.warn('Failed to load rate limiter state:', err);
+      logger.warn('Failed to load state', { message: err instanceof Error ? err.message : String(err) });
     }
 
     return {
@@ -71,7 +74,7 @@ class RateLimiter {
       fs.writeFileSync(tempFile, JSON.stringify(this.state, null, 2), 'utf-8');
       fs.renameSync(tempFile, STATE_FILE);
     } catch (err) {
-      console.error('Failed to save rate limiter state:', err);
+      logger.error('Failed to save state', { message: err instanceof Error ? err.message : String(err) });
     }
   }
 
@@ -83,7 +86,7 @@ class RateLimiter {
     if (this.state.backoffUntil > 0 && now >= this.state.backoffUntil) {
       this.state.refillRate = DEFAULT_REFILL_RATE;
       this.state.backoffUntil = 0;
-      console.log('[RateLimiter] Backoff ended, restored normal rate');
+      logger.info('Backoff ended, restored normal rate');
     }
 
     const tokensToAdd = elapsedSeconds * this.state.refillRate;
@@ -119,7 +122,7 @@ class RateLimiter {
       const tokensNeeded = cost - this.state.tokens;
       const waitMs = (tokensNeeded / this.state.refillRate) * 1000;
 
-      console.log(`[RateLimiter] Waiting ${Math.ceil(waitMs / 1000)}s for ${cost} tokens (file: ${fileSizeMB.toFixed(1)}MB)`);
+      logger.info(`Waiting ${Math.ceil(waitMs / 1000)}s for tokens`, { cost, fileSizeMB: fileSizeMB.toFixed(1) });
 
       await new Promise(resolve => setTimeout(resolve, Math.min(waitMs, 5000)));
     }
@@ -134,7 +137,7 @@ class RateLimiter {
     this.state.refillRate = Math.max(MIN_REFILL_RATE, this.state.refillRate * 0.5);
     this.state.backoffUntil = now + (waitSeconds * 1000);
 
-    console.log(`[RateLimiter] Applied backoff: rate reduced to ${this.state.refillRate.toFixed(3)} tokens/s for ${waitSeconds}s`);
+    logger.info('Applied backoff', { rate: this.state.refillRate.toFixed(3), waitSeconds });
 
     this.saveState();
   }

@@ -1,0 +1,261 @@
+import fs from 'fs';
+import path from 'path';
+import Database from 'better-sqlite3';
+import type { DiskIndex, DiskIndexFolderItem, DiskIndexItem } from './types';
+
+const DATA_DIR = path.join(process.cwd(), 'data');
+const DB_FILE = path.join(DATA_DIR, 'disk.db');
+
+let db: Database.Database | null = null;
+
+function ensureDataDir(): void {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+function getDatabase(): Database.Database {
+  if (db) return db;
+
+  ensureDataDir();
+  db = new Database(DB_FILE);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  initDb(db);
+  return db;
+}
+
+function initDb(database: Database.Database): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS items (
+      id INTEGER PRIMARY KEY,
+      group_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      name TEXT NOT NULL,
+      path TEXT NOT NULL,
+      size INTEGER,
+      mime_type TEXT,
+      date INTEGER,
+      description TEXT,
+      author TEXT,
+      year TEXT,
+      cover_url TEXT,
+      category TEXT,
+      is_chunked INTEGER DEFAULT 0,
+      chunk_ids TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_items_group_path ON items(group_id, path);
+    CREATE INDEX IF NOT EXISTS idx_items_group_id ON items(group_id, id);
+
+    CREATE TABLE IF NOT EXISTS disk_meta (
+      group_id TEXT PRIMARY KEY,
+      index_message_id INTEGER,
+      updated_at INTEGER
+    );
+  `);
+}
+
+export function getDb(): Database.Database {
+  return getDatabase();
+}
+
+export function getDiskDbPath(): string {
+  return DB_FILE;
+}
+
+export function isDiskDbEmpty(): boolean {
+  const database = getDatabase();
+  const row = database.prepare('SELECT COUNT(*) AS count FROM items').get() as { count: number };
+  return row.count === 0;
+}
+
+export function upsertItems(groupId: string, items: DiskIndexItem[]): void {
+  const database = getDatabase();
+  const insert = database.prepare(`
+    INSERT OR REPLACE INTO items (
+      id, group_id, type, name, path, size, mime_type, date,
+      description, author, year, cover_url, category, is_chunked, chunk_ids
+    ) VALUES (
+      @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
+      @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds
+    )
+  `);
+
+  const transaction = database.transaction((rows: DiskIndexItem[]) => {
+    for (const item of rows) {
+      insert.run(serializeItem(groupId, item));
+    }
+  });
+
+  transaction(items);
+}
+
+export function replaceGroupItems(groupId: string, items: DiskIndexItem[]): void {
+  const database = getDatabase();
+  const deleteStatement = database.prepare('DELETE FROM items WHERE group_id = ?');
+  const insert = database.prepare(`
+    INSERT OR REPLACE INTO items (
+      id, group_id, type, name, path, size, mime_type, date,
+      description, author, year, cover_url, category, is_chunked, chunk_ids
+    ) VALUES (
+      @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
+      @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds
+    )
+  `);
+
+  const transaction = database.transaction((rows: DiskIndexItem[]) => {
+    deleteStatement.run(groupId);
+    for (const item of rows) {
+      insert.run(serializeItem(groupId, item));
+    }
+  });
+
+  transaction(items);
+}
+
+export function deleteItems(groupId: string, ids: number[]): void {
+  if (ids.length === 0) return;
+  const database = getDatabase();
+  const placeholders = ids.map(() => '?').join(', ');
+
+  const transaction = database.transaction(() => {
+    database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
+    const rows = database.prepare('SELECT id, chunk_ids FROM items WHERE group_id = ? AND is_chunked = 1').all(groupId) as Array<{ id: number; chunk_ids: string | null }>;
+    for (const row of rows) {
+      if (!row.chunk_ids) continue;
+      const chunkIds = JSON.parse(row.chunk_ids) as number[];
+      if (chunkIds.some(id => ids.includes(id))) {
+        database.prepare('DELETE FROM items WHERE group_id = ? AND id = ?').run(groupId, row.id);
+      }
+    }
+  });
+
+  transaction();
+}
+
+export function renameItem(groupId: string, id: number, newName: string): void {
+  const database = getDatabase();
+  database.prepare('UPDATE items SET name = ? WHERE group_id = ? AND id = ?').run(newName, groupId, id);
+}
+
+export function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): void {
+  if (ids.length === 0) return;
+  const database = getDatabase();
+  const transaction = database.transaction(() => {
+    for (const id of ids) {
+      database.prepare('UPDATE items SET path = ?, name = ? WHERE group_id = ? AND id = ?').run(newPath, newFilename, groupId, id);
+    }
+  });
+  transaction();
+}
+
+export function addFolderRecord(groupId: string, item: DiskIndexFolderItem): void {
+  upsertItems(groupId, [item]);
+}
+
+export function setDiskMeta(groupId: string, indexMessageId: number): void {
+  const database = getDatabase();
+  database.prepare(`
+    INSERT OR REPLACE INTO disk_meta (group_id, index_message_id, updated_at)
+    VALUES (?, ?, ?)
+  `).run(groupId, indexMessageId, Date.now());
+}
+
+export function getDiskMeta(groupId: string): { indexMessageId: number } | null {
+  const database = getDatabase();
+  const row = database.prepare('SELECT index_message_id FROM disk_meta WHERE group_id = ?').get(groupId) as { index_message_id: number } | undefined;
+  return row ? { indexMessageId: row.index_message_id } : null;
+}
+
+export function rowsToDiskIndex(_groupId: string, rows: Array<any>, indexMessageId = 0): DiskIndex {
+  const items: DiskIndex['items'] = { '/': [] };
+
+  for (const row of rows) {
+    const item = deserializeRow(row);
+    if (!items[item.path]) items[item.path] = [];
+    items[item.path].push(item);
+  }
+
+  return {
+    version: 1,
+    updatedAt: Date.now(),
+    indexMessageId,
+    items,
+  };
+}
+
+export function diskIndexToRows(_groupId: string, index: DiskIndex): DiskIndexItem[] {
+  const rows: DiskIndexItem[] = [];
+  for (const bucket of Object.values(index.items)) {
+    for (const item of bucket) rows.push(item);
+  }
+  return rows;
+}
+
+function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any> {
+  if (item.type === 'folder') {
+    return {
+      id: item.id,
+      groupId,
+      type: item.type,
+      name: item.name,
+      path: item.path,
+      size: null,
+      mimeType: null,
+      date: item.date,
+      description: null,
+      author: null,
+      year: null,
+      coverUrl: null,
+      category: null,
+      isChunked: 0,
+      chunkIds: null,
+    };
+  }
+
+  return {
+    id: item.id,
+    groupId,
+    type: item.type,
+    name: item.filename,
+    path: item.path,
+    size: item.size,
+    mimeType: item.mimeType,
+    date: item.date,
+    description: item.description ?? null,
+    author: item.author ?? null,
+    year: item.year ?? null,
+    coverUrl: item.coverUrl ?? null,
+    category: item.category ?? null,
+    isChunked: item.isChunked ? 1 : 0,
+    chunkIds: item.chunkIds ? JSON.stringify(item.chunkIds) : null,
+  };
+}
+
+function deserializeRow(row: any): DiskIndexItem {
+  if (row.type === 'folder') {
+    return {
+      id: row.id,
+      type: 'folder',
+      name: row.name,
+      path: row.path,
+      date: row.date,
+    };
+  }
+
+  return {
+    id: row.id,
+    type: 'file',
+    filename: row.name,
+    size: row.size ?? 0,
+    mimeType: row.mime_type ?? 'application/octet-stream',
+    date: row.date,
+    path: row.path,
+    description: row.description ?? undefined,
+    author: row.author ?? undefined,
+    year: row.year ?? undefined,
+    coverUrl: row.cover_url ?? undefined,
+    category: row.category ?? undefined,
+    isChunked: Boolean(row.is_chunked),
+    chunkIds: row.chunk_ids ? JSON.parse(row.chunk_ids) : undefined,
+  };
+}

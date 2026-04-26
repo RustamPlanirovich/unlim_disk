@@ -85,6 +85,39 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     uploadWorkerRunningRef.current = true;
 
     const CHUNK_SIZE = 400 * 1024 * 1024;
+    const CHUNK_MAX_RETRIES = 4;
+    const CHUNK_RETRY_DELAYS_MS = [3000, 10000, 30000, 60000];
+
+    const isNetworkError = (err: unknown) => {
+      const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+      return msg.includes('network error') || msg.includes('etimedout') ||
+        msg.includes('econnreset') || msg.includes('econnrefused') ||
+        msg.includes('fetch failed') || msg.includes('failed to fetch');
+    };
+
+    const uploadChunkWithRetry = async (
+      formData: FormData,
+      onProgress: (loaded: number) => void,
+      chunkIndex: number,
+      filename: string,
+    ): Promise<void> => {
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < CHUNK_MAX_RETRIES; attempt++) {
+        try {
+          await uploadWithProgress('/api/upload', formData, (loaded) => onProgress(loaded));
+          return;
+        } catch (err) {
+          lastErr = err;
+          const retryable = isNetworkError(err) ||
+            (err instanceof Error && err.message.startsWith('Upload failed with status 5'));
+          if (!retryable || attempt === CHUNK_MAX_RETRIES - 1) throw err;
+          const delay = CHUNK_RETRY_DELAYS_MS[attempt];
+          console.warn(`Chunk ${chunkIndex} of "${filename}" failed (attempt ${attempt + 1}), retrying in ${delay / 1000}s:`, err);
+          await new Promise(res => setTimeout(res, delay));
+        }
+      }
+      throw lastErr;
+    };
 
     try {
       while (true) {
@@ -96,15 +129,46 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
         try {
           if (file.size > CHUNK_SIZE) {
-            const uploadId = crypto.randomUUID();
+            // Persist uploadId in sessionStorage so resume survives page refresh
+            const sessionKey = `upload_id:${file.name}:${file.size}:${targetPath}`;
+            let uploadId = sessionStorage.getItem(sessionKey) ?? crypto.randomUUID();
+            sessionStorage.setItem(sessionKey, uploadId);
+
             const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
             const fileStartTime = Date.now();
+
+            // Check server for already-uploaded chunks (resume support)
+            let uploadedChunkIndexes = new Set<number>();
+            try {
+              const sessionRes = await fetch(`/api/upload/session?uploadId=${uploadId}`);
+              if (sessionRes.ok) {
+                const sessionData = await sessionRes.json();
+                if (sessionData.exists && sessionData.status !== 'completed') {
+                  uploadedChunkIndexes = new Set<number>(sessionData.uploadedChunkIndexes ?? []);
+                }
+              }
+            } catch {}
+
+            // Calculate already-loaded bytes for progress continuity
             let previousChunksLoaded = 0;
+            for (let i = 0; i < totalChunks; i++) {
+              if (uploadedChunkIndexes.has(i)) {
+                const start = i * CHUNK_SIZE;
+                const end = Math.min(start + CHUNK_SIZE, file.size);
+                previousChunksLoaded += end - start;
+              }
+            }
 
             for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
               const start = chunkIndex * CHUNK_SIZE;
               const end = Math.min(start + CHUNK_SIZE, file.size);
               const chunkBlob = file.slice(start, end);
+
+              // Skip already-uploaded chunks
+              if (uploadedChunkIndexes.has(chunkIndex)) {
+                previousChunksLoaded += chunkBlob.size;
+                continue;
+              }
 
               const formData = new FormData();
               formData.append('file', new File([chunkBlob], `${file.name}.part${chunkIndex}`));
@@ -116,7 +180,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 mimeType: file.type || 'application/octet-stream',
               }));
 
-              await uploadWithProgress('/api/upload', formData, (loaded) => {
+              await uploadChunkWithRetry(formData, (loaded) => {
                 const overallLoaded = previousChunksLoaded + loaded;
                 const elapsedSec = (Date.now() - fileStartTime) / 1000;
                 const speedBps = elapsedSec > 0 ? overallLoaded / elapsedSec : 0;
@@ -127,13 +191,29 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                   speedBps,
                   timeRemainingSec: speedBps > 0 ? (file.size - overallLoaded) / speedBps : 0,
                 });
-              });
+              }, chunkIndex, file.name);
 
               previousChunksLoaded += chunkBlob.size;
               if (chunkIndex < totalChunks - 1) {
                 await new Promise(res => setTimeout(res, getDynamicDelay(chunkBlob.size)));
               }
             }
+
+            // Finalize: create logical file record in disk index
+            const finalizeRes = await fetch('/api/upload/finalize', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                uploadId,
+                groupId: groupIdRef.current || undefined,
+              }),
+            });
+            if (!finalizeRes.ok) {
+              const err = await finalizeRes.json().catch(() => ({}));
+              throw new Error(err.error || `Finalize failed (${finalizeRes.status})`);
+            }
+
+            sessionStorage.removeItem(sessionKey);
           } else {
             const fileStartTime = Date.now();
             const formData = new FormData();

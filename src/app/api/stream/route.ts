@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { ValidationError } from "@/lib/core/validation";
 import { getActiveGroupId, loadGroups } from "@/lib/groups/storage";
+import { createLogger } from "@/lib/logger";
+
+const logger = createLogger('StreamAPI');
 
 export async function OPTIONS(req: Request) {
   return new Response(null, {
@@ -89,7 +92,7 @@ export async function GET(req: Request) {
           }
           controller.close();
         } catch (e) {
-          console.error("[Stream API] Stream error:", e);
+          logger.error('Stream error', { message: e instanceof Error ? e.message : String(e) });
           controller.error(e);
         }
       }
@@ -109,7 +112,7 @@ export async function GET(req: Request) {
     return new Response(stream, { headers });
 
   } catch (error) {
-    console.error("[Stream API] Error:", error);
+    logger.error('Error', { message: error instanceof Error ? error.message : String(error) });
     const message = error instanceof Error ? error.message : 'Unknown error';
     return new Response(JSON.stringify({ error: message }), {
       status: 500,

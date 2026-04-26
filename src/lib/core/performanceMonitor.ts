@@ -1,6 +1,9 @@
 /**
  * Performance monitoring utility for tracking memory usage and slow operations
  */
+import { createLogger } from '../logger';
+
+const logger = createLogger('Performance');
 
 interface PerformanceMetric {
   timestamp: number;
@@ -49,7 +52,7 @@ class PerformanceMonitor {
   logMemory(label: string = 'Memory') {
     const memory = this.getMemoryUsage();
     if (memory) {
-      console.log(`[${label}]`, memory);
+      logger.info(`[${label}]`, memory as unknown as Record<string, unknown>);
       this.addMetric('memory', Object.values(memory)[0] as number, 'MB');
     }
   }
@@ -119,11 +122,11 @@ class PerformanceMonitor {
         if (measure) {
           this.addMetric(name, measure.duration, 'ms');
           if (measure.duration > this.slowOperationThreshold) {
-            console.warn(`[Performance] Slow operation: ${name} took ${measure.duration.toFixed(2)}ms`);
+            logger.warn(`Slow operation: ${name} took ${measure.duration.toFixed(2)}ms`);
           }
         }
       } catch (error) {
-        console.warn(`[Performance] Failed to measure ${name}:`, error);
+        logger.warn(`Failed to measure ${name}`, { message: error instanceof Error ? error.message : String(error) });
       }
     }
   }
@@ -200,14 +203,11 @@ class PerformanceMonitor {
     this.addMetric(operationName, duration, 'ms');
 
     if (duration > this.slowOperationThreshold) {
-      console.warn(
-        `[Performance] Slow operation: ${operationName} took ${duration.toFixed(2)}ms`,
-        { startMemory, endMemory, error }
-      );
+      logger.warn(`Slow operation: ${operationName} took ${duration.toFixed(2)}ms`);
     }
 
     if (error) {
-      console.error(`[Performance] Operation failed: ${operationName}`, error);
+      logger.error(`Operation failed: ${operationName}`, { message: error instanceof Error ? error.message : String(error) });
     }
   }
 

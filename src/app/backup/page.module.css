@@ -358,6 +358,68 @@
 .statSkipped { color: #f59e0b; }
 .statFailed { color: #ef4444; }
 
+.recoveryWizard {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 10px;
+}
+
+.recoveryStep {
+  display: flex;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-variant);
+  opacity: 0.75;
+}
+
+.recoveryStepActive {
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 20%, transparent);
+}
+
+.recoveryStepBadge {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  font-weight: 700;
+}
+
+.recoveryStep h3 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+}
+
+.recoveryStep p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.recoveryInfo {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container) 30%, transparent);
+  color: var(--md-sys-color-on-secondary-container);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-secondary) 25%, transparent);
+}
+
+@media (max-width: 1024px) {
+  .recoveryWizard {
+    grid-template-columns: 1fr;
+  }
+}
+
 .currentFile {
   display: flex;
   align-items: center;
@@ -577,4 +639,130 @@
 .fileReason {
   font-size: 0.78rem;
   color: var(--md-sys-color-on-surface-variant);
+}
+
+.healthGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+@media (max-width: 600px) {
+  .healthGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.healthCard {
+  background: var(--md-sys-color-surface-variant);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.healthCardTitle {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.healthRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.statusDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.statusDotOk {
+  background: #4caf50;
+}
+
+.statusDotWarn {
+  background: #ff9800;
+}
+
+.statusDotErr {
+  background: #f44336;
+}
+
+.healthRefreshBtn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--md-sys-color-on-surface-variant);
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.healthRefreshBtn:hover {
+  color: var(--md-sys-color-on-surface);
+}
+
+.logList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin-top: 8px;
+  font-family: monospace;
+  font-size: 0.78rem;
+}
+
+.logRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--md-sys-color-surface-variant);
+  flex-wrap: wrap;
+}
+
+.logTs {
+  color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.logBadge {
+  padding: 1px 7px;
+  border-radius: 20px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.logBadge_error { background: #ef444422; color: #ef4444; }
+.logBadge_warn  { background: #f59e0b22; color: #f59e0b; }
+.logBadge_info  { background: #3b82f622; color: #3b82f6; }
+
+.logMsg {
+  flex: 1;
+  word-break: break-word;
+  color: var(--md-sys-color-on-surface);
+}
+
+.logMeta {
+  width: 100%;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.72rem;
+  word-break: break-all;
 }

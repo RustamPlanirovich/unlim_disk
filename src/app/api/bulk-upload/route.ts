@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { getUploadQueue } from "@/lib/upload/uploadQueue";
 import { getUploadWorker } from "@/lib/upload/uploadWorker";
+import { createLogger } from "@/lib/logger";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+
+const logger = createLogger('BulkUpload');
 
 const TEMP_DIR = path.join(process.cwd(), 'data', 'temp-uploads');
 
@@ -79,7 +82,7 @@ export async function POST(req: Request) {
       const status = worker.getStatus();
       if (!status.isRunning) {
         worker.start().catch(err => {
-          console.error('[BulkUpload] Failed to start worker:', err);
+          logger.error('Failed to start worker', { message: err instanceof Error ? err.message : String(err) });
         });
       }
     }
@@ -92,7 +95,7 @@ export async function POST(req: Request) {
     });
 
   } catch (error: any) {
-    console.error("Error in bulk upload:", error);
+    logger.error('Error in bulk upload', { message: error.message });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
