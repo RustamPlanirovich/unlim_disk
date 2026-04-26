@@ -150,7 +150,7 @@ export default function BackupPage() {
 
   const deleteGroup = async (id: string) => {
     const group = groups.find(g => g.id === id);
-    if (group?.role === "active") { setError("Cannot delete the active group."); return; }
+    if (group?.role === "active") { setError("Нельзя удалить активную группу."); return; }
     await saveGroups(groups.filter(g => g.id !== id));
   };
 
@@ -227,7 +227,7 @@ export default function BackupPage() {
     ? Math.ceil((backupState.nextAllowedAt - Date.now()) / 1000)
     : 0;
 
-  const roleLabel = (role: GroupConfig["role"]) => role === "active" ? "Active" : role === "backup" ? "Backup" : "Secondary";
+  const roleLabel = (role: GroupConfig["role"]) => role === "active" ? "Активная" : role === "backup" ? "Резервная" : "Вторичная";
   const roleBadgeClass = (role: GroupConfig["role"]) => role === "active" ? styles.badgeActive : role === "backup" ? styles.badgeBackup : styles.badgeSecondary;
 
   const groupName = (id: string) => groups.find(g => g.id === id)?.name || id;
@@ -245,15 +245,15 @@ export default function BackupPage() {
       <div className={styles.main}>
         <div className={styles.header}>
           <button className={styles.hamburgerBtn} onClick={() => setMobileMenuOpen(true)}><Menu size={24} /></button>
-          <h1 className={styles.title}><Shield size={22} /> Backup</h1>
+          <h1 className={styles.title}><Shield size={22} /> Резервное копирование</h1>
         </div>
 
         <div className={styles.content}>
           {/* System Health */}
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
-              <h2><Activity size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />System Health</h2>
-              <button className={styles.healthRefreshBtn} onClick={fetchHealth} disabled={healthLoading} title="Refresh">
+              <h2><Activity size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />Состояние системы</h2>
+              <button className={styles.healthRefreshBtn} onClick={fetchHealth} disabled={healthLoading} title="Обновить">
                 {healthLoading ? <Loader2 size={16} className={styles.spin} /> : <RefreshCw size={16} />}
               </button>
             </div>
@@ -261,50 +261,50 @@ export default function BackupPage() {
             {health ? (
               <div className={styles.healthGrid}>
                 <div className={styles.healthCard}>
-                  <div className={styles.healthCardTitle}>Bot Receiver</div>
+                  <div className={styles.healthCardTitle}>Приём файлов ботом</div>
                   <div className={styles.healthRow}>
-                    <span>Enabled</span>
+                    <span>Включён</span>
                     <span className={`${styles.statusDot} ${health.botReceiver.enabled ? styles.statusDotOk : styles.statusDotWarn}`} />
                   </div>
                   <div className={styles.healthRow}>
-                    <span>Token configured</span>
+                    <span>Токен настроен</span>
                     <span className={`${styles.statusDot} ${health.botReceiver.configured ? styles.statusDotOk : styles.statusDotErr}`} />
                   </div>
                   <div className={styles.healthRow}>
-                    <span>State file</span>
+                    <span>Файл состояния</span>
                     <span className={`${styles.statusDot} ${health.botReceiver.stateFileExists ? styles.statusDotOk : styles.statusDotWarn}`} />
                   </div>
                   {health.botReceiver.offset !== null && (
                     <div className={styles.healthRow}>
-                      <span>Last offset</span>
+                      <span>Последний offset</span>
                       <span>{health.botReceiver.offset}</span>
                     </div>
                   )}
                 </div>
 
                 <div className={styles.healthCard}>
-                  <div className={styles.healthCardTitle}>Notifications</div>
+                  <div className={styles.healthCardTitle}>Уведомления</div>
                   <div className={styles.healthRow}>
-                    <span>Bot token</span>
+                    <span>Токен бота</span>
                     <span className={`${styles.statusDot} ${health.notifications.botTokenPresent ? styles.statusDotOk : styles.statusDotErr}`} />
                   </div>
                   <div className={styles.healthRow}>
-                    <span>Notify chat ID</span>
+                    <span>ID чата уведомлений</span>
                     <span className={`${styles.statusDot} ${health.notifications.chatIdPresent ? styles.statusDotOk : styles.statusDotErr}`} />
                   </div>
                   <div className={styles.healthRow}>
-                    <span>Pipeline ready</span>
+                    <span>Пайплайн готов</span>
                     <span className={`${styles.statusDot} ${health.notifications.configured ? styles.statusDotOk : styles.statusDotErr}`} />
                   </div>
                   <div className={styles.healthRow}>
-                    <span>Checked at</span>
+                    <span>Проверено в</span>
                     <span>{new Date(health.checkedAt).toLocaleTimeString()}</span>
                   </div>
                 </div>
               </div>
             ) : (
               <div className={styles.empty}>
-                {healthLoading ? <Loader2 size={16} className={styles.spin} /> : 'Could not load health status.'}
+                {healthLoading ? <Loader2 size={16} className={styles.spin} /> : 'Не удалось загрузить состояние системы.'}
               </div>
             )}
           </section>
@@ -312,13 +312,13 @@ export default function BackupPage() {
           {/* Groups Management */}
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
-              <h2>Recovery Wizard</h2>
+              <h2>Мастер восстановления</h2>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button className={styles.btnSecondary} onClick={() => setRecoveryStep(1)}>
-                  Step {recoveryStep} of 3
+                  Шаг {recoveryStep} из 3
                 </button>
                 <button className={styles.addBtn} onClick={rebuildIndex} disabled={rebuildingIndex}>
-                  {rebuildingIndex ? <Loader2 size={16} className={styles.spin} /> : <RotateCcw size={16} />} Rebuild Index
+                  {rebuildingIndex ? <Loader2 size={16} className={styles.spin} /> : <RotateCcw size={16} />} Перестроить индекс
                 </button>
               </div>
             </div>
@@ -327,22 +327,22 @@ export default function BackupPage() {
               <div className={`${styles.recoveryStep} ${recoveryStep >= 1 ? styles.recoveryStepActive : ''}`}>
                 <div className={styles.recoveryStepBadge}>1</div>
                 <div>
-                  <h3>Check groups</h3>
-                  <p>Make sure an active source group is set and at least one backup target exists.</p>
+                  <h3>Проверить группы</h3>
+                  <p>Убедитесь, что активная исходная группа задана и есть хотя бы одна резервная цель.</p>
                 </div>
               </div>
               <div className={`${styles.recoveryStep} ${recoveryStep >= 2 ? styles.recoveryStepActive : ''}`}>
                 <div className={styles.recoveryStepBadge}>2</div>
                 <div>
-                  <h3>Rebuild index</h3>
-                  <p>Scan Telegram history and reconstruct the SQLite index from messages.</p>
+                  <h3>Перестроить индекс</h3>
+                  <p>Сканировать историю Telegram и восстановить SQLite-индекс из сообщений.</p>
                 </div>
               </div>
               <div className={`${styles.recoveryStep} ${recoveryStep >= 3 ? styles.recoveryStepActive : ''}`}>
                 <div className={styles.recoveryStepBadge}>3</div>
                 <div>
-                  <h3>Verify</h3>
-                  <p>Confirm the index is available again and backup status is healthy.</p>
+                  <h3>Проверить результат</h3>
+                  <p>Убедитесь, что индекс снова доступен и статус резервного копирования в норме.</p>
                 </div>
               </div>
             </div>
@@ -353,27 +353,27 @@ export default function BackupPage() {
 
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
-              <h2>Groups</h2>
+              <h2>Группы</h2>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button className={styles.addBtn} onClick={() => setShowAddGroup(v => !v)}>
-                  <Plus size={16} /> Add Group
+                  <Plus size={16} /> Добавить группу
                 </button>
               </div>
             </div>
 
             {showAddGroup && (
               <div className={styles.addGroupForm}>
-                <input className={styles.input} placeholder="Group ID (e.g. -1001234567890)" value={newGroupId} onChange={e => setNewGroupId(e.target.value)} />
-                <input className={styles.input} placeholder="Display name" value={newGroupName} onChange={e => setNewGroupName(e.target.value)} />
+                <input className={styles.input} placeholder="ID группы (например, -1001234567890)" value={newGroupId} onChange={e => setNewGroupId(e.target.value)} />
+                <input className={styles.input} placeholder="Отображаемое имя" value={newGroupName} onChange={e => setNewGroupName(e.target.value)} />
                 <select className={styles.select} value={newGroupRole} onChange={e => setNewGroupRole(e.target.value as GroupConfig["role"])}>
-                  <option value="active">Active</option>
-                  <option value="backup">Backup</option>
-                  <option value="secondary">Secondary</option>
+                  <option value="active">Активная</option>
+                  <option value="backup">Резервная</option>
+                  <option value="secondary">Вторичная</option>
                 </select>
                 <button className={styles.btnPrimary} onClick={addGroup} disabled={saving}>
-                  {saving ? <Loader2 size={16} className={styles.spin} /> : <Check size={16} />} Save
+                  {saving ? <Loader2 size={16} className={styles.spin} /> : <Check size={16} />} Сохранить
                 </button>
-                <button className={styles.btnSecondary} onClick={() => setShowAddGroup(false)}><X size={16} /> Cancel</button>
+                <button className={styles.btnSecondary} onClick={() => setShowAddGroup(false)}><X size={16} /> Отмена</button>
               </div>
             )}
 
@@ -384,9 +384,9 @@ export default function BackupPage() {
                     <>
                       <input className={styles.inputInline} value={editName} onChange={e => setEditName(e.target.value)} />
                       <select className={styles.selectInline} value={editRole} onChange={e => setEditRole(e.target.value as GroupConfig["role"])}>
-                        <option value="active">Active</option>
-                        <option value="backup">Backup</option>
-                        <option value="secondary">Secondary</option>
+                        <option value="active">Активная</option>
+                        <option value="backup">Резервная</option>
+                        <option value="secondary">Вторичная</option>
                       </select>
                       <button className={styles.iconBtn} onClick={saveEdit} disabled={saving}><Check size={16} /></button>
                       <button className={styles.iconBtn} onClick={() => setEditingGroup(null)}><X size={16} /></button>
@@ -396,29 +396,29 @@ export default function BackupPage() {
                       <span className={styles.groupName}>{g.name}</span>
                       <span className={styles.groupId}>{g.id}</span>
                       <span className={`${styles.badge} ${roleBadgeClass(g.role)}`}>{roleLabel(g.role)}</span>
-                      <button className={styles.iconBtn} onClick={() => startEdit(g)} title="Edit"><Edit2 size={15} /></button>
-                      <button className={styles.iconBtn} onClick={() => deleteGroup(g.id)} title="Delete"><Trash2 size={15} /></button>
+                      <button className={styles.iconBtn} onClick={() => startEdit(g)} title="Редактировать"><Edit2 size={15} /></button>
+                      <button className={styles.iconBtn} onClick={() => deleteGroup(g.id)} title="Удалить"><Trash2 size={15} /></button>
                     </>
                   )}
                 </div>
               ))}
-              {groups.length === 0 && <p className={styles.empty}>No groups configured. Add one above.</p>}
+              {groups.length === 0 && <p className={styles.empty}>Группы не настроены. Добавьте выше.</p>}
             </div>
           </section>
 
           {/* Backup Runner */}
           <section className={styles.section}>
-            <h2 className={styles.sectionTitle}>Run Backup</h2>
+            <h2 className={styles.sectionTitle}>Запуск резервного копирования</h2>
             <div className={styles.backupForm}>
               <div className={styles.formRow}>
-                <label>Source group</label>
+                <label>Исходная группа</label>
                 <select className={styles.select} value={sourceId} onChange={e => setSourceId(e.target.value)}>
                   <option value="">— select —</option>
                   {groups.map(g => <option key={g.id} value={g.id}>{g.name} ({roleLabel(g.role)})</option>)}
                 </select>
               </div>
               <div className={styles.formRow}>
-                <label>Target groups (select one or more)</label>
+                <label>Целевые группы (выберите одну или несколько)</label>
                 <div className={styles.checkboxGroup}>
                   {groups.filter(g => g.id !== sourceId).map(g => (
                     <label key={g.id} className={styles.checkboxLabel}>
@@ -433,7 +433,7 @@ export default function BackupPage() {
                     </label>
                   ))}
                   {groups.filter(g => g.id !== sourceId).length === 0 && (
-                    <span className={styles.empty}>Add more groups above</span>
+                    <span className={styles.empty}>Добавьте ещё группы выше</span>
                   )}
                 </div>
               </div>
@@ -441,15 +441,15 @@ export default function BackupPage() {
               <div className={styles.backupActions}>
                 {backupState.status === "running" ? (
                   <button className={styles.btnWarning} onClick={pauseBackup} disabled={pausing}>
-                    {pausing ? <Loader2 size={16} className={styles.spin} /> : <Pause size={16} />} Pause
+                    {pausing ? <Loader2 size={16} className={styles.spin} /> : <Pause size={16} />} Пауза
                   </button>
                 ) : isResumable ? (
                   <button className={styles.btnPrimary} onClick={startBackup} disabled={!canStart || starting}>
-                    {starting ? <Loader2 size={16} className={styles.spin} /> : <RotateCcw size={16} />} Resume
+                    {starting ? <Loader2 size={16} className={styles.spin} /> : <RotateCcw size={16} />} Продолжить
                   </button>
                 ) : (
                   <button className={styles.btnPrimary} onClick={startBackup} disabled={!canStart}>
-                    {starting ? <Loader2 size={16} className={styles.spin} /> : <Play size={16} />} Start Backup
+                    {starting ? <Loader2 size={16} className={styles.spin} /> : <Play size={16} />} Запустить резервное копирование
                   </button>
                 )}
               </div>
@@ -460,16 +460,16 @@ export default function BackupPage() {
             {backupState.status !== "idle" && (
               <div className={styles.progressBox}>
                 <div className={styles.progressHeader}>
-                  {backupState.status === "running" && <><Loader2 size={16} className={styles.spin} /> Backup in progress</>}
-                  {backupState.status === "paused" && <><Pause size={16} /> Paused — {backupState.lastProcessedIndex ?? 0} of {backupState.total} processed</>}
-                  {backupState.status === "interrupted" && <><AlertCircle size={16} className={styles.iconError} /> Interrupted — click Resume to continue</>}
-                  {backupState.status === "completed" && <><CheckCircle2 size={16} className={styles.iconSuccess} /> Backup completed</>}
-                  {backupState.status === "failed" && <><XCircle size={16} className={styles.iconError} /> Backup failed</>}
+                  {backupState.status === "running" && <><Loader2 size={16} className={styles.spin} /> Резервное копирование выполняется</>}
+                  {backupState.status === "paused" && <><Pause size={16} /> Приостановлено — обработано {backupState.lastProcessedIndex ?? 0} из {backupState.total}</>}
+                  {backupState.status === "interrupted" && <><AlertCircle size={16} className={styles.iconError} /> Прервано — нажмите «Продолжить»</>}
+                  {backupState.status === "completed" && <><CheckCircle2 size={16} className={styles.iconSuccess} /> Резервное копирование завершено</>}
+                  {backupState.status === "failed" && <><XCircle size={16} className={styles.iconError} /> Резервное копирование не удалось</>}
                 </div>
 
                 {rateLimitWaitSec > 0 && (
                   <div className={styles.rateLimitBanner}>
-                    <Loader2 size={14} className={styles.spin} /> Rate limited — waiting {rateLimitWaitSec}s...
+                    <Loader2 size={14} className={styles.spin} /> Ограничение запросов — ожидание {rateLimitWaitSec}с...
                   </div>
                 )}
 
@@ -477,21 +477,21 @@ export default function BackupPage() {
                   <div className={styles.progressBarFill} style={{ width: `${progress}%` }} />
                 </div>
                 <div className={styles.progressStats}>
-                  <span>Total: {backupState.total}</span>
-                  <span className={styles.statCopied}>Copied: {backupState.copied}</span>
+                  <span>Всего: {backupState.total}</span>
+                  <span className={styles.statCopied}>Скопировано: {backupState.copied}</span>
                   <button
                     className={`${styles.statSkipped} ${styles.statBtn}`}
                     onClick={() => backupState.skipped > 0 && setSkippedModalOpen(true)}
                     disabled={backupState.skipped === 0}
                   >
-                    Skipped: {backupState.skipped}
+                    Пропущено: {backupState.skipped}
                   </button>
                   {backupState.failed > 0 && (
                     <button
                       className={`${styles.statFailed} ${styles.statBtn}`}
                       onClick={() => setFailedModalOpen(true)}
                     >
-                      Failed: {backupState.failed}
+                      Ошибок: {backupState.failed}
                     </button>
                   )}
                   <span>{progress}%</span>
@@ -525,23 +525,23 @@ export default function BackupPage() {
           {/* Upload Logs */}
           <section className={styles.section}>
             <div className={styles.sectionHeader}>
-              <h2><FileText size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />Upload Logs</h2>
+              <h2><FileText size={16} style={{ verticalAlign: 'middle', marginRight: 6 }} />Логи загрузок</h2>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <select
                   className={styles.selectInline}
                   value={logLevel}
                   onChange={e => { setLogLevel(e.target.value); if (logOpen) fetchLogs(e.target.value); }}
                 >
-                  <option value="">All levels</option>
-                  <option value="error">Error</option>
-                  <option value="warn">Warn</option>
-                  <option value="info">Info</option>
+                  <option value="">Все уровни</option>
+                  <option value="error">Ошибка</option>
+                  <option value="warn">Предупреждение</option>
+                  <option value="info">Инфо</option>
                 </select>
-                <button className={styles.healthRefreshBtn} onClick={() => fetchLogs(logLevel)} disabled={logLoading} title="Refresh">
+                <button className={styles.healthRefreshBtn} onClick={() => fetchLogs(logLevel)} disabled={logLoading} title="Обновить">
                   {logLoading ? <Loader2 size={16} className={styles.spin} /> : <RefreshCw size={16} />}
                 </button>
                 <button className={styles.addBtn} onClick={() => { if (!logOpen) fetchLogs(logLevel); setLogOpen(v => !v); }}>
-                  {logOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />} {logOpen ? 'Hide' : 'Show'}
+                  {logOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />} {logOpen ? 'Скрыть' : 'Показать'}
                 </button>
               </div>
             </div>
@@ -549,7 +549,7 @@ export default function BackupPage() {
             {logOpen && (
               <div className={styles.logList}>
                 {logLoading && <div className={styles.empty}><Loader2 size={14} className={styles.spin} /> Loading…</div>}
-                {!logLoading && logEntries.length === 0 && <div className={styles.empty}>No log entries.</div>}
+                {!logLoading && logEntries.length === 0 && <div className={styles.empty}>Нет записей в логе.</div>}
                 {!logLoading && logEntries.map((e, i) => (
                   <div key={i} className={`${styles.logRow} ${styles[`logLevel_${e.level}`] ?? ''}`}>
                     <span className={styles.logTs}>{new Date(e.ts).toLocaleString()}</span>
@@ -569,7 +569,7 @@ export default function BackupPage() {
         <div className={styles.modalOverlay} onClick={() => setSkippedModalOpen(false)}>
           <div className={styles.modal} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h3>Skipped files ({backupState.skippedFiles?.length ?? 0})</h3>
+              <h3>Пропущенные файлы ({backupState.skippedFiles?.length ?? 0})</h3>
               <button className={styles.iconBtn} onClick={() => setSkippedModalOpen(false)}><X size={18} /></button>
             </div>
             <div className={styles.modalBody}>
@@ -579,7 +579,7 @@ export default function BackupPage() {
                   <span className={styles.fileReason}>{f.reason}</span>
                 </div>
               ))}
-              {!backupState.skippedFiles?.length && <p className={styles.empty}>No skipped files.</p>}
+              {!backupState.skippedFiles?.length && <p className={styles.empty}>Нет пропущенных файлов.</p>}
             </div>
           </div>
         </div>
@@ -590,7 +590,7 @@ export default function BackupPage() {
         <div className={styles.modalOverlay} onClick={() => setFailedModalOpen(false)}>
           <div className={styles.modal} onClick={e => e.stopPropagation()}>
             <div className={styles.modalHeader}>
-              <h3>Failed files ({backupState.failedFiles?.length ?? 0})</h3>
+              <h3>Файлы с ошибками ({backupState.failedFiles?.length ?? 0})</h3>
               <button className={styles.iconBtn} onClick={() => setFailedModalOpen(false)}><X size={18} /></button>
             </div>
             <div className={styles.modalBody}>
@@ -600,7 +600,7 @@ export default function BackupPage() {
                   <span className={styles.fileReason}>{f.reason}</span>
                 </div>
               ))}
-              {!backupState.failedFiles?.length && <p className={styles.empty}>No failed files.</p>}
+              {!backupState.failedFiles?.length && <p className={styles.empty}>Нет файлов с ошибками.</p>}
             </div>
           </div>
         </div>

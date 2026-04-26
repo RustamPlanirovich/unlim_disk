@@ -47,12 +47,12 @@ import { matchesDiskIndexSearch } from "@/lib/search/search";
 // Dynamically import EpubViewer to avoid SSR issues
 const EpubViewer = dynamic(() => import("@/components/viewers/EpubViewer"), {
   ssr: false,
-  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>Loading reader...</div>
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>Загрузка читалки...</div>
 });
 
 const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), {
   ssr: false,
-  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'white' }}>Loading PDF viewer...</div>
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'white' }}>Загрузка PDF...</div>
 });
 
 export default function LibraryPage() {
@@ -186,7 +186,7 @@ export default function LibraryPage() {
   };
 
   const formatTime = (seconds: number) => {
-    if (!isFinite(seconds) || seconds < 0) return 'calculating...';
+    if (!isFinite(seconds) || seconds < 0) return 'вычисление...';
     if (seconds < 60) return `${Math.ceil(seconds)}s`;
     const m = Math.floor(seconds / 60);
     const s = Math.ceil(seconds % 60);
@@ -194,7 +194,7 @@ export default function LibraryPage() {
   };
 
   const formatDate = (timestamp: number) => {
-    if (!timestamp) return 'Unknown date';
+    if (!timestamp) return 'Неизвестная дата';
     const date = new Date(timestamp * 1000);
     return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
@@ -391,7 +391,7 @@ export default function LibraryPage() {
 
   // Delete book
   const handleDelete = async (book: BookItem) => {
-    if (!confirm("Are you sure you want to delete this book?")) return;
+    if (!confirm("Вы уверены, что хотите удалить эту книгу?")) return;
     try {
       const idsToDelete = [book.id];
       await fetch("/api/delete", {
@@ -572,7 +572,7 @@ export default function LibraryPage() {
               <button
                 className={styles.toggleCategoriesBtn}
                 onClick={() => setShowCategories(false)}
-                title="Hide categories"
+                title="Скрыть категории"
               >
                 −
               </button>
@@ -614,7 +614,7 @@ export default function LibraryPage() {
           <button 
             className={styles.hamburgerBtn}
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            title="Open menu"
+            title="Открыть меню"
           >
             <Menu size={24} />
           </button>
@@ -623,7 +623,7 @@ export default function LibraryPage() {
             <Search size={18} style={{ marginRight: '8px', opacity: 0.5 }} />
             <input
               type="text"
-              placeholder="Search books by title, author, year..."
+              placeholder="Поиск книг по названию, автору, году..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -637,12 +637,12 @@ export default function LibraryPage() {
               <button
                 className={`${styles.viewBtn} ${viewMode === 'grid' ? styles.active : ''}`}
                 onClick={() => setViewMode('grid')}
-                title="Grid View"
+                title="Сетка"
               ><LayoutGrid size={18} /></button>
               <button
                 className={`${styles.viewBtn} ${viewMode === 'list' ? styles.active : ''}`}
                 onClick={() => setViewMode('list')}
-                title="List View"
+                title="Список"
               ><List size={18} /></button>
             </div>
 
@@ -650,17 +650,17 @@ export default function LibraryPage() {
               <button
                 className={`${styles.coverSizeBtn} ${coverSize === 'small' ? styles.active : ''}`}
                 onClick={() => setCoverSize('small')}
-                title="Small covers"
+                title="Маленькие обложки"
               >S</button>
               <button
                 className={`${styles.coverSizeBtn} ${coverSize === 'medium' ? styles.active : ''}`}
                 onClick={() => setCoverSize('medium')}
-                title="Medium covers"
+                title="Средние обложки"
               >M</button>
               <button
                 className={`${styles.coverSizeBtn} ${coverSize === 'large' ? styles.active : ''}`}
                 onClick={() => setCoverSize('large')}
-                title="Large covers"
+                title="Большие обложки"
               >L</button>
             </div>
 
@@ -670,7 +670,7 @@ export default function LibraryPage() {
               <button
                 className={styles.showCategoriesBtn}
                 onClick={() => setShowCategories(!showCategories)}
-                title={showCategories ? 'Hide categories' : 'Show categories'}
+                title={showCategories ? 'Скрыть категории' : 'Показать категории'}
               >
                 <FolderOpen size={16} />
                 <span>Categories</span>
@@ -687,16 +687,16 @@ export default function LibraryPage() {
                 }}
                 className={styles.sortSelect}
               >
-                <option value="title-asc">Title A-Z</option>
-                <option value="title-desc">Title Z-A</option>
-                <option value="author-asc">Author A-Z</option>
-                <option value="author-desc">Author Z-A</option>
-                <option value="year-desc">Newest First</option>
-                <option value="year-asc">Oldest First</option>
-                <option value="date-desc">Recently Added</option>
-                <option value="date-asc">Oldest Added</option>
-                <option value="size-desc">Largest First</option>
-                <option value="size-asc">Smallest First</option>
+                <option value="title-asc">Название А-Я</option>
+                <option value="title-desc">Название Я-А</option>
+                <option value="author-asc">Автор А-Я</option>
+                <option value="author-desc">Автор Я-А</option>
+                <option value="year-desc">Сначала новые</option>
+                <option value="year-asc">Сначала старые</option>
+                <option value="date-desc">Недавно добавленные</option>
+                <option value="date-asc">Давно добавленные</option>
+                <option value="size-desc">Сначала большие</option>
+                <option value="size-asc">Сначала маленькие</option>
               </select>
             </div>
 
@@ -714,7 +714,7 @@ export default function LibraryPage() {
               disabled={uploading}
             >
               <Upload size={18} />
-              {uploading ? "Uploading..." : "Add Books"}
+              {uploading ? "Загрузка..." : "Добавить книги"}
             </button>
           </div>
         </div>
@@ -745,16 +745,16 @@ export default function LibraryPage() {
         {/* Content Area */}
         <div className={styles.content}>
           {loading ? (
-            <div className={styles.loadingState}>Loading your library...</div>
+            <div className={styles.loadingState}>Загрузка библиотеки...</div>
           ) : filteredBooks.length === 0 ? (
             <div className={styles.emptyState}>
               <BookOpen size={64} style={{ opacity: 0.3, marginBottom: '16px', color: 'var(--md-sys-color-primary)' }} />
-              <h3>{searchQuery ? "No books found" : "Your library is empty"}</h3>
-              <p>{searchQuery ? "Try adjusting your search" : "Upload books to get started"}</p>
+              <h3>{searchQuery ? "Книги не найдены" : "Библиотека пуста"}</h3>
+              <p>{searchQuery ? "Попробуйте изменить запрос" : "Загрузите книги для начала"}</p>
               {!searchQuery && (
                 <button className={styles.emptyUploadBtn} onClick={() => fileInputRef.current?.click()}>
                   <Plus size={20} />
-                  Upload Books
+                  Загрузить книги
                 </button>
               )}
             </div>
@@ -799,16 +799,16 @@ export default function LibraryPage() {
 
                   {/* Actions */}
                   <div className={styles.actions} onClick={e => e.stopPropagation()}>
-                    <button className={styles.actionBtn} onClick={() => openReader(book)} title="Read">
+                    <button className={styles.actionBtn} onClick={() => openReader(book)} title="Читать">
                       <BookOpen size={16} />
                     </button>
-                    <button className={styles.actionBtn} onClick={() => handleDownload(book)} title="Download">
+                    <button className={styles.actionBtn} onClick={() => handleDownload(book)} title="Скачать">
                       <Download size={16} />
                     </button>
-                    <button className={styles.actionBtn} onClick={() => openBookDetail(book)} title="Details">
+                    <button className={styles.actionBtn} onClick={() => openBookDetail(book)} title="Подробнее">
                       <Info size={16} />
                     </button>
-                    <button className={styles.actionBtn} onClick={() => handleDelete(book)} title="Delete">
+                    <button className={styles.actionBtn} onClick={() => handleDelete(book)} title="Удалить">
                       <Trash2 size={16} />
                     </button>
                   </div>
@@ -825,8 +825,8 @@ export default function LibraryPage() {
         <div className={styles.dropZoneOverlay} onClick={() => setIsDragging(false)}>
           <div className={styles.dropZoneContent}>
             <Upload size={64} />
-            <h2>Drop books here to upload</h2>
-            <p>Books will be added to your library</p>
+            <h2>Перетащите книги для загрузки</h2>
+            <p>Книги будут добавлены в библиотеку</p>
           </div>
         </div>
       )}
@@ -835,11 +835,11 @@ export default function LibraryPage() {
       {uploading && (
         <div className={styles.uploadOverlay}>
           <div className={styles.uploadModal}>
-            <h2>Uploading books...</h2>
+            <h2>Загрузка книг...</h2>
             {uploadProgress ? (
               <div style={{ marginTop: '16px' }}>
                 <p style={{ color: 'var(--md-sys-color-on-surface-variant)', marginBottom: '8px' }}>
-                  Uploading book {uploadProgress.current} of {uploadProgress.total}
+                  Загрузка книги {uploadProgress.current} из {uploadProgress.total}
                 </p>
                 <p style={{ color: 'var(--md-sys-color-on-surface)', fontWeight: 500, marginBottom: '16px' }}>
                   {uploadProgress.filename}
@@ -860,7 +860,7 @@ export default function LibraryPage() {
                 )}
               </div>
             ) : (
-              <p style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>Starting upload...</p>
+              <p style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>Начало загрузки...</p>
             )}
           </div>
         </div>
@@ -871,7 +871,7 @@ export default function LibraryPage() {
         <div className={styles.uploadOverlay} onClick={() => setBookDetail(null)}>
           <div className={styles.bookDetailModal} onClick={e => e.stopPropagation()}>
             <div className={styles.bookDetailHeader}>
-              <h2>Book Details</h2>
+              <h2>Сведения о книге</h2>
               <button className={styles.closeBtn} onClick={() => setBookDetail(null)}>
                 <X size={24} />
               </button>
@@ -916,7 +916,7 @@ export default function LibraryPage() {
 
                 <div>
                   <label className={styles.formLabel}>
-                    <BookMarked size={14} /> Title
+                    <BookMarked size={14} /> Название
                   </label>
                   <input
                     className={styles.inputField}
@@ -927,11 +927,11 @@ export default function LibraryPage() {
 
                 <div>
                   <label className={styles.formLabel}>
-                    <User size={14} /> Author
+                    <User size={14} /> Автор
                   </label>
                   <input
                     className={styles.inputField}
-                    placeholder="e.g., Isaac Asimov"
+                    placeholder="например, Айзек Азимов"
                     value={metaForm.author}
                     onChange={e => setMetaForm({...metaForm, author: e.target.value})}
                   />
@@ -939,18 +939,18 @@ export default function LibraryPage() {
 
                 <div>
                   <label className={styles.formLabel}>
-                    <Calendar size={14} /> Year
+                    <Calendar size={14} /> Год
                   </label>
                   <input
                     className={styles.inputField}
-                    placeholder="e.g., 1951"
+                    placeholder="например, 1951"
                     value={metaForm.year}
                     onChange={e => setMetaForm({...metaForm, year: e.target.value})}
                   />
                 </div>
 
                 <div>
-                  <label className={styles.formLabel}>Cover Image URL</label>
+                  <label className={styles.formLabel}>URL обложки</label>
                   <input
                     className={styles.inputField}
                     placeholder="https://..."
@@ -960,11 +960,11 @@ export default function LibraryPage() {
                 </div>
 
                 <div>
-                  <label className={styles.formLabel}>Description</label>
+                  <label className={styles.formLabel}>Описание</label>
                   <textarea
                     className={styles.inputField}
                     rows={4}
-                    placeholder="Book synopsis..."
+                    placeholder="Аннотация..."
                     value={metaForm.description}
                     onChange={e => setMetaForm({...metaForm, description: e.target.value})}
                   />
@@ -972,12 +972,12 @@ export default function LibraryPage() {
               </div>
 
               <div className={styles.bookDetailActions}>
-                <button className={styles.btnSecondary} onClick={() => setBookDetail(null)}>Cancel</button>
+                <button className={styles.btnSecondary} onClick={() => setBookDetail(null)}>Отмена</button>
                 <button className={styles.btnPrimary} onClick={() => openReader(bookDetail)}>
-                  <BookOpen size={16} /> Read Now
+                  <BookOpen size={16} /> Читать
                 </button>
                 <button className={styles.btnPrimary} onClick={saveMetadata}>
-                  <Edit2 size={16} /> Save Changes
+                  <Edit2 size={16} /> Сохранить
                 </button>
               </div>
             </div>
@@ -996,7 +996,7 @@ export default function LibraryPage() {
                 {readerContext.author && <span className={styles.readerAuthor}> by {readerContext.author}</span>}
               </div>
               <div className={styles.readerActions}>
-                <button className={styles.actionBtn} onClick={() => handleDownload(readerContext)} title="Download">
+                <button className={styles.actionBtn} onClick={() => handleDownload(readerContext)} title="Скачать">
                   <Download size={16} /> Download
                 </button>
                 <button className={styles.closeBtn} onClick={() => setReaderContext(null)}>
@@ -1014,9 +1014,9 @@ export default function LibraryPage() {
               ) : (
                 <div className={styles.noPreview}>
                   <BookMarked size={64} style={{ opacity: 0.5, marginBottom: '16px' }} />
-                  <p>No preview available for this format</p>
+                  <p>Предпросмотр недоступен для этого формата</p>
                   <button className={styles.btnPrimary} onClick={() => handleDownload(readerContext)}>
-                    <Download size={16} /> Download to Read
+                    <Download size={16} /> Скачать для чтения
                   </button>
                 </div>
               )}
@@ -1032,7 +1032,7 @@ export default function LibraryPage() {
         <button
           className={styles.fabMain}
           onClick={() => fileInputRef.current?.click()}
-          aria-label="Upload book"
+          aria-label="Загрузить книгу"
         >
           <Upload size={24} />
         </button>
@@ -1042,18 +1042,18 @@ export default function LibraryPage() {
       <nav className={styles.mobileBottomNav}>
         <Link href="/" className={styles.mobileNavItem}>
           <HardDrive size={22} />
-          <span>Drive</span>
+          <span>Диск</span>
         </Link>
         <Link href="/books" className={`${styles.mobileNavItem} ${styles.mobileNavActive}`}>
           <BookOpen size={22} />
-          <span>Library</span>
+          <span>Библиотека</span>
         </Link>
         <button
           className={styles.mobileNavItem}
           onClick={() => setMobileMenuOpen(true)}
         >
           <Menu size={22} />
-          <span>Menu</span>
+          <span>Меню</span>
         </button>
       </nav>
 

@@ -5,9 +5,7 @@ import { addCachedMessages } from './messageCache';
 import { addItem } from '@/lib/diskIndex/operations';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { logUploadEvent } from '@/lib/upload/uploadLog';
-
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const ENABLED = process.env.TELEGRAM_BOT_RECEIVER !== 'false';
+import { getBotToken, isBotReceiverEnabled } from '@/lib/settings/storage';
 const POLL_INTERVAL_MS = 3000;
 const STATE_FILE = path.join(process.cwd(), 'data', 'bot-receiver-state.json');
 
@@ -53,8 +51,9 @@ class BotReceiver {
   }
 
   async start(): Promise<void> {
-    if (!ENABLED) return;
+    if (!isBotReceiverEnabled()) return;
     if (this.isRunning) return;
+    const BOT_TOKEN = getBotToken();
     if (!BOT_TOKEN) {
       logUploadEvent('warn', 'Bot receiver skipped because TELEGRAM_BOT_TOKEN is missing');
       return;
@@ -82,7 +81,8 @@ class BotReceiver {
   }
 
   private async pollOnce(): Promise<void> {
-    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/getUpdates?timeout=0&offset=${this.offset + 1}`);
+    const token = getBotToken();
+    const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates?timeout=0&offset=${this.offset + 1}`);
     if (!res.ok) throw new Error(`getUpdates failed: ${res.status}`);
 
     const data = await res.json() as { ok: boolean; result: TelegramBotUpdate[] };
@@ -103,18 +103,19 @@ class BotReceiver {
     const file = message.document || message.photo?.[message.photo.length - 1];
     if (!file) return;
 
+    const token = getBotToken();
     const fileId = file.file_id;
     const metaName = message.document?.file_name || `BotFile_${message.message_id}`;
     const mimeType = message.document?.mime_type || 'application/octet-stream';
     const groupId = getActiveGroupId();
 
-    const fileInfoRes = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/getFile?file_id=${encodeURIComponent(fileId)}`);
+    const fileInfoRes = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`);
     if (!fileInfoRes.ok) throw new Error(`getFile failed: ${fileInfoRes.status}`);
 
     const fileInfo = await fileInfoRes.json() as { ok: boolean; result: { file_path: string } };
     if (!fileInfo.ok || !fileInfo.result?.file_path) throw new Error('Telegram getFile returned no file_path');
 
-    const downloadRes = await fetch(`https://api.telegram.org/file/bot${BOT_TOKEN}/${fileInfo.result.file_path}`);
+    const downloadRes = await fetch(`https://api.telegram.org/file/bot${token}/${fileInfo.result.file_path}`);
     if (!downloadRes.ok) throw new Error(`download failed: ${downloadRes.status}`);
 
     const buffer = Buffer.from(await downloadRes.arrayBuffer());

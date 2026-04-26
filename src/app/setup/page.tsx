@@ -122,11 +122,11 @@ export default function SetupPage() {
       <div className={styles.setupCard}>
         <div className={styles.brand}>
           <Cloud className={styles.brandIcon} size={32} />
-          <span>Telegram Drive Setup</span>
+          <span>Настройка Telegram Drive</span>
         </div>
-        
+
         {step !== "success" && (
-          <p className={styles.title}>Securely authenticate to generate your server keys.</p>
+          <p className={styles.title}>Войдите в аккаунт для генерации серверных ключей.</p>
         )}
 
         {error && <div className={styles.errorBox}>{error}</div>}
@@ -134,11 +134,11 @@ export default function SetupPage() {
         {step === "phone" && (
           <>
             <div className={styles.formGroup}>
-              <label>Phone Number</label>
-              <input 
-                type="text" 
-                className={styles.input} 
-                placeholder="+1234567890" 
+              <label>Номер телефона</label>
+              <input
+                type="text"
+                className={styles.input}
+                placeholder="+79001234567"
                 value={phone}
                 onChange={e => setPhone(e.target.value)}
                 disabled={loading}
@@ -146,7 +146,7 @@ export default function SetupPage() {
             </div>
             <button className={styles.button} onClick={requestPhoneCode} disabled={loading || !phone}>
               <PhoneCall size={18} />
-              {loading ? "Sending Code..." : "Send Login Code"}
+              {loading ? "Отправка кода..." : "Отправить код"}
             </button>
           </>
         )}
@@ -154,11 +154,11 @@ export default function SetupPage() {
         {step === "code" && (
           <>
             <div className={styles.formGroup}>
-              <label>Telegram Login Code</label>
-              <input 
-                type="text" 
-                className={styles.input} 
-                placeholder="12345" 
+              <label>Код из Telegram</label>
+              <input
+                type="text"
+                className={styles.input}
+                placeholder="12345"
                 value={code}
                 onChange={e => setCode(e.target.value)}
                 disabled={loading}
@@ -166,7 +166,7 @@ export default function SetupPage() {
             </div>
             <button className={styles.button} onClick={submitCode} disabled={loading || !code}>
               <Lock size={18} />
-              {loading ? "Verifying..." : "Sign In"}
+              {loading ? "Проверка..." : "Войти"}
             </button>
           </>
         )}
@@ -174,11 +174,11 @@ export default function SetupPage() {
         {step === "password" && (
           <>
             <div className={styles.formGroup}>
-              <label>Two-Step Verification Password</label>
-              <input 
-                type="password" 
-                className={styles.input} 
-                placeholder="Your 2FA Password" 
+              <label>Пароль двухэтапной проверки</label>
+              <input
+                type="password"
+                className={styles.input}
+                placeholder="Ваш пароль 2FA"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 disabled={loading}
@@ -186,7 +186,7 @@ export default function SetupPage() {
             </div>
             <button className={styles.button} onClick={submitPassword} disabled={loading || !password}>
               <Lock size={18} />
-              {loading ? "Verifying..." : "Unlock"}
+              {loading ? "Проверка..." : "Разблокировать"}
             </button>
           </>
         )}
@@ -194,9 +194,9 @@ export default function SetupPage() {
         {step === "success" && (
           <div className={styles.successBox}>
             <CheckCircle size={48} color="#22c55e" style={{ margin: "0 auto" }} />
-            <h3 style={{ color: "white" }}>Authentication Complete!</h3>
+            <h3 style={{ color: "white" }}>Авторизация завершена!</h3>
             <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-              Copy the session string below and save it to your Vercel Environment Variables as <strong style={{color:"white"}}>TELEGRAM_SESSION</strong>, or paste it in your `.env.local` file and reboot the server.
+              Скопируйте строку сессии ниже и сохраните её в переменных окружения Vercel как <strong style={{color:"white"}}>TELEGRAM_SESSION</strong>, или вставьте в файл `.env.local` и перезапустите сервер.
             </p>
             <div className={styles.sessionStringBox} onClick={(e) => {
               const selection = window.getSelection();

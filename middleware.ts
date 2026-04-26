@@ -6,7 +6,15 @@ const PROTECTED_PATHS = ['/', '/books', '/backup'];
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  if (pathname.startsWith('/setup') || pathname.startsWith('/api')) {
+  if (pathname.startsWith('/setup') || pathname === '/api/auth' || pathname.startsWith('/api/auth/')) {
+    return NextResponse.next();
+  }
+
+  if (pathname.startsWith('/api')) {
+    const session = req.cookies.get('ud_session')?.value;
+    if (!await verifyAppSessionCookie(session)) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
     return NextResponse.next();
   }
 

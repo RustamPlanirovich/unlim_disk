@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  HardDrive, BookOpen, Shield, X, ChevronLeft,
+  HardDrive, BookOpen, Shield, Settings, X, ChevronLeft,
   ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2,
 } from "lucide-react";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
@@ -22,7 +22,7 @@ interface SidebarProps {
   onGroupsOpen?: (v: boolean) => void;
   onSwitchGroup?: (id: string) => void;
   // active page override (for pages that don't use router)
-  activePage?: "drive" | "books" | "backup";
+  activePage?: "drive" | "books" | "backup" | "settings";
 }
 
 export default function Sidebar({
@@ -41,11 +41,12 @@ export default function Sidebar({
   const backup = useBackupStatus(5000);
   const isRunning = backup.status === "running";
 
-  const isActive = (page: "drive" | "books" | "backup") => {
+  const isActive = (page: "drive" | "books" | "backup" | "settings") => {
     if (activePage) return activePage === page;
     if (page === "drive") return pathname === "/";
     if (page === "books") return pathname === "/books";
     if (page === "backup") return pathname === "/backup";
+    if (page === "settings") return pathname === "/settings";
     return false;
   };
 
@@ -72,7 +73,7 @@ export default function Sidebar({
           <button
             className={styles.collapseBtn}
             onClick={() => onCollapse(!collapsed)}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Развернуть" : "Свернуть"}
           >
             {collapsed ? <ChevronRightIcon size={18} /> : <ChevronLeft size={18} />}
           </button>
@@ -81,27 +82,31 @@ export default function Sidebar({
         <div className={styles.nav}>
           <Link href="/" className={`${styles.navItem} ${isActive("drive") ? styles.active : ""}`}>
             <HardDrive size={18} />
-            {!collapsed && <span>My Drive</span>}
+            {!collapsed && <span>Мой диск</span>}
           </Link>
           <Link href="/books" className={`${styles.navItem} ${isActive("books") ? styles.active : ""}`}>
             <BookOpen size={18} />
-            {!collapsed && <span>My Library</span>}
+            {!collapsed && <span>Библиотека</span>}
           </Link>
           <Link href="/backup" className={`${styles.navItem} ${isActive("backup") ? styles.active : ""}`}>
             <Shield size={18} />
-            {!collapsed && <span>Backup</span>}
+            {!collapsed && <span>Бэкап</span>}
             {isRunning && (
-              <span className={styles.backupBadge} title="Backup in progress">
+              <span className={styles.backupBadge} title="Идёт резервное копирование">
                 <Loader2 size={13} className={styles.spin} />
               </span>
             )}
+          </Link>
+          <Link href="/settings" className={`${styles.navItem} ${isActive("settings") ? styles.active : ""}`}>
+            <Settings size={18} />
+            {!collapsed && <span>Настройки</span>}
           </Link>
 
           {!collapsed && groups.length > 0 && onSwitchGroup && (
             <div className={styles.groupSwitcher}>
               <button className={styles.groupSwitcherBtn} onClick={() => onGroupsOpen?.(!groupsOpen)}>
                 <HardDrive size={15} />
-                <span className={styles.groupSwitcherName}>{activeGroup?.name || "No active group"}</span>
+                <span className={styles.groupSwitcherName}>{activeGroup?.name || "Нет активной группы"}</span>
                 <ChevronDown size={14} className={groupsOpen ? styles.groupChevronOpen : ""} />
               </button>
               {groupsOpen && (

@@ -70,7 +70,7 @@ import {
 // Dynamically import PdfViewer to avoid SSR issues
 const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), {
   ssr: false,
-  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Loading PDF viewer...</div>
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Загрузка PDF...</div>
 });
 
 export default function Dashboard() {
@@ -676,7 +676,7 @@ export default function Dashboard() {
   }, [handleDragEnter, handleDragOver, handleDragLeave, handleDrop]);
 
   const handleCreateFolder = async () => {
-    const folderName = prompt("Enter new folder name:");
+    const folderName = prompt("Введите название папки:");
     if (!folderName) return;
 
     try {
@@ -697,7 +697,7 @@ export default function Dashboard() {
   };
 
   const handleDelete = async (item: DriveItem) => {
-    if (!confirm("Are you sure you want to delete this?")) return;
+    if (!confirm("Вы уверены, что хотите удалить этот элемент?")) return;
     try {
       const idsToDelete = getItemIds(item);
       const res = await fetch("/api/delete", {
@@ -1034,7 +1034,7 @@ export default function Dashboard() {
   };
 
   const formatDate = (timestamp: number) => {
-    if (!timestamp) return 'Unknown date';
+    if (!timestamp) return 'Неизвестная дата';
     const date = new Date(timestamp * 1000);
     return date.toLocaleDateString() + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
@@ -1104,42 +1104,42 @@ export default function Dashboard() {
           <button 
             className={styles.hamburgerBtn}
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            title="Open menu"
+            title="Открыть меню"
           >
             <Menu size={24} />
           </button>
           
           <div className={styles.searchBar}>
-            <input 
-              type="text" 
-              placeholder="Search files by title, author, year, size..." 
+            <input
+              type="text"
+              placeholder="Поиск файлов по названию, автору, году, размеру..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
           <div className={styles.headerActions}>
             <div className={styles.viewToggle}>
-              <button 
+              <button
                 className={`${styles.viewBtn} ${viewMode === 'grid' ? styles.active : ''}`}
                 onClick={() => setViewMode('grid')}
-                title="Grid View"
+                title="Сетка"
               ><LayoutGrid size={18} /></button>
-              <button 
+              <button
                 className={`${styles.viewBtn} ${viewMode === 'list' ? styles.active : ''}`}
                 onClick={() => setViewMode('list')}
-                title="List View"
+                title="Список"
               ><List size={18} /></button>
             </div>
             
             <div className={styles.totalCount}>
-              Total Media: {totalCount} items · {formatSize(totalSize)}
+              Всего: {totalCount} файлов · {formatSize(totalSize)}
             </div>
             <ThemeToggle />
-            <button className={styles.newTextBtn} onClick={openTextEditor} disabled={backupRunning} title={backupRunning ? 'Backup in progress — uploads disabled' : undefined}>
-              <Plus size={18} /> New Text
+            <button className={styles.newTextBtn} onClick={openTextEditor} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+              <Plus size={18} /> Новый текст
             </button>
-            <button className={styles.newFolderBtn} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Backup in progress — uploads disabled' : undefined}>
-              <FolderPlus size={18} /> New Folder
+            <button className={styles.newFolderBtn} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+              <FolderPlus size={18} /> Новая папка
             </button>
             <input
               type="file"
@@ -1153,10 +1153,10 @@ export default function Dashboard() {
               className={styles.uploadBtn}
               onClick={() => fileInputRef.current?.click()}
               disabled={backupRunning}
-              title={backupRunning ? 'Backup in progress — uploads disabled' : undefined}
+              title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}
             >
               <Upload size={18} />
-              Upload Files
+              Загрузить файлы
             </button>
           </div>
         </div>
@@ -1165,18 +1165,18 @@ export default function Dashboard() {
           {backupRunning && (
             <div className={styles.backupBanner}>
               <Loader2 size={16} className={styles.spin} />
-              Backup in progress — uploads are disabled until it completes
+              Идёт резервное копирование — загрузка файлов недоступна до его завершения
             </div>
           )}
           <div className={styles.contentHeader}>
             <div className={styles.breadcrumb}>
               <span onClick={() => { setCurrentPath('/'); setSearchQuery(''); }} className={currentPath === '/' && !searchQuery ? styles.active : ''}>
-                My Drive
+                Мой диск
               </span>
               {searchQuery ? (
                 <div style={{ display: 'flex', alignItems: 'center' }}>
                   <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} />
-                  <span className={styles.active}>Search Results</span>
+                  <span className={styles.active}>Результаты поиска</span>
                 </div>
               ) : (
                 breadcrumbs.map((crumb, idx) => (
@@ -1195,10 +1195,10 @@ export default function Dashboard() {
           </div>
 
           {loading ? (
-            <div style={{ padding: '40px', color: 'var(--md-sys-color-on-surface-variant)' }}>Loading files...</div>
+            <div style={{ padding: '40px', color: 'var(--md-sys-color-on-surface-variant)' }}>Загрузка файлов...</div>
           ) : items.length === 0 ? (
             <div style={{ padding: '40px', color: 'var(--md-sys-color-on-surface-variant)' }}>
-              {searchQuery ? "No matching files found." : "This folder is empty."}
+              {searchQuery ? "Файлы не найдены." : "Папка пуста."}
             </div>
           ) : (
             <div className={viewMode === 'grid' ? styles.fileGrid : styles.fileList}>
@@ -1264,22 +1264,22 @@ export default function Dashboard() {
                   {!selectionMode && (
                     <div className={styles.actions} onClick={e => e.stopPropagation()}>
                       {item.type === 'file' && (
-                        <button className={styles.actionBtn} onClick={() => handleDownload(item)} title="Download">
+                        <button className={styles.actionBtn} onClick={() => handleDownload(item)} title="Скачать">
                           <Download size={16} />
                         </button>
                       )}
                       {item.type === 'folder' && (
-                        <button className={styles.actionBtn} onClick={() => openShareFolderModal(item)} title="Share Folder">
+                        <button className={styles.actionBtn} onClick={() => openShareFolderModal(item)} title="Поделиться папкой">
                           <Share2 size={16} />
                         </button>
                       )}
-                      <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Edit Info">
+                      <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Редактировать">
                         <Info size={16} />
                       </button>
-                      <button className={styles.actionBtn} onClick={() => openMoveModal(item)} title="Move To">
+                      <button className={styles.actionBtn} onClick={() => openMoveModal(item)} title="Переместить">
                         <CornerUpRight size={16} />
                       </button>
-                      <button className={styles.actionBtn} onClick={() => handleDelete(item)} title="Delete">
+                      <button className={styles.actionBtn} onClick={() => handleDelete(item)} title="Удалить">
                         <Trash2 size={16} />
                       </button>
                     </div>
@@ -1352,8 +1352,8 @@ export default function Dashboard() {
         <div className={styles.dropZoneOverlay} onClick={() => setIsDragging(false)}>
           <div className={styles.dropZoneContent}>
             <Upload size={64} />
-            <h2>Drop files here to upload</h2>
-            <p>Files will be uploaded to the current folder</p>
+            <h2>Перетащите файлы для загрузки</h2>
+            <p>Файлы будут загружены в текущую папку</p>
           </div>
         </div>
       )}
@@ -1396,14 +1396,14 @@ export default function Dashboard() {
                     style={{ cursor: isInvalid ? 'not-allowed' : 'pointer', opacity: isInvalid ? 0.5 : 1 }}
                   >
                     <Folder size={18} style={{ display: 'inline', marginRight: '12px', verticalAlign: 'text-bottom', color: '#3b82f6' }} />
-                    <span style={{ fontWeight: 500 }}>{path === '/' ? 'My Drive (Root)' : path}</span>
+                    <span style={{ fontWeight: 500 }}>{path === '/' ? 'Мой диск (корень)' : path}</span>
                     {isInvalid && <span style={{ marginLeft: 'auto', color: '#ef4444', fontSize: '0.85rem' }}>Недопустимо</span>}
                   </div>
                 );
               })}
             </div>
             <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
-              <button className={styles.modalBtnSecondary} onClick={() => setMoveContext(null)}>Cancel</button>
+              <button className={styles.modalBtnSecondary} onClick={() => setMoveContext(null)}>Отмена</button>
             </div>
           </div>
         </div>
@@ -1414,11 +1414,11 @@ export default function Dashboard() {
           <div className={styles.textEditorModal} onClick={e => e.stopPropagation()}>
             <div className={styles.textEditorHeader}>
               <div>
-                <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{editingTextFile ? 'Edit Text File' : 'New Text File'}</h2>
+                <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{editingTextFile ? 'Редактировать файл' : 'Новый текстовый файл'}</h2>
                 <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
                   {editingTextFile
-                    ? `Editing ${editingTextFile.filename || 'text file'}`
-                    : `Create a simple .txt file in ${currentPath === '/' ? 'root' : currentPath}`}
+                    ? `Редактирование: ${editingTextFile.filename || 'текстовый файл'}`
+                    : `Создать .txt файл в ${currentPath === '/' ? 'корне' : currentPath}`}
                 </p>
               </div>
               <button className={styles.viewerCloseBtn} onClick={resetTextEditor}><X size={20} /></button>
@@ -1426,27 +1426,27 @@ export default function Dashboard() {
 
             <div className={styles.textEditorBody}>
               <div>
-                <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>File name</label>
+                <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Имя файла</label>
                 <input
                   className={styles.inputField}
-                  placeholder="note.txt"
+                  placeholder="заметка.txt"
                   value={textForm.filename}
                   onChange={(e) => setTextForm({ ...textForm, filename: e.target.value })}
                 />
               </div>
 
               <div className={styles.textEditorMetaRow}>
-                <div className={styles.textEditorMetaChip}>Path: {editingTextFile?.path || currentPath}</div>
-                <div className={styles.textEditorMetaChip}>Size: {new Blob([textForm.content]).size} B</div>
-                {savedTextFileId && <div className={styles.textEditorMetaChip}>Saved</div>}
+                <div className={styles.textEditorMetaChip}>Путь: {editingTextFile?.path || currentPath}</div>
+                <div className={styles.textEditorMetaChip}>Размер: {new Blob([textForm.content]).size} Б</div>
+                {savedTextFileId && <div className={styles.textEditorMetaChip}>Сохранено</div>}
               </div>
 
               {textEditorLoading ? (
-                <div className={styles.textPreviewStatus}>Loading text file...</div>
+                <div className={styles.textPreviewStatus}>Загрузка файла...</div>
               ) : (
                 <textarea
                   className={styles.textEditorTextarea}
-                  placeholder="Start typing..."
+                  placeholder="Начните вводить текст..."
                   value={textForm.content}
                   onChange={(e) => {
                     setSavedTextFileId(null);
@@ -1462,9 +1462,9 @@ export default function Dashboard() {
 
               {savedTextFileId && (
                 <div className={styles.textEditorShareRow}>
-                  <span className={styles.textEditorShareLabel}>Public link ready</span>
+                  <span className={styles.textEditorShareLabel}>Публичная ссылка готова</span>
                   <button className={styles.modalBtnSecondary} onClick={copyShareLink}>
-                    <Copy size={16} /> Copy Link
+                    <Copy size={16} /> Копировать ссылку
                   </button>
                 </div>
               )}
@@ -1472,14 +1472,14 @@ export default function Dashboard() {
 
             <div className={styles.textEditorActions}>
               <button className={styles.modalBtnSecondary} onClick={downloadTextDraft}>
-                <Download size={16} /> Download
+                <Download size={16} /> Скачать
               </button>
               <button className={styles.modalBtnSecondary} onClick={shareTextFile}>
-                <Share2 size={16} /> Share
+                <Share2 size={16} /> Поделиться
               </button>
-              <button className={styles.modalBtnSecondary} onClick={resetTextEditor}>Cancel</button>
+              <button className={styles.modalBtnSecondary} onClick={resetTextEditor}>Отмена</button>
               <button className={styles.modalBtn} onClick={saveTextFile} disabled={textEditorSaving}>
-                <Save size={16} /> {textEditorSaving ? 'Saving...' : 'Save'}
+                <Save size={16} /> {textEditorSaving ? 'Сохранение...' : 'Сохранить'}
               </button>
             </div>
           </div>
@@ -1491,15 +1491,15 @@ export default function Dashboard() {
         <div className={styles.uploadOverlay} onClick={() => setMetadataContext(null)}>
           <div className={styles.metadataModal} onClick={e => e.stopPropagation()}>
             <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px' }}>
-              <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>File Information</h2>
-              <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>Customize the metadata for this file.</p>
+              <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>Информация о файле</h2>
+              <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>Редактировать метаданные файла.</p>
             </div>
-            
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', textAlign: 'left' }}>
               <div>
-                <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>File Name / Title</label>
-                <input 
-                  className={styles.inputField} placeholder="e.g., Foundation.pdf" 
+                <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Имя файла / Название</label>
+                <input
+                  className={styles.inputField} placeholder="например, Foundation.pdf" 
                   value={metaForm.filename} onChange={e => setMetaForm({...metaForm, filename: e.target.value})} 
                 />
               </div>
@@ -1507,30 +1507,30 @@ export default function Dashboard() {
               {metadataContext.type === 'file' && (
                 <div className={styles.metadataGrid}>
                   <div>
-                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Author</label>
-                    <input 
-                      className={styles.inputField} placeholder="e.g., Isaac Asimov" 
-                      value={metaForm.author} onChange={e => setMetaForm({...metaForm, author: e.target.value})} 
+                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Автор</label>
+                    <input
+                      className={styles.inputField} placeholder="например, Айзек Азимов"
+                      value={metaForm.author} onChange={e => setMetaForm({...metaForm, author: e.target.value})}
                     />
                   </div>
                   <div>
-                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Publication Year</label>
-                    <input 
-                      className={styles.inputField} placeholder="e.g., 1951" 
-                      value={metaForm.year} onChange={e => setMetaForm({...metaForm, year: e.target.value})} 
+                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Год издания</label>
+                    <input
+                      className={styles.inputField} placeholder="например, 1951"
+                      value={metaForm.year} onChange={e => setMetaForm({...metaForm, year: e.target.value})}
                     />
                   </div>
                   <div style={{ gridColumn: 'span 2' }}>
-                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Cover Image URL</label>
-                    <input 
-                      className={styles.inputField} placeholder="https://..." 
-                      value={metaForm.coverUrl} onChange={e => setMetaForm({...metaForm, coverUrl: e.target.value})} 
+                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>URL обложки</label>
+                    <input
+                      className={styles.inputField} placeholder="https://..."
+                      value={metaForm.coverUrl} onChange={e => setMetaForm({...metaForm, coverUrl: e.target.value})}
                     />
                   </div>
                   <div style={{ gridColumn: 'span 2' }}>
-                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Description / Synopsis</label>
-                    <textarea 
-                      className={styles.inputField} placeholder="Write a summary..." rows={4}
+                    <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Описание / Аннотация</label>
+                    <textarea
+                      className={styles.inputField} placeholder="Краткое содержание..." rows={4}
                       style={{ resize: 'vertical' }}
                       value={metaForm.description} onChange={e => setMetaForm({...metaForm, description: e.target.value})} 
                     />
@@ -1540,8 +1540,8 @@ export default function Dashboard() {
             </div>
             
             <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
-              <button className={styles.modalBtnSecondary} onClick={() => setMetadataContext(null)}>Cancel</button>
-              <button className={styles.modalBtn} onClick={saveMetadata}>Save Changes</button>
+              <button className={styles.modalBtnSecondary} onClick={() => setMetadataContext(null)}>Отмена</button>
+              <button className={styles.modalBtn} onClick={saveMetadata}>Сохранить</button>
             </div>
           </div>
         </div>
@@ -1657,8 +1657,8 @@ export default function Dashboard() {
                 ) : (
                   <div style={{ textAlign: 'center', color: '#888' }}>
                     <FileIcon size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
-                    <p>No preview available for this file type.</p>
-                    <a href={getItemStreamUrl(viewerContext, true)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Download File Instead</a>
+                    <p>Предпросмотр недоступен для этого типа файла.</p>
+                    <a href={getItemStreamUrl(viewerContext, true)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Скачать файл</a>
                   </div>
                 )}
               </div>
@@ -1747,7 +1747,7 @@ export default function Dashboard() {
         {/* Speed dial options */}
         <div className={styles.fabOptions}>
           <div className={styles.fabOption}>
-            <span className={styles.fabOptionLabel}>New Text File</span>
+            <span className={styles.fabOptionLabel}>Новый текст</span>
             <button
               className={`${styles.fabOptionBtn} ${styles.fabOptionBtnText}`}
               onClick={() => { setFabOpen(false); openTextEditor(); }}
@@ -1756,7 +1756,7 @@ export default function Dashboard() {
             </button>
           </div>
           <div className={styles.fabOption}>
-            <span className={styles.fabOptionLabel}>New Folder</span>
+            <span className={styles.fabOptionLabel}>Новая папка</span>
             <button
               className={`${styles.fabOptionBtn} ${styles.fabOptionBtnFolder}`}
               onClick={() => { setFabOpen(false); handleCreateFolder(); }}
@@ -1766,7 +1766,7 @@ export default function Dashboard() {
             </button>
           </div>
           <div className={styles.fabOption}>
-            <span className={styles.fabOptionLabel}>Upload Files</span>
+            <span className={styles.fabOptionLabel}>Загрузить файлы</span>
             <button
               className={`${styles.fabOptionBtn} ${styles.fabOptionBtnUpload}`}
               onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }}
@@ -1781,7 +1781,7 @@ export default function Dashboard() {
         <button
           className={styles.fabMain}
           onClick={() => setFabOpen(!fabOpen)}
-          aria-label="Actions"
+          aria-label="Действия"
         >
           <Plus size={24} />
         </button>
@@ -1794,22 +1794,22 @@ export default function Dashboard() {
           onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}
         >
           <HardDrive size={22} />
-          <span>Drive</span>
+          <span>Диск</span>
         </button>
         <Link href="/books" className={styles.mobileNavItem}>
           <BookOpen size={22} />
-          <span>Library</span>
+          <span>Библиотека</span>
         </Link>
         <Link href="/backup" className={styles.mobileNavItem}>
           <Shield size={22} />
-          <span>Backup</span>
+          <span>Бэкап</span>
         </Link>
         <button
           className={styles.mobileNavItem}
           onClick={() => setMobileMenuOpen(true)}
         >
           <Menu size={22} />
-          <span>Menu</span>
+          <span>Меню</span>
         </button>
       </nav>
 

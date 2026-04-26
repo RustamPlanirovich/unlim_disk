@@ -1,11 +1,11 @@
 import { getTelegramClient } from './client';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { logUploadEvent } from '@/lib/upload/uploadLog';
-
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const NOTIFICATION_CHAT_ID = process.env.TELEGRAM_BOT_NOTIFY_CHAT_ID;
+import { getBotToken, getNotifyChatId } from '@/lib/settings/storage';
 
 export async function sendBotNotification(message: string): Promise<void> {
+  const BOT_TOKEN = getBotToken();
+  const NOTIFICATION_CHAT_ID = getNotifyChatId();
   if (!BOT_TOKEN || !NOTIFICATION_CHAT_ID) return;
 
   try {

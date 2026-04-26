@@ -109,7 +109,6 @@ async function uploadFileToTarget(
   file: DiskIndexFileItem,
   sourceGroupId: string,
   targetGroupId: string,
-  targetIndex: any,
   targetKeys: Set<string>,
 ): Promise<'copied' | 'skipped' | 'failed' | 'paused' | { error: string }> {
   const key = `${file.path}::${file.filename}`;
@@ -145,7 +144,7 @@ async function uploadFileToTarget(
           if (i < file.chunkIds.length - 1) await sleep(1000);
         }
 
-        addItem(targetIndex, {
+        addItem(targetGroupId, {
           id: newChunkIds[0],
           type: 'file',
           filename: file.filename,
@@ -195,7 +194,7 @@ async function uploadFileToTarget(
       });
 
       const doc = (sent as any).media?.document;
-      addItem(targetIndex, {
+      addItem(targetGroupId, {
         id: (sent as any).id,
         type: 'file',
         filename: file.filename,
@@ -236,7 +235,15 @@ async function uploadFileToTarget(
   return { error: lastErr?.message || 'Unknown error' };
 }
 
+function normalizeGroupId(id: string): string {
+  const n = id.replace(/^-100/, '');
+  if (/^\d+$/.test(n) && !id.startsWith('-')) return `-100${n}`;
+  return id;
+}
+
 async function runBackup(sourceGroupId: string, targetGroupIds: string[], resumeFrom: number = 0) {
+  sourceGroupId = normalizeGroupId(sourceGroupId);
+  targetGroupIds = targetGroupIds.map(normalizeGroupId);
   const existing = readState();
   const isResume = resumeFrom > 0 && existing?.status !== 'idle';
 
@@ -287,6 +294,21 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
 
   try {
     const client = await getTelegramClient();
+
+    // Resolve all group entities upfront via dialogs to populate gramjs entity cache
+    const dialogs = await client.getDialogs({ limit: 500 });
+    const allGroupIds = [sourceGroupId, ...targetGroupIds];
+    for (const gid of allGroupIds) {
+      const numId = BigInt(gid.replace(/^-100/, ''));
+      const found = dialogs.find((d: any) => {
+        const eid = d.entity?.id;
+        return eid !== undefined && BigInt(eid) === numId;
+      });
+      if (!found) {
+        throw new Error(`Account is not a member of group ${gid}. Please join the group first.`);
+      }
+    }
+
     const sourceIndex = await loadDiskIndex(sourceGroupId);
 
     const allSourceFiles: DiskIndexFileItem[] = [];
@@ -300,7 +322,7 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
     writeState(state);
 
     // Load all target indexes and build key sets
-    const targetData: { index: any; keys: Set<string>; progress: TargetProgress }[] = [];
+    const targetData: { keys: Set<string>; progress: TargetProgress }[] = [];
     for (const tgId of targetGroupIds) {
       const idx = await loadDiskIndex(tgId);
       const keys = new Set<string>();
@@ -311,7 +333,7 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
       }
       const progress = state.targets.find(t => t.groupId === tgId) || { groupId: tgId, copied: 0, skipped: 0, failed: 0, status: 'pending' as const };
       progress.status = 'running';
-      targetData.push({ index: idx, keys, progress });
+      targetData.push({ keys, progress });
     }
     writeState(state);
 
@@ -359,7 +381,7 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
           return;
         }
 
-        const result = await uploadFileToTarget(client, file, sourceGroupId, td.progress.groupId, td.index, td.keys);
+        const result = await uploadFileToTarget(client, file, sourceGroupId, td.progress.groupId, td.keys);
 
         if (result === 'paused') {
           state.status = 'paused';
@@ -392,7 +414,8 @@ async function runBackup(sourceGroupId: string, targetGroupIds: string[], resume
 
     // Save all target indexes
     for (const td of targetData) {
-      await saveDiskIndex(td.index, td.progress.groupId);
+      const finalIndex = await loadDiskIndex(td.progress.groupId);
+      await saveDiskIndex(finalIndex, td.progress.groupId);
       td.progress.status = 'completed';
     }
 

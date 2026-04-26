@@ -41,8 +41,8 @@ export const getTelegramClient = async () => {
         throw new Error("The session string is invalid or expired. Please re-run the login script.");
     }
 
-    // Warm up the entity cache statelessly so we can send messages to groups by ID
-    await newClient.getDialogs({ limit: 50 });
+    // Warm up the entity cache so we can resolve peers by ID
+    await newClient.getDialogs({ limit: 500 });
 
     client = newClient;
     return newClient;

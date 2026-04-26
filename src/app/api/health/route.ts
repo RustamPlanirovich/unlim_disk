@@ -1,14 +1,12 @@
 import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import { getBotToken, getNotifyChatId, isBotReceiverEnabled } from '@/lib/settings/storage';
 
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const NOTIFY_CHAT_ID = process.env.TELEGRAM_BOT_NOTIFY_CHAT_ID;
-const BOT_RECEIVER_ENABLED = process.env.TELEGRAM_BOT_RECEIVER !== 'false';
 const STATE_FILE = path.join(process.cwd(), 'data', 'bot-receiver-state.json');
 
 function getBotReceiverStatus(): { enabled: boolean; configured: boolean; offset: number | null; stateFileExists: boolean } {
-  const configured = !!BOT_TOKEN;
+  const configured = !!getBotToken();
   let offset: number | null = null;
   let stateFileExists = false;
 
@@ -22,14 +20,16 @@ function getBotReceiverStatus(): { enabled: boolean; configured: boolean; offset
     }
   }
 
-  return { enabled: BOT_RECEIVER_ENABLED, configured, offset, stateFileExists };
+  return { enabled: isBotReceiverEnabled(), configured, offset, stateFileExists };
 }
 
 function getNotificationStatus(): { configured: boolean; botTokenPresent: boolean; chatIdPresent: boolean } {
+  const botToken = getBotToken();
+  const chatId = getNotifyChatId();
   return {
-    configured: !!BOT_TOKEN && !!NOTIFY_CHAT_ID,
-    botTokenPresent: !!BOT_TOKEN,
-    chatIdPresent: !!NOTIFY_CHAT_ID,
+    configured: !!botToken && !!chatId,
+    botTokenPresent: !!botToken,
+    chatIdPresent: !!chatId,
   };
 }
 
@@ -39,13 +39,10 @@ export async function GET() {
 
   const healthy = botReceiver.configured && notifications.configured;
 
-  return NextResponse.json(
-    {
-      healthy,
-      botReceiver,
-      notifications,
-      checkedAt: new Date().toISOString(),
-    },
-    { status: healthy ? 200 : 503 }
-  );
+  return NextResponse.json({
+    healthy,
+    botReceiver,
+    notifications,
+    checkedAt: new Date().toISOString(),
+  });
 }
