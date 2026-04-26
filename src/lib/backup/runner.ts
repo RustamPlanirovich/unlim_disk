@@ -1,0 +1,174 @@
+import { randomUUID } from 'crypto';
+import { getTelegramClient } from '@/lib/telegram/client';
+import { loadDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
+import { logBackupEvent } from '@/lib/backupLogger';
+import { notifyBackupEvent } from '@/lib/backupNotifications';
+import { insertBackupEvent } from '@/lib/backup/eventsDb';
+import { createLogger } from '@/lib/logger';
+import { readState, writeState, isPaused, type TargetProgress } from './state';
+import { uploadFileToTarget, sleep } from './fileTransfer';
+import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
+
+const logger = createLogger('backup');
+
+export function normalizeGroupId(id: string): string {
+  const n = id.replace(/^-100/, '');
+  if (/^\d+$/.test(n) && !id.startsWith('-')) return `-100${n}`;
+  return id;
+}
+
+export async function runBackup(sourceGroupId: string, targetGroupIds: string[], resumeFrom: number = 0) {
+  sourceGroupId = normalizeGroupId(sourceGroupId);
+  targetGroupIds = targetGroupIds.map(normalizeGroupId);
+  const isResume = resumeFrom > 0;
+
+  const state = readState()!;
+  const lifecycleEventId = randomUUID();
+  const lifecycleEventType = isResume ? 'backup_resumed' : 'backup_started';
+  const lifecyclePayload = {
+    sourceGroupId,
+    targetGroupIds,
+    status: state.status,
+    lastProcessedIndex: state.lastProcessedIndex,
+  };
+
+  logBackupEvent('info', lifecycleEventType, lifecyclePayload);
+  insertBackupEvent({
+    id: lifecycleEventId,
+    groupId: sourceGroupId,
+    eventType: lifecycleEventType,
+    timestamp: Date.now(),
+    payload: lifecyclePayload,
+  });
+  notifyBackupEvent(isResume ? 'resumed' : 'started', {
+    sourceGroupId,
+    targetGroupIds,
+    status: state.status,
+  }).catch(() => {});
+
+  try {
+    const client = await getTelegramClient();
+
+    const dialogs = await client.getDialogs({ limit: 500 });
+    const allGroupIds = [sourceGroupId, ...targetGroupIds];
+    for (const gid of allGroupIds) {
+      const numId = BigInt(gid.replace(/^-100/, ''));
+      const found = dialogs.find((d: any) => {
+        const eid = d.entity?.id;
+        return eid !== undefined && BigInt(eid) === numId;
+      });
+      if (!found) {
+        throw new Error(`Account is not a member of group ${gid}. Please join the group first.`);
+      }
+    }
+
+    const sourceIndex = await loadDiskIndex(sourceGroupId);
+    const allSourceFiles: DiskIndexFileItem[] = [];
+    for (const items of Object.values(sourceIndex.items)) {
+      for (const item of items) {
+        if (item.type === 'file') allSourceFiles.push(item);
+      }
+    }
+
+    state.total = allSourceFiles.length;
+    writeState(state);
+
+    const targetData: { keys: Set<string>; progress: TargetProgress }[] = [];
+    for (const tgId of targetGroupIds) {
+      const idx = await loadDiskIndex(tgId);
+      const keys = new Set<string>();
+      for (const items of Object.values(idx.items)) {
+        for (const item of items) {
+          if (item.type === 'file') keys.add(`${item.path}::${item.filename}`);
+        }
+      }
+      const progress = state.targets.find(t => t.groupId === tgId) || { groupId: tgId, copied: 0, skipped: 0, failed: 0, status: 'pending' as const };
+      progress.status = 'running';
+      targetData.push({ keys, progress });
+    }
+    writeState(state);
+
+    for (let i = resumeFrom; i < allSourceFiles.length; i++) {
+      if (isPaused()) {
+        state.status = 'paused';
+        state.lastProcessedIndex = i;
+        writeState(state);
+        const payload = {
+          sourceGroupId,
+          targetGroupIds,
+          status: state.status,
+          currentFile: state.currentFile,
+          lastProcessedIndex: state.lastProcessedIndex,
+        };
+        logBackupEvent('warn', 'backup_paused', payload);
+        insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_paused', timestamp: Date.now(), payload });
+        notifyBackupEvent('paused', { sourceGroupId, targetGroupIds, status: state.status, currentFile: state.currentFile }).catch(() => {});
+        return;
+      }
+
+      const file = allSourceFiles[i];
+      state.currentFile = file.filename;
+      state.lastProcessedIndex = i;
+      writeState(state);
+
+      for (const td of targetData) {
+        if (isPaused()) {
+          state.status = 'paused';
+          state.lastProcessedIndex = i;
+          writeState(state);
+          return;
+        }
+
+        const result = await uploadFileToTarget(client, file, sourceGroupId, td.progress.groupId, td.keys);
+
+        if (result === 'paused') {
+          state.status = 'paused';
+          state.lastProcessedIndex = i;
+          writeState(state);
+          return;
+        } else if (result === 'copied') {
+          td.progress.copied++;
+          state.copied++;
+        } else if (result === 'skipped') {
+          td.progress.skipped++;
+          state.skipped++;
+          state.skippedFiles.push({ filename: file.filename, path: file.path, reason: 'Already exists in target' });
+        } else if (result === 'failed') {
+          td.progress.failed++;
+          state.failed++;
+          state.failedFiles.push({ filename: file.filename, path: file.path, reason: 'Unknown' });
+        } else {
+          td.progress.failed++;
+          state.failed++;
+          state.errors.push(`${file.filename}: ${result.error}`);
+          state.failedFiles.push({ filename: file.filename, path: file.path, reason: result.error });
+        }
+        writeState(state);
+        await sleep(1000);
+      }
+    }
+
+    for (const td of targetData) {
+      const finalIndex = await loadDiskIndex(td.progress.groupId);
+      await saveDiskIndex(finalIndex, td.progress.groupId);
+      td.progress.status = 'completed';
+    }
+
+    state.status = 'completed';
+    state.currentFile = '';
+    writeState(state);
+    const completedPayload = { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed };
+    logBackupEvent('info', 'backup_completed', completedPayload);
+    insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_completed', timestamp: Date.now(), payload: completedPayload });
+    notifyBackupEvent('completed', { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed }).catch(() => {});
+  } catch (err: any) {
+    const isNetwork = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.message?.includes('network');
+    state.status = isNetwork ? 'interrupted' : 'failed';
+    state.errors.push(err.message);
+    writeState(state);
+    const failedPayload = { sourceGroupId, targetGroupIds, status: state.status, error: err.message };
+    logBackupEvent('error', isNetwork ? 'backup_interrupted' : 'backup_failed', failedPayload);
+    insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: isNetwork ? 'backup_interrupted' : 'backup_failed', timestamp: Date.now(), payload: failedPayload });
+    notifyBackupEvent(isNetwork ? 'interrupted' : 'failed', { sourceGroupId, targetGroupIds, status: state.status, error: err.message }).catch(() => {});
+  }
+}

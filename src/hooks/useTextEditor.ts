@@ -1,0 +1,172 @@
+'use client';
+
+import { useState, useCallback } from 'react';
+import type { DriveItem } from '@/lib/drive/types';
+import { getItemStreamUrl } from '@/lib/drive/types';
+
+interface UseTextEditorOptions {
+  currentPath: string;
+  onSaved: () => Promise<void> | void;
+  pushNotice: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEditorOptions) {
+  const [textEditorOpen, setTextEditorOpen] = useState(false);
+  const [textEditorSaving, setTextEditorSaving] = useState(false);
+  const [textEditorError, setTextEditorError] = useState<string | null>(null);
+  const [savedTextFileId, setSavedTextFileId] = useState<number | null>(null);
+  const [editingTextFile, setEditingTextFile] = useState<DriveItem | null>(null);
+  const [textEditorLoading, setTextEditorLoading] = useState(false);
+  const [textForm, setTextForm] = useState({ filename: '', content: '' });
+
+  const getNormalizedTextFilename = useCallback((filename: string) => {
+    const trimmed = filename.trim();
+    if (!trimmed) return '';
+    return trimmed.toLowerCase().endsWith('.txt') ? trimmed : `${trimmed}.txt`;
+  }, []);
+
+  const resetTextEditor = useCallback(() => {
+    setTextEditorOpen(false);
+    setTextEditorSaving(false);
+    setTextEditorLoading(false);
+    setTextEditorError(null);
+    setSavedTextFileId(null);
+    setEditingTextFile(null);
+    setTextForm({ filename: '', content: '' });
+  }, []);
+
+  const openTextEditor = useCallback(() => {
+    setTextEditorError(null);
+    setSavedTextFileId(null);
+    setEditingTextFile(null);
+    setTextForm({ filename: '', content: '' });
+    setTextEditorOpen(true);
+  }, []);
+
+  const downloadTextDraft = useCallback(() => {
+    const filename = getNormalizedTextFilename(textForm.filename) || 'untitled.txt';
+    const blob = new Blob([textForm.content], { type: 'text/plain;charset=utf-8' });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(objectUrl);
+  }, [getNormalizedTextFilename, textForm.content, textForm.filename]);
+
+  const getTextShareUrl = useCallback((id?: number | null) => {
+    if (!id || typeof window === 'undefined') return null;
+    return `${window.location.origin}/api/share/text/${id}`;
+  }, []);
+
+  const shareTextFile = useCallback(async () => {
+    if (!savedTextFileId) {
+      setTextEditorError('Сначала сохраните файл, чтобы поделиться ссылкой.');
+      return;
+    }
+    const shareUrl = getTextShareUrl(savedTextFileId);
+    if (!shareUrl) return;
+    const title = getNormalizedTextFilename(textForm.filename) || 'untitled.txt';
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, text: textForm.content.slice(0, 2000) || title, url: shareUrl });
+        return;
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      pushNotice('Публичная ссылка скопирована', 'success');
+    } catch {
+      prompt('Скопируйте публичную ссылку:', shareUrl);
+    }
+  }, [getNormalizedTextFilename, getTextShareUrl, savedTextFileId, textForm.content, textForm.filename, pushNotice]);
+
+  const copyShareLink = useCallback(async () => {
+    const shareUrl = getTextShareUrl(savedTextFileId);
+    if (!shareUrl) {
+      setTextEditorError('Сначала сохраните файл, чтобы получить ссылку.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      pushNotice('Ссылка скопирована', 'success');
+    } catch {
+      prompt('Скопируйте ссылку:', shareUrl);
+    }
+  }, [getTextShareUrl, savedTextFileId, pushNotice]);
+
+  const openTextFileEditor = useCallback(async (item: DriveItem) => {
+    setTextEditorOpen(true);
+    setTextEditorLoading(true);
+    setTextEditorSaving(false);
+    setTextEditorError(null);
+    setSavedTextFileId(item.id);
+    setEditingTextFile(item);
+    try {
+      const response = await fetch(getItemStreamUrl(item));
+      if (!response.ok) throw new Error('Не удалось загрузить текстовый файл.');
+      const text = await response.text();
+      setTextForm({ filename: item.filename || 'untitled.txt', content: text });
+    } catch (error) {
+      setTextEditorError(error instanceof Error ? error.message : 'Не удалось загрузить текстовый файл.');
+    } finally {
+      setTextEditorLoading(false);
+    }
+  }, []);
+
+  const saveTextFile = useCallback(async () => {
+    const normalizedFilename = getNormalizedTextFilename(textForm.filename);
+    if (!normalizedFilename) {
+      setTextEditorError('Введите имя файла.');
+      return;
+    }
+    setTextEditorSaving(true);
+    setTextEditorError(null);
+    try {
+      const response = await fetch(editingTextFile ? '/api/update-text' : '/api/create-text', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingTextFile?.id,
+          filename: normalizedFilename,
+          path: editingTextFile?.path || currentPath,
+          content: textForm.content,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Не удалось сохранить текстовый файл.');
+      setSavedTextFileId(data.file?.id ?? null);
+      setEditingTextFile(data.file ?? editingTextFile);
+      await onSaved();
+      pushNotice('Файл сохранён', 'success');
+    } catch (error) {
+      setTextEditorError(error instanceof Error ? error.message : 'Не удалось сохранить текстовый файл.');
+    } finally {
+      setTextEditorSaving(false);
+    }
+  }, [currentPath, editingTextFile, getNormalizedTextFilename, textForm, onSaved, pushNotice]);
+
+  return {
+    textEditorOpen,
+    textEditorSaving,
+    textEditorError,
+    savedTextFileId,
+    editingTextFile,
+    textEditorLoading,
+    textForm,
+    setTextForm,
+    setSavedTextFileId,
+    setTextEditorError,
+    resetTextEditor,
+    openTextEditor,
+    openTextFileEditor,
+    saveTextFile,
+    downloadTextDraft,
+    shareTextFile,
+    copyShareLink,
+  };
+}

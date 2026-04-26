@@ -1,0 +1,91 @@
+'use client';
+
+import type { EpubTheme } from '@/hooks/useEpubTheme';
+
+interface EpubToolbarProps {
+  loading: boolean;
+  darkMode: boolean;
+  showToc: boolean;
+  onToggleToc: () => void;
+  fontSize: number;
+  onFontSize: (size: number) => void;
+  theme: EpubTheme;
+  onTheme: (t: EpubTheme) => void;
+  currentPage: number;
+  totalPages: number;
+}
+
+export default function EpubToolbar({
+  loading, darkMode, showToc, onToggleToc,
+  fontSize, onFontSize, theme, onTheme,
+  currentPage, totalPages,
+}: EpubToolbarProps) {
+  return (
+    <div style={{
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      padding: '8px 16px',
+      background: darkMode ? '#1f2937' : '#f9fafb',
+      borderBottom: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
+      gap: '12px',
+      flexWrap: 'wrap',
+    }}>
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <button
+          onClick={onToggleToc}
+          disabled={loading}
+          style={{
+            padding: '6px 12px', borderRadius: '6px', border: 'none',
+            background: darkMode ? '#374151' : '#e5e7eb',
+            color: darkMode ? '#f9fafb' : '#111827',
+            cursor: loading ? 'not-allowed' : 'pointer',
+            fontSize: '14px', opacity: loading ? 0.5 : 1,
+          }}
+        >
+          ☰ Contents
+        </button>
+        <select
+          value={fontSize}
+          onChange={e => onFontSize(Number(e.target.value))}
+          disabled={loading}
+          style={{
+            padding: '6px 12px', borderRadius: '6px', border: 'none',
+            background: darkMode ? '#374151' : '#e5e7eb',
+            color: darkMode ? '#f9fafb' : '#111827',
+            cursor: loading ? 'not-allowed' : 'pointer',
+            fontSize: '14px', opacity: loading ? 0.5 : 1,
+          }}
+        >
+          <option value={80}>Small</option>
+          <option value={100}>Normal</option>
+          <option value={120}>Large</option>
+          <option value={140}>Extra Large</option>
+        </select>
+      </div>
+
+      <div style={{ display: 'flex', gap: '4px' }}>
+        {(['light', 'sepia', 'dark'] as const).map(t => (
+          <button
+            key={t}
+            onClick={() => onTheme(t)}
+            disabled={loading}
+            style={{
+              width: '32px', height: '32px', borderRadius: '6px',
+              border: theme === t ? '2px solid #3b82f6' : '2px solid transparent',
+              background: t === 'light' ? '#fff' : t === 'sepia' ? '#f4ecd8' : '#1f2937',
+              cursor: loading ? 'not-allowed' : 'pointer',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+              opacity: loading ? 0.5 : 1,
+            }}
+            title={`${t.charAt(0).toUpperCase() + t.slice(1)} theme`}
+          />
+        ))}
+      </div>
+
+      <div style={{ fontSize: '14px', color: darkMode ? '#9ca3af' : '#6b7280', minWidth: '100px', textAlign: 'center' }}>
+        {totalPages > 0 ? `Page ${currentPage} of ${totalPages}` : `Location ${currentPage}`}
+      </div>
+    </div>
+  );
+}

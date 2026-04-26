@@ -1,0 +1,64 @@
+'use client';
+
+import { Folder } from 'lucide-react';
+import type { MoveContext, DriveItem } from '@/lib/drive/types';
+import { isBulkMoveContext } from '@/lib/drive/types';
+import styles from '@/app/page.module.css';
+
+interface MoveModalProps {
+  context: MoveContext;
+  allPaths: string[];
+  items: DriveItem[];
+  onExecute: (path: string) => void;
+  onClose: () => void;
+}
+
+export default function MoveModal({ context, allPaths, items, onExecute, onClose }: MoveModalProps) {
+  return (
+    <div className={styles.uploadOverlay} onClick={onClose}>
+      <div className={styles.moveModal} onClick={e => e.stopPropagation()}>
+        <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px', textAlign: 'left' }}>
+          <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>
+            {isBulkMoveContext(context) ? 'Переместить элементы' : 'Переместить элемент'}
+          </h2>
+          <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
+            {isBulkMoveContext(context)
+              ? `Перемещение ${context.ids.length} элементов`
+              : `Выберите папку назначения для ${context.type === 'folder' ? context.name : context.filename}`
+            }
+          </p>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '300px', overflowY: 'auto', paddingRight: '8px' }}>
+          {allPaths.map(path => {
+            let isInvalid = false;
+            if (isBulkMoveContext(context)) {
+              const itemsToMove = items.filter(i => context.ids.includes(i.id) && i.type === 'folder');
+              isInvalid = itemsToMove.some(folder => {
+                const folderPath = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
+                return path.startsWith(folderPath);
+              });
+            } else if (context.type === 'folder') {
+              const folderPath = context.path === '/' ? `/${context.name}` : `${context.path}/${context.name}`;
+              isInvalid = path.startsWith(folderPath);
+            }
+            return (
+              <div
+                key={path}
+                className={`${styles.movePathItem} ${isInvalid ? styles.movePathDisabled : ''}`}
+                onClick={() => !isInvalid && onExecute(path)}
+                style={{ cursor: isInvalid ? 'not-allowed' : 'pointer', opacity: isInvalid ? 0.5 : 1 }}
+              >
+                <Folder size={18} style={{ display: 'inline', marginRight: '12px', verticalAlign: 'text-bottom', color: '#3b82f6' }} />
+                <span style={{ fontWeight: 500 }}>{path === '/' ? 'Мой диск (корень)' : path}</span>
+                {isInvalid && <span style={{ marginLeft: 'auto', color: '#ef4444', fontSize: '0.85rem' }}>Недопустимо</span>}
+              </div>
+            );
+          })}
+        </div>
+        <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
+          <button className={styles.modalBtnSecondary} onClick={onClose}>Отмена</button>
+        </div>
+      </div>
+    </div>
+  );
+}

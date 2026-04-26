@@ -1,0 +1,100 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+
+export type BackupStatus = 'idle' | 'running' | 'paused' | 'interrupted' | 'completed' | 'failed';
+
+interface SkippedFile { filename: string; path: string; reason: string; }
+interface FailedFile { filename: string; path: string; reason: string; }
+interface TargetProgress { groupId: string; copied: number; skipped: number; failed: number; status: string; }
+
+export interface BackupState {
+  status: BackupStatus;
+  sourceGroupId?: string;
+  targetGroupIds?: string[];
+  startedAt?: number;
+  total: number;
+  copied: number;
+  skipped: number;
+  failed: number;
+  lastProcessedIndex?: number;
+  currentFile?: string;
+  nextAllowedAt?: number;
+  errors?: string[];
+  skippedFiles?: SkippedFile[];
+  failedFiles?: FailedFile[];
+  targets?: TargetProgress[];
+}
+
+export function useBackupRunner(groups: { id: string }[]) {
+  const [backupState, setBackupState] = useState<BackupState>({ status: 'idle', total: 0, copied: 0, skipped: 0, failed: 0 });
+  const [sourceId, setSourceId] = useState('');
+  const [targetIds, setTargetIds] = useState<string[]>([]);
+  const [starting, setStarting] = useState(false);
+  const [pausing, setPausing] = useState(false);
+  const [error, setError] = useState('');
+
+  const fetchStatus = async () => {
+    const res = await fetch('/api/backup/status');
+    const data: BackupState = await res.json();
+    setBackupState(data);
+  };
+
+  useEffect(() => {
+    if (backupState.status !== 'running') return;
+    const interval = setInterval(fetchStatus, 2000);
+    return () => clearInterval(interval);
+  }, [backupState.status]);
+
+  useEffect(() => {
+    const active = groups.find((g: any) => g.role === 'active');
+    const backup = groups.find((g: any) => g.role === 'backup');
+    if (active && !sourceId) setSourceId(active.id);
+    if (backup && targetIds.length === 0) setTargetIds([backup.id]);
+  }, [groups]);
+
+  const toggleTarget = (id: string) => {
+    setTargetIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+  };
+
+  const startBackup = async () => {
+    if (!sourceId || targetIds.length === 0) return;
+    setError(''); setStarting(true);
+    try {
+      const res = await fetch('/api/backup/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourceGroupId: sourceId, targetGroupIds: targetIds }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      await fetchStatus();
+    } catch (e: any) { setError(e.message); }
+    finally { setStarting(false); }
+  };
+
+  const pauseBackup = async () => {
+    setPausing(true);
+    try {
+      await fetch('/api/backup/pause', { method: 'POST' });
+      await fetchStatus();
+    } catch (e: any) { setError(e.message); }
+    finally { setPausing(false); }
+  };
+
+  const isResumable = backupState.status === 'paused' || backupState.status === 'interrupted';
+  const canStart = !!(sourceId && targetIds.length > 0 && backupState.status !== 'running' && !starting);
+  const progress = backupState.total > 0
+    ? Math.round(((backupState.copied + backupState.skipped + backupState.failed) / backupState.total) * 100)
+    : 0;
+  const rateLimitWaitSec = backupState.nextAllowedAt && backupState.nextAllowedAt > Date.now()
+    ? Math.ceil((backupState.nextAllowedAt - Date.now()) / 1000)
+    : 0;
+
+  return {
+    backupState, sourceId, setSourceId, targetIds, starting, pausing,
+    error, setError,
+    fetchStatus, toggleTarget, startBackup, pauseBackup,
+    isResumable, canStart, progress, rateLimitWaitSec,
+  };
+}
