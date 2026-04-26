@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   HardDrive, BookOpen, Shield, Settings, X, ChevronLeft,
-  ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2, Trash2,
+  ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2, Trash2, Star,
 } from "lucide-react";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
 import type { GroupConfig } from "@/lib/groups/types";
@@ -22,7 +22,7 @@ interface SidebarProps {
   onGroupsOpen?: (v: boolean) => void;
   onSwitchGroup?: (id: string) => void;
   // active page override (for pages that don't use router)
-  activePage?: "drive" | "books" | "backup" | "settings";
+  activePage?: "drive" | "books" | "backup" | "settings" | "favorites";
 }
 
 export default function Sidebar({
@@ -41,13 +41,14 @@ export default function Sidebar({
   const backup = useBackupStatus(5000);
   const isRunning = backup.status === "running";
 
-  const isActive = (page: "drive" | "books" | "backup" | "settings" | "trash") => {
+  const isActive = (page: "drive" | "books" | "backup" | "settings" | "trash" | "favorites") => {
     if (activePage) return activePage === page;
     if (page === "drive") return pathname === "/";
     if (page === "books") return pathname === "/books";
     if (page === "backup") return pathname === "/backup";
     if (page === "settings") return pathname === "/settings";
     if (page === "trash") return pathname === "/trash";
+    if (page === "favorites") return pathname === "/favorites";
     return false;
   };
 
@@ -105,6 +106,10 @@ export default function Sidebar({
           <Link href="/trash" className={`${styles.navItem} ${isActive("trash") ? styles.active : ""}`}>
             <Trash2 size={18} />
             {!collapsed && <span>Корзина</span>}
+          </Link>
+          <Link href="/favorites" className={`${styles.navItem} ${isActive("favorites") ? styles.active : ""}`}>
+            <Star size={18} />
+            {!collapsed && <span>Избранное</span>}
           </Link>
 
           {!collapsed && groups.length > 0 && onSwitchGroup && (

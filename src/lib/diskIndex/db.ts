@@ -72,6 +72,17 @@ const MIGRATIONS: Array<{ description: string; up: string }> = [
     description: 'add soft-delete column',
     up: `ALTER TABLE items ADD COLUMN deleted_at INTEGER DEFAULT NULL`,
   },
+  {
+    description: 'add favorites table',
+    up: `
+      CREATE TABLE IF NOT EXISTS favorites (
+        group_id TEXT NOT NULL,
+        item_id  INTEGER NOT NULL,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, item_id)
+      );
+    `,
+  },
 ];
 
 function initDb(_database: Database.Database): void {
@@ -282,6 +293,32 @@ export function setDiskMeta(groupId: string, indexMessageId: number): void {
     INSERT OR REPLACE INTO disk_meta (group_id, index_message_id, updated_at)
     VALUES (?, ?, ?)
   `).run(groupId, indexMessageId, Date.now());
+}
+
+export function addFavorite(groupId: string, itemId: number): void {
+  const database = getDatabase();
+  database.prepare(`INSERT OR IGNORE INTO favorites (group_id, item_id, added_at) VALUES (?, ?, ?)`).run(groupId, itemId, Date.now());
+}
+
+export function removeFavorite(groupId: string, itemId: number): void {
+  const database = getDatabase();
+  database.prepare(`DELETE FROM favorites WHERE group_id = ? AND item_id = ?`).run(groupId, itemId);
+}
+
+export function getFavoriteIds(groupId: string): number[] {
+  const database = getDatabase();
+  const rows = database.prepare(`SELECT item_id FROM favorites WHERE group_id = ? ORDER BY added_at DESC`).all(groupId) as Array<{ item_id: number }>;
+  return rows.map(r => r.item_id);
+}
+
+export function getFavoriteItems(groupId: string): Array<any> {
+  const database = getDatabase();
+  return database.prepare(`
+    SELECT i.* FROM items i
+    INNER JOIN favorites f ON f.group_id = i.group_id AND f.item_id = i.id
+    WHERE i.group_id = ? AND i.deleted_at IS NULL
+    ORDER BY f.added_at DESC
+  `).all(groupId);
 }
 
 export function getDiskMeta(groupId: string): { indexMessageId: number } | null {

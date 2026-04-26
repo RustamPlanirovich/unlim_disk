@@ -10,7 +10,7 @@ import {
   Upload, File as FileIcon, Folder, Trash2, FolderPlus, ChevronRight, CornerUpRight,
   Info, Image as ImageIcon, BookOpen, X, HardDrive, LayoutGrid, List, Download,
   FileText, FileAudio, FileVideo, FileArchive, FileCode, FileSpreadsheet, FileJson,
-  FileIcon as LucideFileIcon, Menu, Share2, Plus, Loader2, Shield,
+  FileIcon as LucideFileIcon, Menu, Share2, Plus, Loader2, Shield, Star,
 } from "lucide-react";
 import type { GroupConfig } from "@/lib/groups/types";
 import Sidebar from "@/components/Sidebar";
@@ -90,9 +90,39 @@ export default function Dashboard() {
   const [shareFolderError, setShareFolderError] = useState<string | null>(null);
 
   const [fabOpen, setFabOpen] = useState(false);
+  const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
 
   // Metadata form
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
+
+  useEffect(() => {
+    fetch('/api/favorites').then(r => r.json()).then(d => {
+      setFavoriteIds(new Set((d.ids || []) as number[]));
+    }).catch(() => {});
+  }, []);
+
+  const toggleFavorite = async (item: DriveItem) => {
+    const isFav = favoriteIds.has(item.id);
+    const action = isFav ? 'remove' : 'add';
+    setFavoriteIds(prev => {
+      const next = new Set(prev);
+      isFav ? next.delete(item.id) : next.add(item.id);
+      return next;
+    });
+    try {
+      await fetch('/api/favorites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, itemId: item.id, groupId: selectedGroupId }),
+      });
+    } catch {
+      setFavoriteIds(prev => {
+        const next = new Set(prev);
+        isFav ? next.add(item.id) : next.delete(item.id);
+        return next;
+      });
+    }
+  };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -691,6 +721,14 @@ export default function Dashboard() {
                       {item.type === 'folder' && (
                         <button className={styles.actionBtn} onClick={() => openShareFolderModal(item)} title="Поделиться папкой"><Share2 size={16} /></button>
                       )}
+                      <button
+                        className={styles.actionBtn}
+                        onClick={() => toggleFavorite(item)}
+                        title={favoriteIds.has(item.id) ? "Убрать из избранного" : "Добавить в избранное"}
+                        style={favoriteIds.has(item.id) ? { color: 'var(--md-sys-color-primary)' } : undefined}
+                      >
+                        <Star size={16} fill={favoriteIds.has(item.id) ? 'currentColor' : 'none'} />
+                      </button>
                       <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Редактировать"><Info size={16} /></button>
                       <button className={styles.actionBtn} onClick={() => setMoveContext(item)} title="Переместить"><CornerUpRight size={16} /></button>
                       <button className={styles.actionBtn} onClick={() => handleDelete(item)} title="Удалить"><Trash2 size={16} /></button>
@@ -875,6 +913,9 @@ export default function Dashboard() {
         </button>
         <Link href="/books" className={styles.mobileNavItem}>
           <BookOpen size={22} /><span>Библиотека</span>
+        </Link>
+        <Link href="/favorites" className={styles.mobileNavItem}>
+          <Star size={22} /><span>Избранное</span>
         </Link>
         <Link href="/backup" className={styles.mobileNavItem}>
           <Shield size={22} /><span>Бэкап</span>
