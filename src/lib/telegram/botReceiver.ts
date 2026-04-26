@@ -105,8 +105,9 @@ class BotReceiver {
 
     const token = getBotToken();
     const fileId = file.file_id;
-    const metaName = message.document?.file_name || `BotFile_${message.message_id}`;
-    const mimeType = message.document?.mime_type || 'application/octet-stream';
+    const isPhoto = !message.document && !!message.photo;
+    const mimeType = message.document?.mime_type || (isPhoto ? 'image/jpeg' : 'application/octet-stream');
+    const metaName = message.document?.file_name?.trim() || (isPhoto ? `photo_${message.message_id}.jpg` : `file_${message.message_id}`);
     const groupId = getActiveGroupId();
 
     const fileInfoRes = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`);

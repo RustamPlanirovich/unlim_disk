@@ -123,6 +123,13 @@ async function restoreDbFromTelegram(groupId: string): Promise<boolean> {
   //    where neither the old nor the new file exists on the same filesystem.
   fs.renameSync(tmpPath, dbPath);
 
+  // Remove stale WAL/SHM that belonged to the previous DB file — if left in
+  // place SQLite will try to apply them to the restored DB and fail with
+  // "file is not a database".
+  for (const suffix of ['-wal', '-shm']) {
+    try { fs.unlinkSync(dbPath + suffix); } catch {}
+  }
+
   // 4. Re-open: runs initDb (CREATE TABLE IF NOT EXISTS) and runMigrations so
   //    any schema gaps between the restored file and the current codebase are
   //    filled automatically.
