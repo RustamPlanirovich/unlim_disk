@@ -46,15 +46,22 @@ export async function PATCH(req: Request) {
     const idSet = new Set(ids);
 
     for (const bucket of Object.keys(index.items)) {
-      for (const item of index.items[bucket]) {
+      const bucketItems = index.items[bucket];
+      if (!bucketItems) continue;
+
+      for (const item of bucketItems) {
         if (item.type !== 'file') continue;
         if (!idSet.has(item.id) && !(item.isChunked && item.chunkIds?.some(cid => idSet.has(cid)))) continue;
 
-        if (update.path && update.path !== item.path) {
-          index.items[bucket] = index.items[bucket].filter(i => i.id !== item.id);
-          item.path = update.path;
-          if (!index.items[update.path]) index.items[update.path] = [];
-          index.items[update.path].push(item);
+        if (update['path'] && update['path'] !== item.path) {
+          const targetPath = update['path'];
+          index.items[bucket] = bucketItems.filter(i => i.id !== item.id);
+          item.path = targetPath;
+          if (!index.items[targetPath]) index.items[targetPath] = [];
+          const targetBucket = index.items[targetPath];
+          if (targetBucket) {
+            targetBucket.push(item);
+          }
         }
 
         Object.assign(item, update);

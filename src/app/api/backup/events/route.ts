@@ -27,16 +27,18 @@ export async function POST(req: Request) {
       ? body.payload as Record<string, unknown>
       : {};
 
-    insertBackupEvent({
+    const event = {
       id,
       groupId,
       eventType,
-      messageId,
       timestamp,
-      filename,
-      path,
       payload,
-    });
+      ...(messageId !== undefined ? { messageId } : {}),
+      ...(filename !== undefined ? { filename } : {}),
+      ...(path !== undefined ? { path } : {}),
+    };
+
+    insertBackupEvent(event);
 
     return NextResponse.json({ ok: true, id });
   } catch (error) {

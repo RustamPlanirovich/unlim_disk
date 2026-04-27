@@ -118,6 +118,7 @@ async function resolveItem(reqPath: string): Promise<any | null> {
 
   const segments = reqPath.replace(/^\//, '').split('/');
   const itemName = segments[segments.length - 1];
+  if (!itemName) return null;
   const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
 
   // Ignore macOS junk
@@ -318,6 +319,11 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         const segments = reqPath.replace(/^\//, '').split('/');
         const filename = segments[segments.length - 1];
+        if (!filename) {
+          res.writeHead(400);
+          res.end('Bad Request');
+          return;
+        }
         const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
 
         // Ignore macOS junk writes

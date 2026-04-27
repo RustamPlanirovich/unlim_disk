@@ -15,11 +15,15 @@ export async function POST(req: Request) {
   const body = await req.json() as Partial<AppSettings & { botToken?: string }>;
   const current = readSettings();
 
-  const updated: AppSettings = {
-    ...current,
-    notifyChatId: body.notifyChatId ?? current.notifyChatId,
-    botReceiverEnabled: typeof body.botReceiverEnabled === 'boolean' ? body.botReceiverEnabled : current.botReceiverEnabled,
-  };
+  const updated: AppSettings = { ...current };
+
+  if (body.notifyChatId !== undefined) {
+    updated.notifyChatId = body.notifyChatId;
+  }
+
+  if (typeof body.botReceiverEnabled === 'boolean') {
+    updated.botReceiverEnabled = body.botReceiverEnabled;
+  }
 
   // Only update token if a real value was provided (not the masked placeholder)
   if (body.botToken && body.botToken !== '***') {

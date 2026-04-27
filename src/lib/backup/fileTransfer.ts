@@ -99,6 +99,8 @@ export async function uploadFileToTarget(
 
         for (let i = 0; i < file.chunkIds.length; i++) {
           const chunkMsgId = file.chunkIds[i];
+          if (chunkMsgId === undefined) throw new Error(`Missing chunk id at index ${i}`);
+
           const chunkCaption = JSON.stringify({
             filename: file.filename,
             path: file.path,
@@ -124,19 +126,22 @@ export async function uploadFileToTarget(
           if (i < file.chunkIds.length - 1) await sleep(300);
         }
 
+        const firstChunkId = newChunkIds[0];
+        if (firstChunkId === undefined) throw new Error('No chunk ids were copied');
+
         addItem(targetGroupId, {
-          id: newChunkIds[0],
+          id: firstChunkId,
           type: 'file',
           filename: file.filename,
           path: file.path,
           size: file.size,
           mimeType: file.mimeType,
           date: Math.floor(Date.now() / 1000),
-          description: file.description,
-          author: file.author,
-          year: file.year,
-          coverUrl: file.coverUrl,
-          category: file.category,
+          ...(file.description !== undefined ? { description: file.description } : {}),
+          ...(file.author !== undefined ? { author: file.author } : {}),
+          ...(file.year !== undefined ? { year: file.year } : {}),
+          ...(file.coverUrl !== undefined ? { coverUrl: file.coverUrl } : {}),
+          ...(file.category !== undefined ? { category: file.category } : {}),
           isChunked: true,
           chunkIds: newChunkIds,
           sourceGroupId,
@@ -181,11 +186,11 @@ export async function uploadFileToTarget(
         size: parseInt(doc?.size || String(file.size)),
         mimeType: file.mimeType,
         date: (sent as any)?.date ?? Math.floor(Date.now() / 1000),
-        description: file.description,
-        author: file.author,
-        year: file.year,
-        coverUrl: file.coverUrl,
-        category: file.category,
+        ...(file.description !== undefined ? { description: file.description } : {}),
+        ...(file.author !== undefined ? { author: file.author } : {}),
+        ...(file.year !== undefined ? { year: file.year } : {}),
+        ...(file.coverUrl !== undefined ? { coverUrl: file.coverUrl } : {}),
+        ...(file.category !== undefined ? { category: file.category } : {}),
         sourceGroupId,
         sourceMessageId: file.id,
       });

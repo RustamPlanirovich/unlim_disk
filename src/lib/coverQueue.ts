@@ -32,7 +32,7 @@ export function fetchCover(url: string, signal?: AbortSignal): Promise<string | 
 
   const promise = fetchQueue.enqueue(async () => {
     try {
-      const res = await fetch(url, { signal });
+      const res = await fetch(url, signal ? { signal } : undefined);
       if (!res.ok) return null;
       const blob = await res.blob();
       if (!blob.type.startsWith('image/')) return null;

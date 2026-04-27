@@ -9,7 +9,7 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = process.env['TELEGRAM_GROUP_ID'];
 
     if (!groupId) {
       return new Response("Missing TELEGRAM_GROUP_ID", { status: 500 });

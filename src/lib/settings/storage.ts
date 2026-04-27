@@ -44,15 +44,15 @@ export function writeSettings(settings: AppSettings): void {
 }
 
 export function getBotToken(): string | undefined {
-  return readSettings().botToken || process.env.TELEGRAM_BOT_TOKEN;
+  return readSettings().botToken || process.env['TELEGRAM_BOT_TOKEN'];
 }
 
 export function getNotifyChatId(): string | undefined {
-  return readSettings().notifyChatId || process.env.TELEGRAM_BOT_NOTIFY_CHAT_ID;
+  return readSettings().notifyChatId || process.env['TELEGRAM_BOT_NOTIFY_CHAT_ID'];
 }
 
 export function isBotReceiverEnabled(): boolean {
   const s = readSettings();
   if (typeof s.botReceiverEnabled === 'boolean') return s.botReceiverEnabled;
-  return process.env.TELEGRAM_BOT_RECEIVER !== 'false';
+  return process.env['TELEGRAM_BOT_RECEIVER'] !== 'false';
 }

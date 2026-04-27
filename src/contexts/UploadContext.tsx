@@ -85,6 +85,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     uploadWorkerRunningRef.current = true;
 
     const CHUNK_SIZE = 400 * 1024 * 1024;
+    const DIRECT_UPLOAD_MAX_SIZE = 10 * 1024 * 1024;
     const CHUNK_MAX_RETRIES = 4;
     const CHUNK_RETRY_DELAYS_MS = [3000, 10000, 30000, 60000];
 
@@ -111,7 +112,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           const retryable = isNetworkError(err) ||
             (err instanceof Error && err.message.startsWith('Upload failed with status 5'));
           if (!retryable || attempt === CHUNK_MAX_RETRIES - 1) throw err;
-          const delay = CHUNK_RETRY_DELAYS_MS[attempt];
+          const delay = CHUNK_RETRY_DELAYS_MS[attempt] ?? CHUNK_RETRY_DELAYS_MS[CHUNK_RETRY_DELAYS_MS.length - 1] ?? 1000;
           console.warn(`Chunk ${chunkIndex} of "${filename}" failed (attempt ${attempt + 1}), retrying in ${delay / 1000}s:`, err);
           await new Promise(res => setTimeout(res, delay));
         }
@@ -128,7 +129,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         const { file, targetPath, id } = next;
 
         try {
-          if (file.size > CHUNK_SIZE) {
+          if (file.size > DIRECT_UPLOAD_MAX_SIZE) {
             // Persist uploadId in sessionStorage so resume survives page refresh
             const sessionKey = `upload_id:${file.name}:${file.size}:${targetPath}`;
             let uploadId = sessionStorage.getItem(sessionKey) ?? crypto.randomUUID();

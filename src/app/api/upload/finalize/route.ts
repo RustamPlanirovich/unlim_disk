@@ -39,9 +39,15 @@ export async function POST(req: Request) {
       );
     }
 
+    const firstChunkId = chunkIds[0];
+    if (firstChunkId === undefined) {
+      markSessionFailed(uploadId);
+      return NextResponse.json({ error: "No chunk ids found" }, { status: 500 });
+    }
+
     try {
       addItem(groupId, {
-        id: chunkIds[0],
+        id: firstChunkId,
         type: "file",
         filename: session.filename,
         path: session.path,

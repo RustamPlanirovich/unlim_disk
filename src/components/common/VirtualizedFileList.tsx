@@ -66,6 +66,10 @@ const VirtualizedFileList: React.FC<VirtualizedFileListProps> = memo(({
     }
 
     const item = items[itemIndex];
+    if (!item) {
+      return null;
+    }
+
     const isSelected = selectedIds.has(item.id);
 
     return (

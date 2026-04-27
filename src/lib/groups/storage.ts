@@ -2,7 +2,7 @@ import { getStateDb } from '../state/db';
 import type { GroupConfig, GroupsConfig } from './types';
 
 function getDefaultGroups(): GroupsConfig {
-  const defaultId = process.env.TELEGRAM_GROUP_ID;
+  const defaultId = process.env['TELEGRAM_GROUP_ID'];
   return {
     groups: defaultId
       ? [{ id: defaultId, name: 'Default', role: 'active' }]

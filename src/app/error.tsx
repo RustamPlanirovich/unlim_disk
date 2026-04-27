@@ -15,19 +15,19 @@ export default function Error({
   }, [error]);
 
   return (
-    <div style={styles.root}>
-      <div style={styles.card}>
-        <AlertCircle size={48} style={styles.icon} strokeWidth={1.5} />
-        <h1 style={styles.heading}>Что-то пошло не так</h1>
-        <p style={styles.description}>
+    <div style={styles['root']}>
+      <div style={styles['card']}>
+        <AlertCircle size={48} style={styles['icon']} strokeWidth={1.5} />
+        <h1 style={styles['heading']}>Что-то пошло не так</h1>
+        <p style={styles['description']}>
           {error.message || 'Произошла непредвиденная ошибка.'}
         </p>
         {error.digest && (
-          <p style={styles.digest}>
-            Код ошибки:&nbsp;<code style={styles.code}>{error.digest}</code>
+          <p style={styles['digest']}>
+            Код ошибки:&nbsp;<code style={styles['code']}>{error.digest}</code>
           </p>
         )}
-        <button style={styles.button} onClick={unstable_retry}>
+        <button style={styles['button']} onClick={unstable_retry}>
           Попробовать снова
         </button>
       </div>

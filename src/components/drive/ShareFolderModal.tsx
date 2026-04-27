@@ -21,8 +21,8 @@ export default function ShareFolderModal({
   context, ttl, url, loading, copied, error, onTtlChange, onGenerate, onCopy, onClose,
 }: ShareFolderModalProps) {
   return (
-    <div className={styles.uploadOverlay} onClick={onClose}>
-      <div className={styles.metadataModal} onClick={e => e.stopPropagation()}>
+    <div className={styles['uploadOverlay']} onClick={onClose}>
+      <div className={styles['metadataModal']} onClick={e => e.stopPropagation()}>
         <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px' }}>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>Поделиться папкой</h2>
           <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>{context.name}</p>
@@ -32,7 +32,7 @@ export default function ShareFolderModal({
           <div>
             <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Срок действия ссылки</label>
             <select
-              className={styles.inputField}
+              className={styles['inputField']}
               value={ttl}
               onChange={e => onTtlChange(e.target.value)}
             >
@@ -44,20 +44,20 @@ export default function ShareFolderModal({
             </select>
           </div>
 
-          {error && <div className={styles.textEditorError} style={{ marginBottom: '8px' }}>{error}</div>}
+          {error && <div className={styles['textEditorError']} style={{ marginBottom: '8px' }}>{error}</div>}
 
           {url && (
             <div>
               <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Публичная ссылка</label>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input
-                  className={styles.inputField}
+                  className={styles['inputField']}
                   value={url}
                   readOnly
                   style={{ flex: 1, cursor: 'text' }}
                   onFocus={e => e.target.select()}
                 />
-                <button className={styles.modalBtn} onClick={onCopy} style={{ whiteSpace: 'nowrap' }}>
+                <button className={styles['modalBtn']} onClick={onCopy} style={{ whiteSpace: 'nowrap' }}>
                   <Copy size={16} /> {copied ? 'Скопировано!' : 'Копировать'}
                 </button>
               </div>
@@ -66,8 +66,8 @@ export default function ShareFolderModal({
         </div>
 
         <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
-          <button className={styles.modalBtnSecondary} onClick={onClose}>Закрыть</button>
-          <button className={styles.modalBtn} onClick={onGenerate} disabled={loading}>
+          <button className={styles['modalBtnSecondary']} onClick={onClose}>Закрыть</button>
+          <button className={styles['modalBtn']} onClick={onGenerate} disabled={loading}>
             <Share2 size={16} /> {loading ? 'Генерация...' : 'Создать ссылку'}
           </button>
         </div>

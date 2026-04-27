@@ -10,7 +10,7 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
     const idsParam = searchParams.get('ids');
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = process.env['TELEGRAM_GROUP_ID'];
 
     if ((!id && !idsParam) || !groupId) {
       return new Response("Missing params", { status: 400 });

@@ -333,11 +333,14 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
     for (let i = 0; i < parts.length; i++) {
       const parentPath = i === 0 ? '/' : '/' + parts.slice(0, i).join('/');
       const folderName = parts[i];
+      if (!folderName) continue;
       if (!index.items[parentPath]) index.items[parentPath] = [];
-      const alreadyExists = index.items[parentPath].some(item => item.type === 'folder' && item.name === folderName);
+      const parentBucket = index.items[parentPath];
+      if (!parentBucket) continue;
+      const alreadyExists = parentBucket.some(item => item.type === 'folder' && item.name === folderName);
       if (!alreadyExists) {
         const virtualId = -Math.abs((parentPath + '/' + folderName).split('').reduce((h, c) => (Math.imul(31, h) + c.charCodeAt(0)) | 0, 0)) - 1;
-        index.items[parentPath].push({ id: virtualId, type: 'folder', name: folderName, path: parentPath, date: 0 });
+        parentBucket.push({ id: virtualId, type: 'folder', name: folderName, path: parentPath, date: 0 });
       }
     }
   }

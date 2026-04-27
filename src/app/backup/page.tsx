@@ -110,12 +110,15 @@ export default function BackupPage() {
 
   const roleLabel = (role: GroupConfig['role']) =>
     role === 'active' ? 'Активная' : role === 'backup' ? 'Резервная' : 'Вторичная';
-  const roleBadgeClass = (role: GroupConfig['role']) =>
-    role === 'active' ? styles.badgeActive : role === 'backup' ? styles.badgeBackup : styles.badgeSecondary;
+  const roleBadgeClass = (role: GroupConfig['role']): string => {
+    if (role === 'active') return styles['badgeActive'] ?? '';
+    if (role === 'backup') return styles['badgeBackup'] ?? '';
+    return styles['badgeSecondary'] ?? '';
+  };
   const groupName = (id: string) => groupsHook.groups.find(g => g.id === id)?.name || id;
 
   return (
-    <div className={styles.container}>
+    <div className={styles['container']}>
       <Sidebar
         collapsed={sidebarCollapsed}
         onCollapse={setSidebarCollapsed}
@@ -124,13 +127,13 @@ export default function BackupPage() {
         activePage="backup"
       />
 
-      <div className={styles.main}>
-        <div className={styles.header}>
-          <button className={styles.hamburgerBtn} onClick={() => setMobileMenuOpen(true)}><Menu size={24} /></button>
-          <h1 className={styles.title}><Shield size={22} /> Резервное копирование</h1>
+      <div className={styles['main']}>
+        <div className={styles['header']}>
+          <button className={styles['hamburgerBtn']} onClick={() => setMobileMenuOpen(true)}><Menu size={24} /></button>
+          <h1 className={styles['title']}><Shield size={22} /> Резервное копирование</h1>
         </div>
 
-        <div className={styles.content}>
+        <div className={styles['content']}>
           <HealthStatusCard health={health} healthLoading={healthLoading} onRefresh={fetchHealth} />
 
           <RecoveryWizard

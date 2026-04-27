@@ -30,9 +30,9 @@ export default function TextEditorModal({
   onClose, onSave, onDownload, onShare, onCopyLink,
 }: TextEditorModalProps) {
   return (
-    <div className={styles.uploadOverlay} onClick={onClose}>
-      <div className={styles.textEditorModal} onClick={e => e.stopPropagation()}>
-        <div className={styles.textEditorHeader}>
+    <div className={styles['uploadOverlay']} onClick={onClose}>
+      <div className={styles['textEditorModal']} onClick={e => e.stopPropagation()}>
+        <div className={styles['textEditorHeader']}>
           <div>
             <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{editingTextFile ? 'Редактировать файл' : 'Новый текстовый файл'}</h2>
             <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
@@ -41,31 +41,31 @@ export default function TextEditorModal({
                 : `Создать .txt файл в ${currentPath === '/' ? 'корне' : currentPath}`}
             </p>
           </div>
-          <button className={styles.viewerCloseBtn} onClick={onClose}><X size={20} /></button>
+          <button className={styles['viewerCloseBtn']} onClick={onClose}><X size={20} /></button>
         </div>
 
-        <div className={styles.textEditorBody}>
+        <div className={styles['textEditorBody']}>
           <div>
             <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Имя файла</label>
             <input
-              className={styles.inputField}
+              className={styles['inputField']}
               placeholder="заметка.txt"
               value={textForm.filename}
               onChange={(e) => setTextForm({ ...textForm, filename: e.target.value })}
             />
           </div>
 
-          <div className={styles.textEditorMetaRow}>
-            <div className={styles.textEditorMetaChip}>Путь: {editingTextFile?.path || currentPath}</div>
-            <div className={styles.textEditorMetaChip}>Размер: {new Blob([textForm.content]).size} Б</div>
-            {savedTextFileId && <div className={styles.textEditorMetaChip}>Сохранено</div>}
+          <div className={styles['textEditorMetaRow']}>
+            <div className={styles['textEditorMetaChip']}>Путь: {editingTextFile?.path || currentPath}</div>
+            <div className={styles['textEditorMetaChip']}>Размер: {new Blob([textForm.content]).size} Б</div>
+            {savedTextFileId && <div className={styles['textEditorMetaChip']}>Сохранено</div>}
           </div>
 
           {textEditorLoading ? (
-            <div className={styles.textPreviewStatus}>Загрузка файла...</div>
+            <div className={styles['textPreviewStatus']}>Загрузка файла...</div>
           ) : (
             <textarea
-              className={styles.textEditorTextarea}
+              className={styles['textEditorTextarea']}
               placeholder="Начните вводить текст..."
               value={textForm.content}
               onChange={(e) => {
@@ -76,27 +76,27 @@ export default function TextEditorModal({
             />
           )}
 
-          {textEditorError && <div className={styles.textEditorError}>{textEditorError}</div>}
+          {textEditorError && <div className={styles['textEditorError']}>{textEditorError}</div>}
 
           {savedTextFileId && (
-            <div className={styles.textEditorShareRow}>
-              <span className={styles.textEditorShareLabel}>Публичная ссылка готова</span>
-              <button className={styles.modalBtnSecondary} onClick={onCopyLink}>
+            <div className={styles['textEditorShareRow']}>
+              <span className={styles['textEditorShareLabel']}>Публичная ссылка готова</span>
+              <button className={styles['modalBtnSecondary']} onClick={onCopyLink}>
                 <Copy size={16} /> Копировать ссылку
               </button>
             </div>
           )}
         </div>
 
-        <div className={styles.textEditorActions}>
-          <button className={styles.modalBtnSecondary} onClick={onDownload}>
+        <div className={styles['textEditorActions']}>
+          <button className={styles['modalBtnSecondary']} onClick={onDownload}>
             <Download size={16} /> Скачать
           </button>
-          <button className={styles.modalBtnSecondary} onClick={onShare}>
+          <button className={styles['modalBtnSecondary']} onClick={onShare}>
             <Share2 size={16} /> Поделиться
           </button>
-          <button className={styles.modalBtnSecondary} onClick={onClose}>Отмена</button>
-          <button className={styles.modalBtn} onClick={onSave} disabled={textEditorSaving}>
+          <button className={styles['modalBtnSecondary']} onClick={onClose}>Отмена</button>
+          <button className={styles['modalBtn']} onClick={onSave} disabled={textEditorSaving}>
             <Save size={16} /> {textEditorSaving ? 'Сохранение...' : 'Сохранить'}
           </button>
         </div>

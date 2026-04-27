@@ -186,7 +186,7 @@ class UploadWorker {
         logger.warn(`Network failure #${this.networkRetryCount}`, { filename: item.filename, message: errorMessage });
 
     if (this.networkRetryCount <= NETWORK_RETRY_DELAYS_MS.length) {
-      const delay = NETWORK_RETRY_DELAYS_MS[this.networkRetryCount - 1];
+      const delay = NETWORK_RETRY_DELAYS_MS[this.networkRetryCount - 1] ?? NETWORK_RETRY_DELAYS_MS[NETWORK_RETRY_DELAYS_MS.length - 1] ?? 1000;
       logger.info(`Retrying in ${delay / 1000}s`, { attempt: this.networkRetryCount, max: NETWORK_RETRY_DELAYS_MS.length });
       queue.updateStatus(item.id, 'pending', `Network error, retrying... (${this.networkRetryCount}/${NETWORK_RETRY_DELAYS_MS.length})`);
       await this.sleep(delay);
@@ -202,7 +202,7 @@ class UploadWorker {
   }
 
   private async uploadItem(item: QueueItem): Promise<void> {
-    const groupId = process.env.TELEGRAM_GROUP_ID;
+    const groupId = process.env['TELEGRAM_GROUP_ID'];
     if (!groupId) {
       throw new Error('TELEGRAM_GROUP_ID not configured');
     }
@@ -420,7 +420,7 @@ export function getUploadWorker(): UploadWorker {
 }
 
 // Auto-start worker in production (not in development to avoid issues with hot reload)
-if (process.env.NODE_ENV === 'production') {
+if (process.env['NODE_ENV'] === 'production') {
   const worker = getUploadWorker();
   worker.start().catch(err => {
     logger.error('Failed to start', { message: err instanceof Error ? err.message : String(err) });

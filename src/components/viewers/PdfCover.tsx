@@ -5,8 +5,8 @@ import { renderPdfCover } from '@/lib/coverQueue';
 
 interface PdfCoverProps {
   url: string;
-  className?: string;
-  onError?: () => void;
+  className?: string | undefined;
+  onError?: (() => void) | undefined;
 }
 
 export default function PdfCover({ url, className, onError }: PdfCoverProps) {

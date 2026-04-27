@@ -29,24 +29,24 @@
  */
 
 /** Port the Next.js application listens on. */
-export const APP_PORT = Number(process.env.PORT ?? 4010);
+export const APP_PORT = Number(process.env['PORT'] ?? 4010);
 
 /** Port the WebDAV server binds to. */
-export const WEBDAV_PORT = Number(process.env.WEBDAV_PORT ?? 1900);
+export const WEBDAV_PORT = Number(process.env['WEBDAV_PORT'] ?? 1900);
 
 /**
  * Base URL used by the WebDAV script when calling Next.js API routes.
  * Override with WEBDAV_API_BASE for non-standard setups (e.g. a reverse proxy).
  */
 export const API_BASE =
-  process.env.WEBDAV_API_BASE ?? `http://127.0.0.1:${APP_PORT}/api`;
+  process.env['WEBDAV_API_BASE'] ?? `http://127.0.0.1:${APP_PORT}/api`;
 
 /**
  * Shared secret that authenticates requests from the WebDAV process to the
  * Next.js API.  Must be a non-empty string; the WebDAV server refuses to start
  * without it.
  */
-export const WEBDAV_SECRET = process.env.WEBDAV_SECRET ?? '';
+export const WEBDAV_SECRET = process.env['WEBDAV_SECRET'] ?? '';
 
 /** Header name used to carry the shared secret. */
 export const WEBDAV_SECRET_HEADER = 'x-webdav-secret';

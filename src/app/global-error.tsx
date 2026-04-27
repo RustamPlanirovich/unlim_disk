@@ -21,24 +21,24 @@ export default function GlobalError({
         <title>Критическая ошибка — Unlimited Drive</title>
       </head>
       <body style={{ margin: 0, backgroundColor: '#141218', fontFamily: 'system-ui, sans-serif' }}>
-        <div style={styles.root}>
-          <div style={styles.card}>
-            <AlertCircle size={56} style={styles.icon} strokeWidth={1.5} />
-            <h1 style={styles.heading}>Критическая ошибка</h1>
-            <p style={styles.description}>
+        <div style={styles['root']}>
+          <div style={styles['card']}>
+            <AlertCircle size={56} style={styles['icon']} strokeWidth={1.5} />
+            <h1 style={styles['heading']}>Критическая ошибка</h1>
+            <p style={styles['description']}>
               {error.message || 'Приложение столкнулось с неожиданной ошибкой. Попробуйте перезагрузить страницу.'}
             </p>
             {error.digest && (
-              <p style={styles.digest}>
-                Код ошибки:&nbsp;<code style={styles.code}>{error.digest}</code>
+              <p style={styles['digest']}>
+                Код ошибки:&nbsp;<code style={styles['code']}>{error.digest}</code>
               </p>
             )}
-            <div style={styles.actions}>
-              <button style={styles.button} onClick={unstable_retry}>
+            <div style={styles['actions']}>
+              <button style={styles['button']} onClick={unstable_retry}>
                 Попробовать снова
               </button>
               <button
-                style={{ ...styles.button, ...styles.buttonSecondary }}
+                style={{ ...styles['button'], ...styles['buttonSecondary'] }}
                 onClick={() => (window.location.href = '/')}
               >
                 На главную

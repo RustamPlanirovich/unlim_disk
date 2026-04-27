@@ -69,6 +69,7 @@ export async function extractDominantColor(imageUrl: string): Promise<string> {
         const b = pixels[i + 2];
         const a = pixels[i + 3];
 
+        if (r === undefined || g === undefined || b === undefined || a === undefined) continue;
         if (a < 128) continue;
 
         const brightness = (r * 299 + g * 587 + b * 114) / 1000;
@@ -94,6 +95,10 @@ export async function extractDominantColor(imageUrl: string): Promise<string> {
       }
 
       const [r, g, b] = dominantColor.split(",").map((v) => parseInt(v) * 10);
+      if (r === undefined || g === undefined || b === undefined) {
+        resolve("#6750A4");
+        return;
+      }
       const hex = `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
 
       resolve(hex);
@@ -128,6 +133,9 @@ export function generateMaterialPalette(
   }
 
   const [r, g, b] = rgb.map((hex) => parseInt(hex, 16));
+  if (r === undefined || g === undefined || b === undefined) {
+    throw new Error("Invalid color format");
+  }
   const argb = argbFromRgb(r, g, b);
 
   const theme = themeFromSourceColor(argb);

@@ -28,21 +28,21 @@ export async function GET() {
     }
 
     const state = {
-      status: row.status,
-      sourceGroupId: row.source_group_id,
-      targetGroupIds: JSON.parse(row.target_group_ids as string),
-      startedAt: row.started_at,
-      total: row.total,
-      copied: row.copied,
-      skipped: row.skipped,
-      failed: row.failed,
-      lastProcessedIndex: row.last_processed_index,
-      currentFile: row.current_file,
-      nextAllowedAt: row.next_allowed_at,
-      errors: JSON.parse(row.errors as string),
-      skippedFiles: JSON.parse(row.skipped_files as string),
-      failedFiles: JSON.parse(row.failed_files as string),
-      targets: JSON.parse(row.targets as string),
+      status: row['status'],
+      sourceGroupId: row['source_group_id'],
+      targetGroupIds: JSON.parse(row['target_group_ids'] as string),
+      startedAt: row['started_at'],
+      total: row['total'],
+      copied: row['copied'],
+      skipped: row['skipped'],
+      failed: row['failed'],
+      lastProcessedIndex: row['last_processed_index'],
+      currentFile: row['current_file'],
+      nextAllowedAt: row['next_allowed_at'],
+      errors: JSON.parse(row['errors'] as string),
+      skippedFiles: JSON.parse(row['skipped_files'] as string),
+      failedFiles: JSON.parse(row['failed_files'] as string),
+      targets: JSON.parse(row['targets'] as string),
     };
 
     return NextResponse.json(state);

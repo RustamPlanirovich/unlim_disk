@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
-import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { validateFolderName, validatePath, ValidationError } from "@/lib/core/validation";
 import { addFolder } from "@/lib/diskIndex/operations";
@@ -21,11 +20,14 @@ export async function POST(req: Request) {
     const client = await getTelegramClient();
     const metadata = JSON.stringify({ type: "folder", name: validatedName, path: validatedPath });
 
-    const sent = await client.invoke(new Api.messages.SendMessage({ peer: groupId, message: metadata }));
+    const sentMessage = await client.sendMessage(groupId, {
+      message: metadata,
+    });
     invalidateMessageCache();
 
-    const msgId = (sent as any).updates?.find((u: any) => u.id)?.id ?? (sent as any).id ?? 0;
-    addFolder(groupId, validatedName, validatedPath, msgId, Math.floor(Date.now() / 1000));
+    const msgId = (sentMessage as any)?.id ?? 0;
+    const date = (sentMessage as any)?.date || Math.floor(Date.now() / 1000);
+    addFolder(groupId, validatedName, validatedPath, msgId, date);
     notifyUploadCreated(validatedName, validatedPath, 'folder-create').catch(() => {});
 
     return NextResponse.json({ success: true, folder: { name: validatedName, path: validatedPath } });

@@ -421,7 +421,7 @@ export default function Dashboard() {
       ids: itemsToDrag.map(i => i.id), type: 'internal-move',
     }));
     const dragImage = document.createElement('div');
-    dragImage.className = styles.dragPreview;
+    dragImage.className = styles['dragPreview'] ?? '';
     dragImage.textContent = itemsToDrag.length > 1 ? `${itemsToDrag.length} элементов` : (item.filename || item.name || 'Элемент');
     document.body.appendChild(dragImage);
     e.dataTransfer.setDragImage(dragImage, 0, 0);
@@ -497,7 +497,9 @@ export default function Dashboard() {
       return;
     }
     for (let i = 0; i < itemsToDownload.length; i++) {
-      handleDownload(itemsToDownload[i]);
+      const item = itemsToDownload[i];
+      if (!item) continue;
+      handleDownload(item);
       if (i < itemsToDownload.length - 1) await new Promise(resolve => setTimeout(resolve, 500));
     }
     clearSelection();
@@ -556,7 +558,7 @@ export default function Dashboard() {
   const getFileIcon = (item: DriveItem) => {
     const iconSize = viewMode === 'grid' ? 64 : 24;
     if (item.type === 'folder') return <Folder size={iconSize} fill="currentColor" />;
-    if (item.coverUrl) return <img src={item.coverUrl} className={styles.fileCover} alt="Cover" />;
+    if (item.coverUrl) return <img src={item.coverUrl} className={styles['fileCover']} alt="Cover" />;
     if (item.mimeType?.startsWith('image/')) return <ImageIcon size={iconSize} />;
     if (item.mimeType?.startsWith('video/')) return <FileVideo size={iconSize} />;
     if (item.mimeType?.startsWith('audio/')) return <FileAudio size={iconSize} />;
@@ -584,8 +586,8 @@ export default function Dashboard() {
   const breadcrumbs = currentPath.split('/').filter(Boolean);
 
   return (
-    <div className={styles.container}>
-      {mobileMenuOpen && <div className={styles.mobileMenuOverlay} onClick={() => setMobileMenuOpen(false)} />}
+    <div className={styles['container']}>
+      {mobileMenuOpen && <div className={styles['mobileMenuOverlay']} onClick={() => setMobileMenuOpen(false)} />}
 
       <Sidebar
         collapsed={sidebarCollapsed}
@@ -600,12 +602,12 @@ export default function Dashboard() {
         activePage="drive"
       />
 
-      <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ''}`}>
-        <div className={styles.header}>
-          <button className={styles.hamburgerBtn} onClick={() => setMobileMenuOpen(!mobileMenuOpen)} title="Открыть меню">
+      <div className={`${styles['main']} ${sidebarCollapsed ? styles['mainExpanded'] : ''}`}>
+        <div className={styles['header']}>
+          <button className={styles['hamburgerBtn']} onClick={() => setMobileMenuOpen(!mobileMenuOpen)} title="Открыть меню">
             <Menu size={24} />
           </button>
-          <div className={styles.searchBar}>
+          <div className={styles['searchBar']}>
             <input
               type="text"
               placeholder="Поиск файлов по названию, автору, году, размеру..."
@@ -613,48 +615,48 @@ export default function Dashboard() {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
-          <div className={styles.headerActions}>
-            <div className={styles.viewToggle}>
-              <button className={`${styles.viewBtn} ${viewMode === 'grid' ? styles.active : ''}`} onClick={() => setViewMode('grid')} title="Сетка"><LayoutGrid size={18} /></button>
-              <button className={`${styles.viewBtn} ${viewMode === 'list' ? styles.active : ''}`} onClick={() => setViewMode('list')} title="Список"><List size={18} /></button>
+          <div className={styles['headerActions']}>
+            <div className={styles['viewToggle']}>
+              <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')} title="Сетка"><LayoutGrid size={18} /></button>
+              <button className={`${styles['viewBtn']} ${viewMode === 'list' ? styles['active'] : ''}`} onClick={() => setViewMode('list')} title="Список"><List size={18} /></button>
             </div>
-            <div className={styles.totalCount}>Всего: {totalCount} файлов · {formatSize(totalSize)}</div>
+            <div className={styles['totalCount']}>Всего: {totalCount} файлов · {formatSize(totalSize)}</div>
             <ThemeToggle />
-            <button className={styles.newTextBtn} onClick={textEditor.openTextEditor} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+            <button className={styles['newTextBtn']} onClick={textEditor.openTextEditor} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
               <Plus size={18} /> Новый текст
             </button>
-            <button className={styles.newFolderBtn} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+            <button className={styles['newFolderBtn']} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
               <FolderPlus size={18} /> Новая папка
             </button>
-            <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles.uploadInput} disabled={backupRunning} />
-            <button className={styles.uploadBtn} onClick={() => fileInputRef.current?.click()} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+            <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} disabled={backupRunning} />
+            <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
               <Upload size={18} /> Загрузить файлы
             </button>
           </div>
         </div>
 
-        <div className={styles.content}>
+        <div className={styles['content']}>
           {backupRunning && (
-            <div className={styles.backupBanner}>
-              <Loader2 size={16} className={styles.spin} />
+            <div className={styles['backupBanner']}>
+              <Loader2 size={16} className={styles['spin']} />
               Идёт резервное копирование — загрузка файлов недоступна до его завершения
             </div>
           )}
-          <div className={styles.contentHeader}>
-            <div className={styles.breadcrumb}>
-              <span onClick={() => { setCurrentPath('/'); setSearchQuery(''); }} className={currentPath === '/' && !searchQuery ? styles.active : ''}>
+          <div className={styles['contentHeader']}>
+            <div className={styles['breadcrumb']}>
+              <span onClick={() => { setCurrentPath('/'); setSearchQuery(''); }} className={currentPath === '/' && !searchQuery ? styles['active'] : ''}>
                 Мой диск
               </span>
               {searchQuery ? (
                 <div style={{ display: 'flex', alignItems: 'center' }}>
                   <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} />
-                  <span className={styles.active}>Результаты поиска</span>
+                  <span className={styles['active']}>Результаты поиска</span>
                 </div>
               ) : (
                 breadcrumbs.map((crumb, idx) => (
                   <div key={idx} style={{ display: 'flex', alignItems: 'center' }}>
                     <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} />
-                    <span onClick={() => navigateUp(breadcrumbs.length - 1 - idx)} className={idx === breadcrumbs.length - 1 ? styles.active : ''}>
+                    <span onClick={() => navigateUp(breadcrumbs.length - 1 - idx)} className={idx === breadcrumbs.length - 1 ? styles['active'] : ''}>
                       {crumb}
                     </span>
                   </div>
@@ -670,11 +672,11 @@ export default function Dashboard() {
               {searchQuery ? "Файлы не найдены." : "Папка пуста."}
             </div>
           ) : (
-            <div className={viewMode === 'grid' ? styles.fileGrid : styles.fileList}>
+            <div className={viewMode === 'grid' ? styles['fileGrid'] : styles['fileList']}>
               {items.map((item) => (
                 <div
                   key={item.id}
-                  className={(viewMode === 'grid' ? styles.fileCard : styles.fileListRow) + ` ${styles['animate-fade-in']}`}
+                  className={(viewMode === 'grid' ? styles['fileCard'] : styles['fileListRow']) + ` ${styles['animate-fade-in']}`}
                   onClick={(e) => {
                     if (selectionMode) { e.stopPropagation(); toggleSelection(item.id); }
                     else {
@@ -695,43 +697,43 @@ export default function Dashboard() {
                   style={item.type === 'folder' ? { cursor: 'pointer' } : { cursor: selectionMode ? 'pointer' : 'zoom-in' }}
                 >
                   {selectionMode && (
-                    <div className={styles.selectionCheckbox} onClick={(e) => { e.stopPropagation(); toggleSelection(item.id); }}>
-                      <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => {}} className={styles.checkbox} />
+                    <div className={styles['selectionCheckbox']} onClick={(e) => { e.stopPropagation(); toggleSelection(item.id); }}>
+                      <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => {}} className={styles['checkbox']} />
                     </div>
                   )}
-                  <div className={item.type === 'folder' ? styles.folderIcon : styles.fileIcon}>
+                  <div className={item.type === 'folder' ? styles['folderIcon'] : styles['fileIcon']}>
                     {getFileIcon(item)}
                   </div>
-                  <div className={styles.fileInfo}>
-                    <div className={styles.fileName}>{item.type === 'folder' ? item.name : item.filename}</div>
-                    <div className={styles.fileDate}>{formatDate(item.date)}</div>
-                    {item.type === 'file' && <div className={styles.fileSize}>{formatSize(item.size || 0)}</div>}
+                  <div className={styles['fileInfo']}>
+                    <div className={styles['fileName']}>{item.type === 'folder' ? item.name : item.filename}</div>
+                    <div className={styles['fileDate']}>{formatDate(item.date)}</div>
+                    {item.type === 'file' && <div className={styles['fileSize']}>{formatSize(item.size || 0)}</div>}
                     {item.type === 'folder' && (
-                      <div className={styles.fileSize}>
+                      <div className={styles['fileSize']}>
                         {item.fileCount ?? 0} файл{(item.fileCount ?? 0) === 1 ? '' : (item.fileCount ?? 0) >= 2 && (item.fileCount ?? 0) <= 4 ? 'а' : 'ов'} · {formatSize(item.folderSize ?? 0)}
                       </div>
                     )}
-                    {item.author && <div className={styles.fileAuthor}>{item.author} {item.year ? `(${item.year})` : ''}</div>}
+                    {item.author && <div className={styles['fileAuthor']}>{item.author} {item.year ? `(${item.year})` : ''}</div>}
                   </div>
                   {!selectionMode && (
-                    <div className={styles.actions} onClick={e => e.stopPropagation()}>
+                    <div className={styles['actions']} onClick={e => e.stopPropagation()}>
                       {item.type === 'file' && (
-                        <button className={styles.actionBtn} onClick={() => handleDownload(item)} title="Скачать"><Download size={16} /></button>
+                        <button className={styles['actionBtn']} onClick={() => handleDownload(item)} title="Скачать"><Download size={16} /></button>
                       )}
                       {item.type === 'folder' && (
-                        <button className={styles.actionBtn} onClick={() => openShareFolderModal(item)} title="Поделиться папкой"><Share2 size={16} /></button>
+                        <button className={styles['actionBtn']} onClick={() => openShareFolderModal(item)} title="Поделиться папкой"><Share2 size={16} /></button>
                       )}
                       <button
-                        className={styles.actionBtn}
+                        className={styles['actionBtn']}
                         onClick={() => toggleFavorite(item)}
                         title={favoriteIds.has(item.id) ? "Убрать из избранного" : "Добавить в избранное"}
                         style={favoriteIds.has(item.id) ? { color: 'var(--md-sys-color-primary)' } : undefined}
                       >
                         <Star size={16} fill={favoriteIds.has(item.id) ? 'currentColor' : 'none'} />
                       </button>
-                      <button className={styles.actionBtn} onClick={() => openMetadataModal(item)} title="Редактировать"><Info size={16} /></button>
-                      <button className={styles.actionBtn} onClick={() => setMoveContext(item)} title="Переместить"><CornerUpRight size={16} /></button>
-                      <button className={styles.actionBtn} onClick={() => handleDelete(item)} title="Удалить"><Trash2 size={16} /></button>
+                      <button className={styles['actionBtn']} onClick={() => openMetadataModal(item)} title="Редактировать"><Info size={16} /></button>
+                      <button className={styles['actionBtn']} onClick={() => setMoveContext(item)} title="Переместить"><CornerUpRight size={16} /></button>
+                      <button className={styles['actionBtn']} onClick={() => handleDelete(item)} title="Удалить"><Trash2 size={16} /></button>
                     </div>
                   )}
                 </div>
@@ -742,31 +744,31 @@ export default function Dashboard() {
       </div>
 
       {selectionMode && selectedIds.size > 0 && (
-        <div className={styles.bulkActionToolbar}>
-          <div className={styles.toolbarContent}>
-            <div className={styles.toolbarInfo}>
-              <span className={styles.selectedCount}>{selectedIds.size} выбрано</span>
-              <button className={styles.toolbarBtn} onClick={selectAll} title="Выбрать все">Все ({items.length})</button>
+        <div className={styles['bulkActionToolbar']}>
+          <div className={styles['toolbarContent']}>
+            <div className={styles['toolbarInfo']}>
+              <span className={styles['selectedCount']}>{selectedIds.size} выбрано</span>
+              <button className={styles['toolbarBtn']} onClick={selectAll} title="Выбрать все">Все ({items.length})</button>
             </div>
-            <div className={styles.toolbarActions}>
-              <button className={styles.toolbarActionBtn} onClick={openBulkMoveModal} title="Переместить выбранные">
+            <div className={styles['toolbarActions']}>
+              <button className={styles['toolbarActionBtn']} onClick={openBulkMoveModal} title="Переместить выбранные">
                 <CornerUpRight size={18} /><span>Переместить</span>
               </button>
-              <button className={styles.toolbarActionBtn} onClick={handleBulkDelete} title="Удалить выбранные">
+              <button className={styles['toolbarActionBtn']} onClick={() => { void handleBulkDelete(); }} title="Удалить выбранные">
                 <Trash2 size={18} /><span>Удалить</span>
               </button>
-              <button className={styles.toolbarActionBtn} onClick={handleBulkDownload} title="Скачать выбранные">
+              <button className={styles['toolbarActionBtn']} onClick={handleBulkDownload} title="Скачать выбранные">
                 <Download size={18} /><span>Скачать</span>
               </button>
             </div>
-            <button className={styles.toolbarCloseBtn} onClick={clearSelection} title="Отменить выбор"><X size={20} /></button>
+            <button className={styles['toolbarCloseBtn']} onClick={clearSelection} title="Отменить выбор"><X size={20} /></button>
           </div>
         </div>
       )}
 
       {isDragging && (
-        <div className={styles.dropZoneOverlay} onClick={() => setIsDragging(false)}>
-          <div className={styles.dropZoneContent}>
+        <div className={styles['dropZoneOverlay']} onClick={() => setIsDragging(false)}>
+          <div className={styles['dropZoneContent']}>
             <Upload size={64} />
             <h2>Перетащите файлы для загрузки</h2>
             <p>Файлы будут загружены в текущую папку</p>
@@ -815,11 +817,11 @@ export default function Dashboard() {
       )}
 
       {viewerContext && (
-        <div className={styles.uploadOverlay} onClick={closeViewer}>
-          <div className={isAudioFile(viewerContext) ? styles.audioPlayerModal : styles.viewerModal} onClick={e => e.stopPropagation()}>
-            <div className={styles.viewerHeader}>
+        <div className={styles['uploadOverlay']} onClick={closeViewer}>
+          <div className={isAudioFile(viewerContext) ? styles['audioPlayerModal'] : styles['viewerModal']} onClick={e => e.stopPropagation()}>
+            <div className={styles['viewerHeader']}>
               <h3>{viewerContext.filename}</h3>
-              <button className={styles.viewerCloseBtn} onClick={closeViewer}><X size={24} /></button>
+              <button className={styles['viewerCloseBtn']} onClick={closeViewer}><X size={24} /></button>
             </div>
             {isAudioFile(viewerContext) ? (
               <AudioPlayer
@@ -842,7 +844,7 @@ export default function Dashboard() {
                 onSkip={audio.skipBy}
               />
             ) : (
-              <div className={styles.viewerBody}>
+              <div className={styles['viewerBody']}>
                 {viewerContext.mimeType?.startsWith('image/') ? (
                   <img src={getItemStreamUrl(viewerContext)} alt={viewerContext.filename || ''} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                 ) : viewerContext.mimeType === 'application/epub+zip' ? (
@@ -879,48 +881,48 @@ export default function Dashboard() {
         />
       )}
 
-      {fabOpen && <div className={styles.fabBackdrop} onClick={() => setFabOpen(false)} />}
+      {fabOpen && <div className={styles['fabBackdrop']} onClick={() => setFabOpen(false)} />}
 
-      <div className={`${styles.fab} ${fabOpen ? styles.fabOpen : ''}`}>
-        <div className={styles.fabOptions}>
-          <div className={styles.fabOption}>
-            <span className={styles.fabOptionLabel}>Новый текст</span>
-            <button className={`${styles.fabOptionBtn} ${styles.fabOptionBtnText}`} onClick={() => { setFabOpen(false); textEditor.openTextEditor(); }}>
+      <div className={`${styles['fab']} ${fabOpen ? styles['fabOpen'] : ''}`}>
+        <div className={styles['fabOptions']}>
+          <div className={styles['fabOption']}>
+            <span className={styles['fabOptionLabel']}>Новый текст</span>
+            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnText']}`} onClick={() => { setFabOpen(false); textEditor.openTextEditor(); }}>
               <FileText size={20} />
             </button>
           </div>
-          <div className={styles.fabOption}>
-            <span className={styles.fabOptionLabel}>Новая папка</span>
-            <button className={`${styles.fabOptionBtn} ${styles.fabOptionBtnFolder}`} onClick={() => { setFabOpen(false); handleCreateFolder(); }} disabled={backupRunning}>
+          <div className={styles['fabOption']}>
+            <span className={styles['fabOptionLabel']}>Новая папка</span>
+            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnFolder']}`} onClick={() => { setFabOpen(false); handleCreateFolder(); }} disabled={backupRunning}>
               <FolderPlus size={20} />
             </button>
           </div>
-          <div className={styles.fabOption}>
-            <span className={styles.fabOptionLabel}>Загрузить файлы</span>
-            <button className={`${styles.fabOptionBtn} ${styles.fabOptionBtnUpload}`} onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }} disabled={backupRunning}>
+          <div className={styles['fabOption']}>
+            <span className={styles['fabOptionLabel']}>Загрузить файлы</span>
+            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnUpload']}`} onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }} disabled={backupRunning}>
               <Upload size={20} />
             </button>
           </div>
         </div>
-        <button className={styles.fabMain} onClick={() => setFabOpen(!fabOpen)} aria-label="Действия">
+        <button className={styles['fabMain']} onClick={() => setFabOpen(!fabOpen)} aria-label="Действия">
           <Plus size={24} />
         </button>
       </div>
 
-      <nav className={styles.mobileBottomNav}>
-        <button className={`${styles.mobileNavItem} ${currentPath === '/' && !searchQuery ? styles.mobileNavActive : ''}`} onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}>
+      <nav className={styles['mobileBottomNav']}>
+        <button className={`${styles['mobileNavItem']} ${currentPath === '/' && !searchQuery ? styles['mobileNavActive'] : ''}`} onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}>
           <HardDrive size={22} /><span>Диск</span>
         </button>
-        <Link href="/books" className={styles.mobileNavItem}>
+        <Link href="/books" className={styles['mobileNavItem']}>
           <BookOpen size={22} /><span>Библиотека</span>
         </Link>
-        <Link href="/favorites" className={styles.mobileNavItem}>
+        <Link href="/favorites" className={styles['mobileNavItem']}>
           <Star size={22} /><span>Избранное</span>
         </Link>
-        <Link href="/backup" className={styles.mobileNavItem}>
+        <Link href="/backup" className={styles['mobileNavItem']}>
           <Shield size={22} /><span>Бэкап</span>
         </Link>
-        <button className={styles.mobileNavItem} onClick={() => setMobileMenuOpen(true)}>
+        <button className={styles['mobileNavItem']} onClick={() => setMobileMenuOpen(true)}>
           <Menu size={22} /><span>Меню</span>
         </button>
       </nav>

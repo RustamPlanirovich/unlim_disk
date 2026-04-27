@@ -54,7 +54,7 @@ function log(level: LogLevel, module: string, message: string, meta?: Record<str
   write(entry);
 
   // Mirror to console in development
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env['NODE_ENV'] !== 'production') {
     const prefix = `[${entry.module}]`;
     if (level === 'error') console.error(prefix, message, meta ?? '');
     else if (level === 'warn') console.warn(prefix, message, meta ?? '');

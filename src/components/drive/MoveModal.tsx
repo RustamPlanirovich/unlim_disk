@@ -15,8 +15,8 @@ interface MoveModalProps {
 
 export default function MoveModal({ context, allPaths, items, onExecute, onClose }: MoveModalProps) {
   return (
-    <div className={styles.uploadOverlay} onClick={onClose}>
-      <div className={styles.moveModal} onClick={e => e.stopPropagation()}>
+    <div className={styles['uploadOverlay']} onClick={onClose}>
+      <div className={styles['moveModal']} onClick={e => e.stopPropagation()}>
         <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px', textAlign: 'left' }}>
           <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>
             {isBulkMoveContext(context) ? 'Переместить элементы' : 'Переместить элемент'}
@@ -44,7 +44,7 @@ export default function MoveModal({ context, allPaths, items, onExecute, onClose
             return (
               <div
                 key={path}
-                className={`${styles.movePathItem} ${isInvalid ? styles.movePathDisabled : ''}`}
+                className={`${styles['movePathItem']} ${isInvalid ? styles['movePathDisabled'] : ''}`}
                 onClick={() => !isInvalid && onExecute(path)}
                 style={{ cursor: isInvalid ? 'not-allowed' : 'pointer', opacity: isInvalid ? 0.5 : 1 }}
               >
@@ -56,7 +56,7 @@ export default function MoveModal({ context, allPaths, items, onExecute, onClose
           })}
         </div>
         <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #333' }}>
-          <button className={styles.modalBtnSecondary} onClick={onClose}>Отмена</button>
+          <button className={styles['modalBtnSecondary']} onClick={onClose}>Отмена</button>
         </div>
       </div>
     </div>

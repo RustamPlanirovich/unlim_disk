@@ -80,7 +80,7 @@ export default function ThemeToggle() {
   return (
     <button
       onClick={toggleDarkMode}
-      className={styles.toggleButton}
+      className={styles['toggleButton']}
       aria-label={getTitle()}
       title={getTitle()}
     >

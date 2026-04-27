@@ -55,7 +55,7 @@ type QueueRow = {
 };
 
 function mapQueueRow(row: QueueRow): QueueItem {
-  return {
+  const item: QueueItem = {
     id: row.id,
     filename: row.filename,
     path: row.path,
@@ -64,15 +64,18 @@ function mapQueueRow(row: QueueRow): QueueItem {
     priority: row.priority,
     status: row.status,
     retryCount: row.retry_count,
-    errorMessage: row.error_message ?? undefined,
-    chunkIndex: row.chunk_index ?? undefined,
-    totalChunks: row.total_chunks ?? undefined,
-    uploadId: row.upload_id ?? undefined,
-    batchId: row.batch_id ?? undefined,
     createdAt: row.created_at,
-    startedAt: row.started_at ?? undefined,
-    completedAt: row.completed_at ?? undefined,
   };
+
+  if (row.error_message !== null) item.errorMessage = row.error_message;
+  if (row.chunk_index !== null) item.chunkIndex = row.chunk_index;
+  if (row.total_chunks !== null) item.totalChunks = row.total_chunks;
+  if (row.upload_id !== null) item.uploadId = row.upload_id;
+  if (row.batch_id !== null) item.batchId = row.batch_id;
+  if (row.started_at !== null) item.startedAt = row.started_at;
+  if (row.completed_at !== null) item.completedAt = row.completed_at;
+
+  return item;
 }
 
 class UploadQueue {
@@ -112,12 +115,12 @@ class UploadQueue {
           priority: file.priority || 0,
           status: 'pending',
           retryCount: 0,
-          chunkIndex: file.chunkIndex,
-          totalChunks: file.totalChunks,
-          uploadId: file.uploadId,
           batchId: generatedBatchId,
           createdAt: now,
         };
+        if (file.chunkIndex !== undefined) item.chunkIndex = file.chunkIndex;
+        if (file.totalChunks !== undefined) item.totalChunks = file.totalChunks;
+        if (file.uploadId !== undefined) item.uploadId = file.uploadId;
         insertStatement.run({
           ...item,
           errorMessage: null,

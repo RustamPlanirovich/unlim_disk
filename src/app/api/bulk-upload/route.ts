@@ -93,12 +93,15 @@ export async function POST(req: Request) {
     const mappingPath = path.join(TEMP_DIR, `${batchId}_mapping.json`);
     const mapping: Record<string, string> = {};
     ids.forEach((id, index) => {
-      mapping[id] = files[index].tempPath;
+      const file = files[index];
+      if (file) {
+        mapping[id] = file.tempPath;
+      }
     });
     fs.writeFileSync(mappingPath, JSON.stringify(mapping, null, 2));
 
     // Ensure worker is running (in development mode)
-    if (process.env.NODE_ENV !== 'production') {
+    if (process.env['NODE_ENV'] !== 'production') {
       const worker = getUploadWorker();
       const status = worker.getStatus();
       if (!status.isRunning) {

@@ -1,0 +1,11 @@
+{"ts":"2026-04-27T18:31:05.492Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-27T18:36:17.809Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-27T18:36:27.824Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-27T18:40:59.290Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-27T18:44:04.880Z","level":"error","message":"Upload route crashed","meta":{"message":"Failed to parse body as FormData."}}
+{"ts":"2026-04-27T18:46:59.405Z","level":"error","message":"Upload route crashed","meta":{"message":"Failed to parse body as FormData."}}
+{"ts":"2026-04-27T18:48:13.604Z","level":"error","message":"Upload route crashed","meta":{"message":"Failed to parse body as FormData."}}
+{"ts":"2026-04-27T18:49:03.430Z","level":"error","message":"Upload route crashed","meta":{"message":"Failed to parse body as FormData."}}
+{"ts":"2026-04-27T18:53:39.131Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-27T18:53:43.711Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-27T18:56:38.021Z","level":"info","message":"Chunked upload finalized","meta":{"filename":"Автоматизация_рутинных_задач_с_помощью_Python_2_е_изд.pdf","path":"/Book","uploadId":"11f83938-5c9a-468c-bd4a-8d64221be32c","chunks":1}}

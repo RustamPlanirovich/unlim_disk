@@ -14,13 +14,13 @@ interface CategorySidebarProps {
 
 export default function CategorySidebar({ categories, books, selectedCategory, onSelect, onHide }: CategorySidebarProps) {
   return (
-    <div className={styles.categorySidebar}>
-      <div className={styles.categoryHeader}>
+    <div className={styles['categorySidebar']}>
+      <div className={styles['categoryHeader']}>
         <BookMarked size={18} />
         <h3>Categories</h3>
-        <button className={styles.toggleCategoriesBtn} onClick={onHide} title="Скрыть категории">−</button>
+        <button className={styles['toggleCategoriesBtn']} onClick={onHide} title="Скрыть категории">−</button>
       </div>
-      <div className={styles.categoryList}>
+      <div className={styles['categoryList']}>
         {categories.map(cat => {
           const count = cat.id === 'all'
             ? books.length
@@ -31,12 +31,12 @@ export default function CategorySidebar({ categories, books, selectedCategory, o
           return (
             <button
               key={cat.id}
-              className={`${styles.categoryItem} ${selectedCategory === cat.id ? styles.categoryActive : ''}`}
+              className={`${styles['categoryItem']} ${selectedCategory === cat.id ? styles['categoryActive'] : ''}`}
               onClick={() => onSelect(cat.id)}
             >
-              <span className={styles.categoryIcon}>{cat.icon}</span>
-              <span className={styles.categoryName}>{cat.name}</span>
-              <span className={styles.categoryCount} style={{ backgroundColor: cat.color }}>{count}</span>
+              <span className={styles['categoryIcon']}>{cat.icon}</span>
+              <span className={styles['categoryName']}>{cat.name}</span>
+              <span className={styles['categoryCount']} style={{ backgroundColor: cat.color }}>{count}</span>
             </button>
           );
         })}

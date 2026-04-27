@@ -10,3 +10,309 @@
 {"ts":"2026-04-27T15:02:12.218Z","level":"info","module":"StreamAPI","message":"Stream auth failed - no token"}
 {"ts":"2026-04-27T15:02:45.836Z","level":"info","module":"StreamAPI","message":"Stream auth check","meta":{"hasSession":false,"cookieHeader":null,"allHeaders":{"accept":"*/*","accept-encoding":"gzip, deflate, br, zstd","accept-language":"en-US,en;q=0.9,ru;q=0.8","connection":"keep-alive","dnt":"1","host":"localhost:4010","referer":"http://localhost:4010/","sec-ch-ua":"\"Google Chrome\";v=\"147\", \"Not.A/Brand\";v=\"8\", \"Chromium\";v=\"147\"","sec-ch-ua-mobile":"?0","sec-ch-ua-platform":"\"macOS\"","sec-fetch-dest":"empty","sec-fetch-mode":"cors","sec-fetch-site":"same-origin","user-agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36","x-forwarded-for":"::1","x-forwarded-host":"localhost:4010","x-forwarded-port":"4010","x-forwarded-proto":"http"},"url":"http://localhost:4010/api/stream?id=5225"}}
 {"ts":"2026-04-27T15:02:45.836Z","level":"info","module":"StreamAPI","message":"Stream auth failed - no token"}
+{"ts":"2026-04-27T18:31:05.486Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-27T18:31:05.552Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-04-27T18:31:05.758Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-04-27T18:31:06.033Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-27T18:31:06.033Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-27T18:31:06.041Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-04-27T18:36:17.806Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-27T18:36:17.863Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-04-27T18:36:18.103Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-04-27T18:36:18.103Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-04-27T18:36:18.387Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-27T18:36:18.388Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-27T18:36:18.877Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-04-27T18:36:27.822Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-27T18:40:56.035Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-27T18:40:56.035Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-27T18:40:59.288Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-27T18:52:08.203Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-27T18:52:08.205Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-27T18:53:39.124Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-27T18:53:39.155Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-04-27T18:53:39.436Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-04-27T18:53:39.440Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-04-27T18:53:39.718Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-27T18:53:39.722Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-27T18:53:40.177Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-04-27T18:53:43.709Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-04-27T18:57:59.553Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:04.553Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:09.554Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:14.555Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:19.556Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:24.558Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:29.558Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:34.560Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:39.562Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:44.563Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:49.688Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:54.689Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:58:59.690Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:04.691Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:09.693Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:14.694Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:19.696Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:24.697Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:29.698Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:34.699Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:39.699Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:44.701Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:49.701Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:54.703Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T18:59:59.703Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:04.704Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:09.706Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:14.707Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:19.709Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:24.709Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:29.711Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:34.712Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:39.713Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:44.714Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:49.714Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:54.715Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:00:59.717Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:04.718Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:09.719Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:14.719Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:19.721Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:24.722Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:29.722Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:34.723Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:39.724Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:44.726Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:49.727Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:54.728Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:01:59.729Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:04.730Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:09.731Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:14.731Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:19.731Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:24.731Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:29.733Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:34.734Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:39.735Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:44.735Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:49.736Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:54.736Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:02:59.737Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:04.737Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:09.738Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:14.739Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:19.739Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:24.740Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:29.740Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:34.740Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:39.741Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:44.770Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:49.771Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:54.772Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:03:59.773Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:04.773Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:09.774Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:14.775Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:19.776Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:24.778Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:29.779Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:34.780Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:39.782Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:44.783Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:49.784Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:54.784Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:04:59.785Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:04.786Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:09.788Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:14.788Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:19.787Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:24.787Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:29.788Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:34.788Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:39.806Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:44.806Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:49.807Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:54.807Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:05:59.808Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:04.809Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:09.810Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:14.805Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:19.800Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:24.797Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:29.796Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:34.893Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:39.892Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:44.892Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:49.893Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:54.896Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:06:59.896Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:04.897Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:09.898Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:14.899Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:19.900Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:24.901Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:29.902Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:34.903Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:39.903Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:44.904Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:49.905Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:07:54.906Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:00.025Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:05.026Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:10.027Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:15.029Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:20.029Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:25.031Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:30.031Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:35.032Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:40.032Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:45.032Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:50.033Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:08:55.033Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:00.033Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:05.034Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:10.035Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:15.035Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:20.036Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:25.037Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:30.037Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:35.037Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:40.037Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:45.038Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:50.039Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:09:55.041Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:00.042Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:05.043Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:10.042Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:15.043Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:20.045Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:25.045Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:30.045Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:35.046Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:40.047Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:45.048Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:50.049Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:10:55.050Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:00.052Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:05.051Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:10.052Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:15.053Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:20.053Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:25.054Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:30.055Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:35.056Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:40.059Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:45.059Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:50.060Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:11:55.060Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:00.061Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:05.061Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:10.062Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:15.063Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:20.064Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:25.065Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:30.065Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:35.066Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:40.068Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:45.069Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:50.069Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:12:55.070Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:00.071Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:05.071Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:10.072Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:15.074Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:20.077Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:25.076Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:30.076Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:35.078Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:40.077Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:45.078Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:50.077Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:13:55.079Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:00.080Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:05.082Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:10.084Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:15.084Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:20.083Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:25.084Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:30.085Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:35.085Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:40.086Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:45.089Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:50.089Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:14:55.089Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:00.088Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:05.089Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:10.090Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:15.091Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:20.092Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:25.093Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:30.094Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:35.094Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:40.094Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:45.095Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:50.095Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:15:55.096Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:00.097Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:05.098Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:10.100Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:15.101Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:20.102Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:25.103Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:30.104Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:35.105Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:40.107Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:45.109Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:50.111Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:16:55.112Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:00.113Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:05.114Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:10.115Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:15.116Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:20.116Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:25.118Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:30.118Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:35.119Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:40.120Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:45.120Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:50.121Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:17:55.122Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:00.122Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:05.122Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:10.124Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:15.125Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:20.126Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:25.127Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:30.127Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:35.127Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:40.128Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:45.129Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:50.130Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:18:55.215Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:00.216Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:05.217Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:10.218Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:15.218Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:20.218Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:25.218Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:30.220Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:35.221Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:40.255Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:45.255Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:50.255Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:19:55.255Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:00.256Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:05.257Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:10.257Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:15.257Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:20.257Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:25.278Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:30.295Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:35.296Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:40.296Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:43.133Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-04-27T19:20:43.133Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-04-27T19:20:43.228Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-04-27T19:20:45.296Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:50.297Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}
+{"ts":"2026-04-27T19:20:55.299Z","level":"info","module":"RateLimiter","message":"Waiting 42s for tokens","meta":{"cost":41,"fileSizeMB":"400.0"}}

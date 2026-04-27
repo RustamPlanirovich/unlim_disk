@@ -49,7 +49,8 @@ export function useDriveDragDrop({ onFiles, itemsRef }: UseDriveDragDropOptions)
 
     const entries: FileSystemEntryWithChildren[] = [];
     for (let i = 0; i < dataTransferItems.length; i++) {
-      const entry = dataTransferItems[i].webkitGetAsEntry?.() as FileSystemEntryWithChildren | null;
+      const dataTransferItem = dataTransferItems[i];
+      const entry = dataTransferItem?.webkitGetAsEntry?.() as FileSystemEntryWithChildren | null;
       if (entry) entries.push(entry);
     }
     if (entries.length === 0) return;
@@ -84,6 +85,8 @@ export function useDriveDragDrop({ onFiles, itemsRef }: UseDriveDragDropOptions)
     };
 
     const firstEntry = entries[0];
+    if (!firstEntry) return;
+
     if (firstEntry.isDirectory && entries.length === 1) {
       let folderName = firstEntry.name;
       const existingFolder = itemsRef.current.find(item =>

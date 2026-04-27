@@ -102,8 +102,8 @@ export default function TrashPage() {
   const allSelected = items.length > 0 && selected.size === items.length;
 
   return (
-    <div className={styles.container}>
-      {mobileMenuOpen && <div className={styles.overlay} onClick={() => setMobileMenuOpen(false)} />}
+    <div className={styles['container']}>
+      {mobileMenuOpen && <div className={styles['overlay']} onClick={() => setMobileMenuOpen(false)} />}
 
       <Sidebar
         collapsed={sidebarCollapsed}
@@ -112,22 +112,22 @@ export default function TrashPage() {
         onMobileClose={() => setMobileMenuOpen(false)}
       />
 
-      <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ""}`}>
-        <div className={styles.header}>
-          <button className={styles.hamburger} onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
+      <div className={`${styles['main']} ${sidebarCollapsed ? styles['mainExpanded'] : ""}`}>
+        <div className={styles['header']}>
+          <button className={styles['hamburger']} onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
             <Menu size={24} />
           </button>
-          <div className={styles.title}>
+          <div className={styles['title']}>
             <Trash2 size={20} />
             <span>Корзина</span>
           </div>
-          <div className={styles.headerActions}>
+          <div className={styles['headerActions']}>
             {items.length > 0 && (
               <>
-                <button className={styles.btnSecondary} onClick={() => restore(items.map(i => i.id))}>
+                <button className={styles['btnSecondary']} onClick={() => restore(items.map(i => i.id))}>
                   <RotateCcw size={16} /> Восстановить всё
                 </button>
-                <button className={styles.btnDanger} onClick={() => purge(items.map(i => i.id))}>
+                <button className={styles['btnDanger']} onClick={() => purge(items.map(i => i.id))}>
                   <Trash2 size={16} /> Очистить корзину
                 </button>
               </>
@@ -135,21 +135,21 @@ export default function TrashPage() {
           </div>
         </div>
 
-        <div className={styles.content}>
+        <div className={styles['content']}>
           {loading ? (
-            <div className={styles.empty}>Загрузка...</div>
+            <div className={styles['empty']}>Загрузка...</div>
           ) : items.length === 0 ? (
-            <div className={styles.empty}>
+            <div className={styles['empty']}>
               <Trash2 size={48} opacity={0.3} />
               <p>Корзина пуста</p>
-              <Link href="/" className={styles.backLink}>
+              <Link href="/" className={styles['backLink']}>
                 <HardDrive size={16} /> Перейти на диск
               </Link>
             </div>
           ) : (
             <>
-              <div className={styles.toolbar}>
-                <label className={styles.selectAll}>
+              <div className={styles['toolbar']}>
+                <label className={styles['selectAll']}>
                   <input
                     type="checkbox"
                     checked={allSelected}
@@ -158,48 +158,48 @@ export default function TrashPage() {
                   Выбрать все ({items.length})
                 </label>
                 {selectedIds.length > 0 && (
-                  <div className={styles.bulkActions}>
-                    <span className={styles.selectedCount}>{selectedIds.length} выбрано</span>
-                    <button className={styles.btnSecondary} onClick={() => restore(selectedIds)}>
+                  <div className={styles['bulkActions']}>
+                    <span className={styles['selectedCount']}>{selectedIds.length} выбрано</span>
+                    <button className={styles['btnSecondary']} onClick={() => restore(selectedIds)}>
                       <RotateCcw size={14} /> Восстановить
                     </button>
-                    <button className={styles.btnDanger} onClick={() => purge(selectedIds)}>
+                    <button className={styles['btnDanger']} onClick={() => purge(selectedIds)}>
                       <Trash2 size={14} /> Удалить навсегда
                     </button>
-                    <button className={styles.btnIcon} onClick={() => setSelected(new Set())} title="Снять выделение">
+                    <button className={styles['btnIcon']} onClick={() => setSelected(new Set())} title="Снять выделение">
                       <X size={16} />
                     </button>
                   </div>
                 )}
               </div>
 
-              <div className={styles.list}>
+              <div className={styles['list']}>
                 {items.map(item => (
-                  <div key={item.id} className={`${styles.row} ${selected.has(item.id) ? styles.rowSelected : ""}`}>
+                  <div key={item.id} className={`${styles['row']} ${selected.has(item.id) ? styles['rowSelected'] : ""}`}>
                     <input
                       type="checkbox"
-                      className={styles.checkbox}
+                      className={styles['checkbox']}
                       checked={selected.has(item.id)}
                       onChange={() => toggleSelect(item.id)}
                     />
-                    <div className={styles.icon}>
+                    <div className={styles['icon']}>
                       {item.type === "folder" ? <Folder size={20} fill="currentColor" /> : <FileIcon size={20} />}
                     </div>
-                    <div className={styles.info}>
-                      <div className={styles.name}>{item.name}</div>
-                      <div className={styles.meta}>
+                    <div className={styles['info']}>
+                      <div className={styles['name']}>{item.name}</div>
+                      <div className={styles['meta']}>
                         {item.path} · удалён {formatDate(item.deletedAt)}
                         {item.size ? ` · ${formatSize(item.size)}` : ""}
                       </div>
                     </div>
-                    <div className={`${styles.daysLeft} ${item.daysLeft <= 3 ? styles.daysLeftUrgent : ""}`}>
+                    <div className={`${styles['daysLeft']} ${item.daysLeft <= 3 ? styles['daysLeftUrgent'] : ""}`}>
                       {item.daysLeft} дн.
                     </div>
-                    <div className={styles.actions}>
-                      <button className={styles.btnIcon} onClick={() => restore([item.id])} title="Восстановить">
+                    <div className={styles['actions']}>
+                      <button className={styles['btnIcon']} onClick={() => restore([item.id])} title="Восстановить">
                         <RotateCcw size={16} />
                       </button>
-                      <button className={styles.btnIconDanger} onClick={() => purge([item.id])} title="Удалить навсегда">
+                      <button className={styles['btnIconDanger']} onClick={() => purge([item.id])} title="Удалить навсегда">
                         <Trash2 size={16} />
                       </button>
                     </div>

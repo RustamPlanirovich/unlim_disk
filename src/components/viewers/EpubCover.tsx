@@ -5,8 +5,8 @@ import { fetchCover } from '@/lib/coverQueue';
 
 interface EpubCoverProps {
   url: string;
-  className?: string;
-  onError?: () => void;
+  className?: string | undefined;
+  onError?: (() => void) | undefined;
 }
 
 export default function EpubCover({ url, className, onError }: EpubCoverProps) {

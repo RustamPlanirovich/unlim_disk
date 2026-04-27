@@ -35,15 +35,15 @@ export default function GroupsSection({
   onOpenMembers, memberCounts,
 }: GroupsSectionProps) {
   return (
-    <section className={styles.section}>
-      <div className={styles.sectionHeader}>
+    <section className={styles['section']}>
+      <div className={styles['sectionHeader']}>
         <h2>Группы</h2>
-        <button className={styles.addBtn} onClick={() => setShowAddGroup(v => !v)}>
+        <button className={styles['addBtn']} onClick={() => setShowAddGroup(v => !v)}>
           <Plus size={16} /> Добавить группу
         </button>
       </div>
 
-      <p className={styles.sectionHint}>
+      <p className={styles['sectionHint']}>
         Группы — это Telegram-чаты, между которыми выполняется резервное копирование.
         <strong> Активная</strong> группа — источник файлов.
         <strong> Резервная</strong> — основная цель копирования.
@@ -52,46 +52,46 @@ export default function GroupsSection({
         Значок с числом показывает количество участников — нажмите, чтобы открыть список.
       </p>
 
-      {error && <div className={styles.errorBox}><AlertCircle size={16} /> {error}</div>}
+      {error && <div className={styles['errorBox']}><AlertCircle size={16} /> {error}</div>}
 
       {showAddGroup && (
-        <div className={styles.addGroupForm}>
-          <input className={styles.input} placeholder="ID группы (например, -1001234567890)" value={newGroupId} onChange={e => setNewGroupId(e.target.value)} />
-          <input className={styles.input} placeholder="Отображаемое имя" value={newGroupName} onChange={e => setNewGroupName(e.target.value)} />
-          <select className={styles.select} value={newGroupRole} onChange={e => setNewGroupRole(e.target.value as GroupConfig['role'])}>
+        <div className={styles['addGroupForm']}>
+          <input className={styles['input']} placeholder="ID группы (например, -1001234567890)" value={newGroupId} onChange={e => setNewGroupId(e.target.value)} />
+          <input className={styles['input']} placeholder="Отображаемое имя" value={newGroupName} onChange={e => setNewGroupName(e.target.value)} />
+          <select className={styles['select']} value={newGroupRole} onChange={e => setNewGroupRole(e.target.value as GroupConfig['role'])}>
             <option value="active">Активная</option>
             <option value="backup">Резервная</option>
             <option value="secondary">Вторичная</option>
           </select>
-          <button className={styles.btnPrimary} onClick={onAdd} disabled={saving}>
-            {saving ? <Loader2 size={16} className={styles.spin} /> : <Check size={16} />} Сохранить
+          <button className={styles['btnPrimary']} onClick={onAdd} disabled={saving}>
+            {saving ? <Loader2 size={16} className={styles['spin']} /> : <Check size={16} />} Сохранить
           </button>
-          <button className={styles.btnSecondary} onClick={() => setShowAddGroup(false)}><X size={16} /> Отмена</button>
+          <button className={styles['btnSecondary']} onClick={() => setShowAddGroup(false)}><X size={16} /> Отмена</button>
         </div>
       )}
 
-      <div className={styles.groupList}>
+      <div className={styles['groupList']}>
         {groups.map(g => (
-          <div key={g.id} className={styles.groupRow}>
+          <div key={g.id} className={styles['groupRow']}>
             {editingGroup === g.id ? (
               <>
-                <input className={styles.inputInline} value={editName} onChange={e => setEditName(e.target.value)} />
-                <select className={styles.selectInline} value={editRole} onChange={e => setEditRole(e.target.value as GroupConfig['role'])}>
+                <input className={styles['inputInline']} value={editName} onChange={e => setEditName(e.target.value)} />
+                <select className={styles['selectInline']} value={editRole} onChange={e => setEditRole(e.target.value as GroupConfig['role'])}>
                   <option value="active">Активная</option>
                   <option value="backup">Резервная</option>
                   <option value="secondary">Вторичная</option>
                 </select>
-                <button className={styles.iconBtn} onClick={onSaveEdit} disabled={saving}><Check size={16} /></button>
-                <button className={styles.iconBtn} onClick={() => setEditingGroup(null)}><X size={16} /></button>
+                <button className={styles['iconBtn']} onClick={onSaveEdit} disabled={saving}><Check size={16} /></button>
+                <button className={styles['iconBtn']} onClick={() => setEditingGroup(null)}><X size={16} /></button>
               </>
             ) : (
               <>
-                <span className={styles.groupName}>{g.name}</span>
-                <span className={styles.groupId}>{g.id}</span>
-                <span className={`${styles.badge} ${roleBadgeClass(g.role)}`}>{roleLabel(g.role)}</span>
+                <span className={styles['groupName']}>{g.name}</span>
+                <span className={styles['groupId']}>{g.id}</span>
+                <span className={`${styles['badge']} ${roleBadgeClass(g.role)}`}>{roleLabel(g.role)}</span>
                 {memberCounts[g.id] !== undefined && (
                   <button
-                    className={styles.memberCount}
+                    className={styles['memberCount']}
                     onClick={() => onOpenMembers(g)}
                     title="Показать участников"
                   >
@@ -100,20 +100,20 @@ export default function GroupsSection({
                   </button>
                 )}
                 <a
-                  className={styles.iconBtn}
+                  className={styles['iconBtn']}
                   href={`https://t.me/c/${g.id.replace(/^-100/, '')}/1`}
                   target="_blank"
                   rel="noopener noreferrer"
                   title="Открыть группу"
                 ><ExternalLink size={15} /></a>
-                <button className={styles.iconBtn} onClick={() => onOpenMembers(g)} title="Участники"><Users size={15} /></button>
-                <button className={styles.iconBtn} onClick={() => onStartEdit(g)} title="Редактировать"><Edit2 size={15} /></button>
-                <button className={styles.iconBtn} onClick={() => onDelete(g.id)} title="Удалить"><Trash2 size={15} /></button>
+                <button className={styles['iconBtn']} onClick={() => onOpenMembers(g)} title="Участники"><Users size={15} /></button>
+                <button className={styles['iconBtn']} onClick={() => onStartEdit(g)} title="Редактировать"><Edit2 size={15} /></button>
+                <button className={styles['iconBtn']} onClick={() => onDelete(g.id)} title="Удалить"><Trash2 size={15} /></button>
               </>
             )}
           </div>
         ))}
-        {groups.length === 0 && <p className={styles.empty}>Группы не настроены. Добавьте выше.</p>}
+        {groups.length === 0 && <p className={styles['empty']}>Группы не настроены. Добавьте выше.</p>}
       </div>
     </section>
   );

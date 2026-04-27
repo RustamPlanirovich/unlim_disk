@@ -64,35 +64,35 @@ export default function UploadPanelOverlay() {
   if (uploadPanelMinimized) {
     return (
       <button
-        className={styles.uploadIndicator}
+        className={styles['uploadIndicator']}
         onClick={() => setUploadPanelMinimized(false)}
         title="Показать очередь загрузки"
       >
         {hasActiveUploads ? (
-          <Loader2 size={18} className={styles.uploadIndicatorSpin} />
+          <Loader2 size={18} className={styles['uploadIndicatorSpin']} />
         ) : uploadStats.failed > 0 ? (
           <XCircle size={18} />
         ) : (
           <CheckCircle2 size={18} />
         )}
-        <span className={styles.uploadIndicatorText}>
+        <span className={styles['uploadIndicatorText']}>
           {hasActiveUploads
             ? `${uploadStats.completed + uploadStats.failed}/${uploadStats.total}`
             : `${uploadStats.total}`}
         </span>
         {hasActiveUploads && (
-          <span className={styles.uploadIndicatorPct}>{overallProgressPercent}%</span>
+          <span className={styles['uploadIndicatorPct']}>{overallProgressPercent}%</span>
         )}
       </button>
     );
   }
 
   return (
-    <div className={styles.uploadPanel} role="dialog" aria-label="Очередь загрузки">
-      <div className={styles.uploadPanelHeader}>
-        <div className={styles.uploadPanelTitle}>
+    <div className={styles['uploadPanel']} role="dialog" aria-label="Очередь загрузки">
+      <div className={styles['uploadPanelHeader']}>
+        <div className={styles['uploadPanelTitle']}>
           {hasActiveUploads ? (
-            <Loader2 size={18} className={styles.uploadIndicatorSpin} />
+            <Loader2 size={18} className={styles['uploadIndicatorSpin']} />
           ) : uploadStats.failed > 0 ? (
             <XCircle size={18} />
           ) : (
@@ -104,9 +104,9 @@ export default function UploadPanelOverlay() {
               : `Загрузка завершена · ${uploadStats.completed} из ${uploadStats.total}`}
           </span>
         </div>
-        <div className={styles.uploadPanelControls}>
+        <div className={styles['uploadPanelControls']}>
           <button
-            className={styles.uploadPanelIconBtn}
+            className={styles['uploadPanelIconBtn']}
             onClick={() => setUploadPanelMinimized(true)}
             title="Свернуть"
             aria-label="Свернуть окно загрузки"
@@ -114,7 +114,7 @@ export default function UploadPanelOverlay() {
             <Minimize2 size={16} />
           </button>
           <button
-            className={styles.uploadPanelIconBtn}
+            className={styles['uploadPanelIconBtn']}
             onClick={closeUploadPanel}
             disabled={hasActiveUploads}
             title={hasActiveUploads ? 'Дождитесь завершения загрузки' : 'Закрыть'}
@@ -125,47 +125,47 @@ export default function UploadPanelOverlay() {
         </div>
       </div>
 
-      <div className={styles.uploadPanelSummary}>
-        <div className={styles.uploadPanelProgressBg}>
-          <div className={styles.uploadPanelProgressFill} style={{ width: `${overallProgressPercent}%` }} />
+      <div className={styles['uploadPanelSummary']}>
+        <div className={styles['uploadPanelProgressBg']}>
+          <div className={styles['uploadPanelProgressFill']} style={{ width: `${overallProgressPercent}%` }} />
         </div>
-        <div className={styles.uploadPanelStatsRow}>
+        <div className={styles['uploadPanelStatsRow']}>
           <span>Всего: {uploadStats.total}</span>
           <span>Ожидает: {uploadStats.pending}</span>
           <span>Загружается: {uploadStats.uploading}</span>
           <span>Готово: {uploadStats.completed}</span>
           {uploadStats.failed > 0 && (
-            <span className={styles.uploadPanelFailed}>Ошибок: {uploadStats.failed}</span>
+            <span className={styles['uploadPanelFailed']}>Ошибок: {uploadStats.failed}</span>
           )}
         </div>
         {currentUploadingItem && (
-          <div className={styles.uploadPanelCurrent}>
-            <span className={styles.uploadPanelCurrentName}>{currentUploadingItem.file.name}</span>
-            <span className={styles.uploadPanelCurrentMeta}>
+          <div className={styles['uploadPanelCurrent']}>
+            <span className={styles['uploadPanelCurrentName']}>{currentUploadingItem.file.name}</span>
+            <span className={styles['uploadPanelCurrentMeta']}>
               {formatSize(currentUploadingItem.loadedBytes)} / {formatSize(currentUploadingItem.totalBytes)} · {formatSpeed(currentUploadingItem.speedBps)} · {formatTime(currentUploadingItem.timeRemainingSec)}
             </span>
           </div>
         )}
       </div>
 
-      <div className={styles.uploadPanelList}>
+      <div className={styles['uploadPanelList']}>
         {uploadQueue.map(item => (
-          <div key={item.id} className={styles.uploadPanelItem} data-status={item.status}>
-            <div className={styles.uploadPanelItemIcon}>
+          <div key={item.id} className={styles['uploadPanelItem']} data-status={item.status}>
+            <div className={styles['uploadPanelItemIcon']}>
               {item.status === 'pending' && <Clock size={16} />}
-              {item.status === 'uploading' && <Loader2 size={16} className={styles.uploadIndicatorSpin} />}
+              {item.status === 'uploading' && <Loader2 size={16} className={styles['uploadIndicatorSpin']} />}
               {item.status === 'completed' && <CheckCircle2 size={16} />}
               {item.status === 'failed' && <XCircle size={16} />}
             </div>
-            <div className={styles.uploadPanelItemInfo}>
-              <div className={styles.uploadPanelItemName}>{item.file.name}</div>
-              <div className={styles.uploadPanelItemMeta}>
+            <div className={styles['uploadPanelItemInfo']}>
+              <div className={styles['uploadPanelItemName']}>{item.file.name}</div>
+              <div className={styles['uploadPanelItemMeta']}>
                 {formatSize(item.file.size)} · {item.targetPath === '/' ? 'My Drive' : item.targetPath}
-                {item.error && <span className={styles.uploadPanelItemError}> · {item.error}</span>}
+                {item.error && <span className={styles['uploadPanelItemError']}> · {item.error}</span>}
               </div>
               {item.status === 'uploading' && (
-                <div className={styles.uploadPanelItemBar}>
-                  <div className={styles.uploadPanelItemBarFill} style={{ width: `${item.progressPercent}%` }} />
+                <div className={styles['uploadPanelItemBar']}>
+                  <div className={styles['uploadPanelItemBarFill']} style={{ width: `${item.progressPercent}%` }} />
                 </div>
               )}
             </div>
@@ -174,8 +174,8 @@ export default function UploadPanelOverlay() {
       </div>
 
       {!hasActiveUploads && uploadStats.completed + uploadStats.failed > 0 && (
-        <div className={styles.uploadPanelFooter}>
-          <button className={styles.uploadPanelFooterBtn} onClick={clearCompletedUploads}>
+        <div className={styles['uploadPanelFooter']}>
+          <button className={styles['uploadPanelFooterBtn']} onClick={clearCompletedUploads}>
             Очистить завершённые
           </button>
         </div>

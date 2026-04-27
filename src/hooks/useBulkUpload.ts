@@ -54,7 +54,7 @@ export function useBulkUpload({ currentPath, isOpen, onUploadComplete }: UseBulk
       else if (item.status === 'paused') status = 'paused';
       else if (item.status === 'deferred') status = 'deferred';
       else status = item.status as FileItem['status'];
-      return { ...f, status, error: item.errorMessage };
+      return item.errorMessage === undefined ? { ...f, status } : { ...f, status, error: item.errorMessage };
     }));
   }, []);
 

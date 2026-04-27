@@ -2,9 +2,9 @@ import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions";
 
 // Environment variables
-const apiId = Number(process.env.TELEGRAM_API_ID);
-const apiHash = process.env.TELEGRAM_API_HASH as string;
-const sessionString = process.env.TELEGRAM_SESSION; 
+const apiId = Number(process.env['TELEGRAM_API_ID']);
+const apiHash = process.env['TELEGRAM_API_HASH'] as string;
+const sessionString = process.env['TELEGRAM_SESSION']; 
 
 let client: TelegramClient | null = null;
 let clientInitPromise: Promise<TelegramClient> | null = null;

@@ -151,16 +151,16 @@ export default function LibraryPage() {
     document.body.removeChild(link);
   };
 
-  const getCoverSizeClass = () => {
-    if (coverSize === 'small') return styles.bookCoverContainerSmall;
-    if (coverSize === 'large') return styles.bookCoverContainerLarge;
-    return styles.bookCoverContainerMedium;
+  const getCoverSizeClass = (): string => {
+    if (coverSize === 'small') return styles['bookCoverContainerSmall'] ?? '';
+    if (coverSize === 'large') return styles['bookCoverContainerLarge'] ?? '';
+    return styles['bookCoverContainerMedium'] ?? '';
   };
 
   const getBookCover = (book: BookItem): React.ReactNode => {
-    if (book.coverUrl) return <img src={book.coverUrl} className={styles.bookCover} alt="Cover" />;
-    if (book.mimeType === 'application/epub+zip') return <EpubCover url={`/api/extract-cover?id=${book.id}`} className={styles.bookCover} onError={() => {}} />;
-    if (book.mimeType === 'application/pdf') return <PdfCover url={`/api/extract-cover?id=${book.id}`} className={styles.bookCover} onError={() => {}} />;
+    if (book.coverUrl) return <img src={book.coverUrl} className={styles['bookCover']} alt="Cover" />;
+    if (book.mimeType === 'application/epub+zip') return <EpubCover url={`/api/extract-cover?id=${book.id}`} className={styles['bookCover']} onError={() => {}} />;
+    if (book.mimeType === 'application/pdf') return <PdfCover url={`/api/extract-cover?id=${book.id}`} className={styles['bookCover']} onError={() => {}} />;
     return <BookMarked size={48} />;
   };
 
@@ -171,28 +171,28 @@ export default function LibraryPage() {
     : books.filter(b => b.category === selectedCategory).length;
 
   return (
-    <div className={styles.container}>
-      {mobileMenuOpen && <div className={styles.mobileMenuOverlay} onClick={() => setMobileMenuOpen(false)} />}
+    <div className={styles['container']}>
+      {mobileMenuOpen && <div className={styles['mobileMenuOverlay']} onClick={() => setMobileMenuOpen(false)} />}
 
       <Sidebar collapsed={sidebarCollapsed} onCollapse={setSidebarCollapsed} mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} activePage="books" />
 
       {/* Category Modal for Mobile */}
       {showCategories && (
-        <div className={styles.categoryModalOverlay} onClick={() => setShowCategories(false)}>
-          <div className={styles.categoryModal} onClick={e => e.stopPropagation()}>
-            <div className={styles.categoryModalHeader}>
+        <div className={styles['categoryModalOverlay']} onClick={() => setShowCategories(false)}>
+          <div className={styles['categoryModal']} onClick={e => e.stopPropagation()}>
+            <div className={styles['categoryModalHeader']}>
               <FolderOpen size={18} /><h3>Categories</h3>
-              <button className={styles.closeBtn} onClick={() => setShowCategories(false)}><X size={24} /></button>
+              <button className={styles['closeBtn']} onClick={() => setShowCategories(false)}><X size={24} /></button>
             </div>
-            <div className={styles.categoryModalList}>
+            <div className={styles['categoryModalList']}>
               {CATEGORIES.map(cat => {
                 const count = cat.id === 'all' ? books.length : cat.id === 'uncategorized' ? books.filter(b => !b.category || b.category === 'uncategorized').length : books.filter(b => b.category === cat.id).length;
                 if (count === 0 && cat.id !== 'all') return null;
                 return (
-                  <button key={cat.id} className={`${styles.categoryItem} ${selectedCategory === cat.id ? styles.categoryActive : ''}`} onClick={() => { setSelectedCategory(cat.id); setShowCategories(false); }}>
-                    <span className={styles.categoryIcon}>{cat.icon}</span>
-                    <span className={styles.categoryName}>{cat.name}</span>
-                    <span className={styles.categoryCount} style={{ backgroundColor: cat.color }}>{count}</span>
+                  <button key={cat.id} className={`${styles['categoryItem']} ${selectedCategory === cat.id ? styles['categoryActive'] : ''}`} onClick={() => { setSelectedCategory(cat.id); setShowCategories(false); }}>
+                    <span className={styles['categoryIcon']}>{cat.icon}</span>
+                    <span className={styles['categoryName']}>{cat.name}</span>
+                    <span className={styles['categoryCount']} style={{ backgroundColor: cat.color }}>{count}</span>
                   </button>
                 );
               })}
@@ -201,39 +201,39 @@ export default function LibraryPage() {
         </div>
       )}
 
-      <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ''}`}>
+      <div className={`${styles['main']} ${sidebarCollapsed ? styles['mainExpanded'] : ''}`}>
         {!sidebarCollapsed && showCategories && (
           <CategorySidebar categories={CATEGORIES} books={books} selectedCategory={selectedCategory} onSelect={setSelectedCategory} onHide={() => setShowCategories(false)} />
         )}
 
-        <div className={styles.contentWrapper}>
-          <div className={styles.header}>
-            <button className={styles.hamburgerBtn} onClick={() => setMobileMenuOpen(!mobileMenuOpen)}><Menu size={24} /></button>
-            <div className={styles.searchBar}>
+        <div className={styles['contentWrapper']}>
+          <div className={styles['header']}>
+            <button className={styles['hamburgerBtn']} onClick={() => setMobileMenuOpen(!mobileMenuOpen)}><Menu size={24} /></button>
+            <div className={styles['searchBar']}>
               <Search size={18} style={{ marginRight: '8px', opacity: 0.5 }} />
               <input type="text" placeholder="Поиск книг по названию, автору, году..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
             </div>
-            <div className={styles.headerActions}>
-              <div className={styles.stats}>
+            <div className={styles['headerActions']}>
+              <div className={styles['stats']}>
                 <BookMarked size={16} /> {booksInCategory} of {books.length} books · <User size={14} /> {totalAuthors} authors · {formatSize(totalSize)}
               </div>
-              <div className={styles.viewToggle}>
-                <button className={`${styles.viewBtn} ${viewMode === 'grid' ? styles.active : ''}`} onClick={() => setViewMode('grid')}><LayoutGrid size={18} /></button>
-                <button className={`${styles.viewBtn} ${viewMode === 'list' ? styles.active : ''}`} onClick={() => setViewMode('list')}><List size={18} /></button>
+              <div className={styles['viewToggle']}>
+                <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')}><LayoutGrid size={18} /></button>
+                <button className={`${styles['viewBtn']} ${viewMode === 'list' ? styles['active'] : ''}`} onClick={() => setViewMode('list')}><List size={18} /></button>
               </div>
-              <div className={styles.coverSizeToggle}>
-                <button className={`${styles.coverSizeBtn} ${coverSize === 'small' ? styles.active : ''}`} onClick={() => setCoverSize('small')}>S</button>
-                <button className={`${styles.coverSizeBtn} ${coverSize === 'medium' ? styles.active : ''}`} onClick={() => setCoverSize('medium')}>M</button>
-                <button className={`${styles.coverSizeBtn} ${coverSize === 'large' ? styles.active : ''}`} onClick={() => setCoverSize('large')}>L</button>
+              <div className={styles['coverSizeToggle']}>
+                <button className={`${styles['coverSizeBtn']} ${coverSize === 'small' ? styles['active'] : ''}`} onClick={() => setCoverSize('small')}>S</button>
+                <button className={`${styles['coverSizeBtn']} ${coverSize === 'medium' ? styles['active'] : ''}`} onClick={() => setCoverSize('medium')}>M</button>
+                <button className={`${styles['coverSizeBtn']} ${coverSize === 'large' ? styles['active'] : ''}`} onClick={() => setCoverSize('large')}>L</button>
               </div>
               <ThemeToggle />
               {!sidebarCollapsed && (
-                <button className={styles.showCategoriesBtn} onClick={() => setShowCategories(!showCategories)}>
+                <button className={styles['showCategoriesBtn']} onClick={() => setShowCategories(!showCategories)}>
                   <FolderOpen size={16} /><span>Categories</span>
                 </button>
               )}
-              <div className={styles.sortControls}>
-                <select value={`${sortBy}-${sortOrder}`} onChange={e => { const [by, order] = e.target.value.split('-') as [typeof sortBy, typeof sortOrder]; setSortBy(by); setSortOrder(order); }} className={styles.sortSelect}>
+              <div className={styles['sortControls']}>
+                <select value={`${sortBy}-${sortOrder}`} onChange={e => { const [by, order] = e.target.value.split('-') as [typeof sortBy, typeof sortOrder]; setSortBy(by); setSortOrder(order); }} className={styles['sortSelect']}>
                   <option value="title-asc">Название А-Я</option>
                   <option value="title-desc">Название Я-А</option>
                   <option value="author-asc">Автор А-Я</option>
@@ -246,39 +246,39 @@ export default function LibraryPage() {
                   <option value="size-asc">Сначала маленькие</option>
                 </select>
               </div>
-              <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles.uploadInput} />
-              <button className={styles.uploadBtn} onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+              <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} />
+              <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()} disabled={uploading}>
                 <Upload size={18} /> {uploading ? 'Загрузка...' : 'Добавить книги'}
               </button>
             </div>
           </div>
 
           {/* Mobile Category Chips */}
-          <div className={styles.mobileCategoryChips}>
+          <div className={styles['mobileCategoryChips']}>
             {CATEGORIES.map(cat => {
               const count = cat.id === 'all' ? books.length : cat.id === 'uncategorized' ? books.filter(b => !b.category || b.category === 'uncategorized').length : books.filter(b => b.category === cat.id).length;
               if (count === 0 && cat.id !== 'all') return null;
               return (
-                <button key={cat.id} className={`${styles.mobileCategoryChip} ${selectedCategory === cat.id ? styles.mobileCategoryChipActive : ''}`} onClick={() => setSelectedCategory(cat.id)}>
+                <button key={cat.id} className={`${styles['mobileCategoryChip']} ${selectedCategory === cat.id ? styles['mobileCategoryChipActive'] : ''}`} onClick={() => setSelectedCategory(cat.id)}>
                   <span>{cat.icon}</span><span>{cat.name}</span>
-                  <span className={styles.mobileCategoryChipCount}>{count}</span>
+                  <span className={styles['mobileCategoryChipCount']}>{count}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className={styles.content}>
+          <div className={styles['content']}>
             {loading ? (
-              <div className={styles.loadingState}>Загрузка библиотеки...</div>
+              <div className={styles['loadingState']}>Загрузка библиотеки...</div>
             ) : filteredBooks.length === 0 ? (
-              <div className={styles.emptyState}>
+              <div className={styles['emptyState']}>
                 <BookOpen size={64} style={{ opacity: 0.3, marginBottom: '16px' }} />
                 <h3>{searchQuery ? 'Книги не найдены' : 'Библиотека пуста'}</h3>
                 <p>{searchQuery ? 'Попробуйте изменить запрос' : 'Загрузите книги для начала'}</p>
-                {!searchQuery && <button className={styles.emptyUploadBtn} onClick={() => fileInputRef.current?.click()}><Plus size={20} /> Загрузить книги</button>}
+                {!searchQuery && <button className={styles['emptyUploadBtn']} onClick={() => fileInputRef.current?.click()}><Plus size={20} /> Загрузить книги</button>}
               </div>
             ) : (
-              <div className={viewMode === 'grid' ? styles.bookGrid : styles.bookList} data-size={coverSize}>
+              <div className={viewMode === 'grid' ? styles['bookGrid'] : styles['bookList']} data-size={coverSize}>
                 {filteredBooks.map(book => (
                   <BookCard
                     key={book.id}
@@ -299,16 +299,16 @@ export default function LibraryPage() {
       </div>
 
       {isDragging && !uploading && (
-        <div className={styles.dropZoneOverlay} onClick={() => {}}>
-          <div className={styles.dropZoneContent}>
+        <div className={styles['dropZoneOverlay']} onClick={() => {}}>
+          <div className={styles['dropZoneContent']}>
             <Upload size={64} /><h2>Перетащите книги для загрузки</h2><p>Книги будут добавлены в библиотеку</p>
           </div>
         </div>
       )}
 
       {uploading && (
-        <div className={styles.uploadOverlay}>
-          <div className={styles.uploadModal}>
+        <div className={styles['uploadOverlay']}>
+          <div className={styles['uploadModal']}>
             <h2>Загрузка книг...</h2>
             {uploadProgress ? (
               <div style={{ marginTop: '16px' }}>
@@ -316,8 +316,8 @@ export default function LibraryPage() {
                 <p style={{ fontWeight: 500, marginBottom: '16px' }}>{uploadProgress.filename}</p>
                 {uploadProgress.progressPercent !== undefined && (
                   <div>
-                    <div className={styles.progressBarBg}><div className={styles.progressBarFill} style={{ width: `${uploadProgress.progressPercent}%` }} /></div>
-                    <div className={styles.progressStats}>
+                    <div className={styles['progressBarBg']}><div className={styles['progressBarFill']} style={{ width: `${uploadProgress.progressPercent}%` }} /></div>
+                    <div className={styles['progressStats']}>
                       <span>{formatSize(uploadProgress.loadedBytes || 0)} / {formatSize(uploadProgress.totalBytes || 0)}</span>
                       <span>{formatSpeed(uploadProgress.speedBps || 0)}</span>
                     </div>
@@ -343,28 +343,28 @@ export default function LibraryPage() {
       )}
 
       {readerContext && (
-        <div className={styles.uploadOverlay} onClick={() => setReaderContext(null)}>
-          <div className={styles.readerModal} onClick={e => e.stopPropagation()}>
-            <div className={styles.readerHeader}>
-              <div className={styles.readerTitle}>
+        <div className={styles['uploadOverlay']} onClick={() => setReaderContext(null)}>
+          <div className={styles['readerModal']} onClick={e => e.stopPropagation()}>
+            <div className={styles['readerHeader']}>
+              <div className={styles['readerTitle']}>
                 <BookOpen size={18} /><span>{readerContext.filename}</span>
-                {readerContext.author && <span className={styles.readerAuthor}> by {readerContext.author}</span>}
+                {readerContext.author && <span className={styles['readerAuthor']}> by {readerContext.author}</span>}
               </div>
-              <div className={styles.readerActions}>
-                <button className={styles.actionBtn} onClick={() => handleDownload(readerContext)}><Download size={16} /> Download</button>
-                <button className={styles.closeBtn} onClick={() => setReaderContext(null)}><X size={24} /></button>
+              <div className={styles['readerActions']}>
+                <button className={styles['actionBtn']} onClick={() => handleDownload(readerContext)}><Download size={16} /> Download</button>
+                <button className={styles['closeBtn']} onClick={() => setReaderContext(null)}><X size={24} /></button>
               </div>
             </div>
-            <div className={styles.readerBody}>
+            <div className={styles['readerBody']}>
               {readerContext.mimeType?.startsWith('application/epub') ? (
-                <div className={styles.epubContainer}><EpubViewer url={`/api/stream?id=${readerContext.id}`} /></div>
+                <div className={styles['epubContainer']}><EpubViewer url={`/api/stream?id=${readerContext.id}`} /></div>
               ) : readerContext.mimeType === 'application/pdf' ? (
                 <PdfViewer url={`/api/stream?id=${readerContext.id}`} />
               ) : (
-                <div className={styles.noPreview}>
+                <div className={styles['noPreview']}>
                   <BookMarked size={64} style={{ opacity: 0.5, marginBottom: '16px' }} />
                   <p>Предпросмотр недоступен для этого формата</p>
-                  <button className={styles.btnPrimary} onClick={() => handleDownload(readerContext)}><Download size={16} /> Скачать для чтения</button>
+                  <button className={styles['btnPrimary']} onClick={() => handleDownload(readerContext)}><Download size={16} /> Скачать для чтения</button>
                 </div>
               )}
             </div>
@@ -372,14 +372,14 @@ export default function LibraryPage() {
         </div>
       )}
 
-      <div className={styles.fab}>
-        <button className={styles.fabMain} onClick={() => fileInputRef.current?.click()} aria-label="Загрузить книгу"><Upload size={24} /></button>
+      <div className={styles['fab']}>
+        <button className={styles['fabMain']} onClick={() => fileInputRef.current?.click()} aria-label="Загрузить книгу"><Upload size={24} /></button>
       </div>
 
-      <nav className={styles.mobileBottomNav}>
-        <Link href="/" className={styles.mobileNavItem}><HardDrive size={22} /><span>Диск</span></Link>
-        <Link href="/books" className={`${styles.mobileNavItem} ${styles.mobileNavActive}`}><BookOpen size={22} /><span>Библиотека</span></Link>
-        <button className={styles.mobileNavItem} onClick={() => setMobileMenuOpen(true)}><Menu size={22} /><span>Меню</span></button>
+      <nav className={styles['mobileBottomNav']}>
+        <Link href="/" className={styles['mobileNavItem']}><HardDrive size={22} /><span>Диск</span></Link>
+        <Link href="/books" className={`${styles['mobileNavItem']} ${styles['mobileNavActive']}`}><BookOpen size={22} /><span>Библиотека</span></Link>
+        <button className={styles['mobileNavItem']} onClick={() => setMobileMenuOpen(true)}><Menu size={22} /><span>Меню</span></button>
       </nav>
     </div>
   );

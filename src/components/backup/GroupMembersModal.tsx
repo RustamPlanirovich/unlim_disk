@@ -41,22 +41,22 @@ export default function GroupMembersModal({ groupId, groupName, onClose }: Group
   if (!groupId) return null;
 
   return (
-    <div className={styles.modalOverlay} onClick={onClose}>
-      <div className={styles.modal} onClick={e => e.stopPropagation()}>
-        <div className={styles.modalHeader}>
+    <div className={styles['modalOverlay']} onClick={onClose}>
+      <div className={styles['modal']} onClick={e => e.stopPropagation()}>
+        <div className={styles['modalHeader']}>
           <h3>Участники — {groupName} ({total})</h3>
-          <button className={styles.iconBtn} onClick={onClose}><X size={18} /></button>
+          <button className={styles['iconBtn']} onClick={onClose}><X size={18} /></button>
         </div>
-        <div className={styles.modalBody}>
-          {loading && <div className={styles.centered}><Loader2 size={20} className={styles.spin} /></div>}
-          {error && <p className={styles.errorText}>{error}</p>}
+        <div className={styles['modalBody']}>
+          {loading && <div className={styles['centered']}><Loader2 size={20} className={styles['spin']} /></div>}
+          {error && <p className={styles['errorText']}>{error}</p>}
           {!loading && !error && members.map(m => (
-            <div key={m.id} className={styles.fileRow}>
-              <span className={styles.fileName}>{m.name}</span>
-              <span className={styles.fileReason}>{m.role}</span>
+            <div key={m.id} className={styles['fileRow']}>
+              <span className={styles['fileName']}>{m.name}</span>
+              <span className={styles['fileReason']}>{m.role}</span>
             </div>
           ))}
-          {!loading && !error && members.length === 0 && <p className={styles.empty}>Нет участников.</p>}
+          {!loading && !error && members.length === 0 && <p className={styles['empty']}>Нет участников.</p>}
         </div>
       </div>
     </div>

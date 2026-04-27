@@ -24,6 +24,8 @@ export function useBookUpload({ onUploadComplete }: UseBookUploadOptions) {
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
+      if (!file) continue;
+
       const fileStartTime = Date.now();
       setUploadProgress({ current: i + 1, total: files.length, filename: file.name });
 

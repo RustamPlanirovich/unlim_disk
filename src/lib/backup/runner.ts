@@ -64,7 +64,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
         // Fallback to iterating dialogs without a limit until we find it
         for await (const dialog of client.iterDialogs({})) {
           const eid = dialog.entity?.id;
-          if (eid !== undefined && BigInt(eid) === numId) {
+          if (eid !== undefined && eid.toString() === numId.toString()) {
             isMember = true;
             break;
           }
@@ -151,6 +151,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       }
 
       const file = allSourceFiles[i];
+      if (file === undefined) continue;
       state.currentFile = file.filename;
       state.lastProcessedIndex = i;
       writeState(state);

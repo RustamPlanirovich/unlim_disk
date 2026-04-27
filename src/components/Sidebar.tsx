@@ -57,23 +57,23 @@ export default function Sidebar({
   return (
     <>
       {mobileOpen && (
-        <div className={styles.mobileOverlay} onClick={onMobileClose} />
+        <div className={styles['mobileOverlay']} onClick={onMobileClose} />
       )}
-      <div className={`${styles.sidebar} ${collapsed ? styles.collapsed : ""} ${mobileOpen ? styles.mobileOpen : ""}`}>
-        <button className={styles.mobileCloseBtn} onClick={onMobileClose}>
+      <div className={`${styles['sidebar']} ${collapsed ? styles['collapsed'] : ""} ${mobileOpen ? styles['mobileOpen'] : ""}`}>
+        <button className={styles['mobileCloseBtn']} onClick={onMobileClose}>
           <X size={24} />
         </button>
 
-        <div className={styles.brand}>
+        <div className={styles['brand']}>
           {!collapsed && (
             <>
-              <HardDrive className={styles.brandIcon} size={24} />
+              <HardDrive className={styles['brandIcon']} size={24} />
               <span>UnlimiDrive</span>
             </>
           )}
-          {collapsed && <HardDrive className={styles.brandIcon} size={24} />}
+          {collapsed && <HardDrive className={styles['brandIcon']} size={24} />}
           <button
-            className={styles.collapseBtn}
+            className={styles['collapseBtn']}
             onClick={() => onCollapse(!collapsed)}
             title={collapsed ? "Развернуть" : "Свернуть"}
           >
@@ -81,50 +81,50 @@ export default function Sidebar({
           </button>
         </div>
 
-        <div className={styles.nav}>
-          <Link href="/" className={`${styles.navItem} ${isActive("drive") ? styles.active : ""}`}>
+        <div className={styles['nav']}>
+          <Link href="/" className={`${styles['navItem']} ${isActive("drive") ? styles['active'] : ""}`}>
             <HardDrive size={18} />
             {!collapsed && <span>Мой диск</span>}
           </Link>
-          <Link href="/books" className={`${styles.navItem} ${isActive("books") ? styles.active : ""}`}>
+          <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`}>
             <BookOpen size={18} />
             {!collapsed && <span>Библиотека</span>}
           </Link>
-          <Link href="/backup" className={`${styles.navItem} ${isActive("backup") ? styles.active : ""}`}>
+          <Link href="/backup" className={`${styles['navItem']} ${isActive("backup") ? styles['active'] : ""}`}>
             <Shield size={18} />
             {!collapsed && <span>Бэкап</span>}
             {isRunning && (
-              <span className={styles.backupBadge} title="Идёт резервное копирование">
-                <Loader2 size={13} className={styles.spin} />
+              <span className={styles['backupBadge']} title="Идёт резервное копирование">
+                <Loader2 size={13} className={styles['spin']} />
               </span>
             )}
           </Link>
-          <Link href="/settings" className={`${styles.navItem} ${isActive("settings") ? styles.active : ""}`}>
+          <Link href="/settings" className={`${styles['navItem']} ${isActive("settings") ? styles['active'] : ""}`}>
             <Settings size={18} />
             {!collapsed && <span>Настройки</span>}
           </Link>
-          <Link href="/trash" className={`${styles.navItem} ${isActive("trash") ? styles.active : ""}`}>
+          <Link href="/trash" className={`${styles['navItem']} ${isActive("trash") ? styles['active'] : ""}`}>
             <Trash2 size={18} />
             {!collapsed && <span>Корзина</span>}
           </Link>
-          <Link href="/favorites" className={`${styles.navItem} ${isActive("favorites") ? styles.active : ""}`}>
+          <Link href="/favorites" className={`${styles['navItem']} ${isActive("favorites") ? styles['active'] : ""}`}>
             <Star size={18} />
             {!collapsed && <span>Избранное</span>}
           </Link>
 
           {!collapsed && groups.length > 0 && onSwitchGroup && (
-            <div className={styles.groupSwitcher}>
-              <button className={styles.groupSwitcherBtn} onClick={() => onGroupsOpen?.(!groupsOpen)}>
+            <div className={styles['groupSwitcher']}>
+              <button className={styles['groupSwitcherBtn']} onClick={() => onGroupsOpen?.(!groupsOpen)}>
                 <HardDrive size={15} />
-                <span className={styles.groupSwitcherName}>{activeGroup?.name || "Нет активной группы"}</span>
-                <ChevronDown size={14} className={groupsOpen ? styles.groupChevronOpen : ""} />
+                <span className={styles['groupSwitcherName']}>{activeGroup?.name || "Нет активной группы"}</span>
+                <ChevronDown size={14} className={groupsOpen ? styles['groupChevronOpen'] : ""} />
               </button>
               {groupsOpen && (
-                <div className={styles.groupDropdown}>
+                <div className={styles['groupDropdown']}>
                   {groups.map(g => (
                     <button
                       key={g.id}
-                      className={`${styles.groupDropdownItem} ${g.id === activeGroupId || (!activeGroupId && g.role === "active") ? styles.groupDropdownActive : ""}`}
+                      className={`${styles['groupDropdownItem']} ${g.id === activeGroupId || (!activeGroupId && g.role === "active") ? styles['groupDropdownActive'] : ""}`}
                       onClick={() => g.id !== activeGroupId && onSwitchGroup(g.id)}
                     >
                       <span>{g.name}</span>

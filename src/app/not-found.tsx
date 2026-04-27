@@ -3,14 +3,14 @@ import { FileQuestion } from 'lucide-react';
 
 export default function NotFound() {
   return (
-    <div style={styles.root}>
-      <div style={styles.card}>
-        <FileQuestion size={48} style={styles.icon} strokeWidth={1.5} />
-        <h1 style={styles.heading}>Страница не найдена</h1>
-        <p style={styles.description}>
+    <div style={styles['root']}>
+      <div style={styles['card']}>
+        <FileQuestion size={48} style={styles['icon']} strokeWidth={1.5} />
+        <h1 style={styles['heading']}>Страница не найдена</h1>
+        <p style={styles['description']}>
           Запрошенная страница не существует или была перемещена.
         </p>
-        <Link href="/" style={styles.button}>
+        <Link href="/" style={styles['button']}>
           На главную
         </Link>
       </div>

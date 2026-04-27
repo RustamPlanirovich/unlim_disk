@@ -2,7 +2,7 @@ const SESSION_COOKIE = 'ud_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 function getSecret(): string {
-  return process.env.APP_SESSION_SECRET || `${process.env.TELEGRAM_API_HASH || ''}:${process.env.TELEGRAM_SESSION || ''}`;
+  return process.env['APP_SESSION_SECRET'] || `${process.env['TELEGRAM_API_HASH'] || ''}:${process.env['TELEGRAM_SESSION'] || ''}`;
 }
 
 function base64urlEncode(input: string): string {
@@ -42,7 +42,12 @@ export async function verifyAppSessionCookie(value?: string | null): Promise<boo
   const expectedBytes = new TextEncoder().encode(expected);
   const sigBytes = new TextEncoder().encode(sig);
   let diff = 0;
-  for (let i = 0; i < expectedBytes.length; i++) diff |= expectedBytes[i] ^ sigBytes[i];
+  for (let i = 0; i < expectedBytes.length; i++) {
+    const expectedByte = expectedBytes[i];
+    const sigByte = sigBytes[i];
+    if (expectedByte === undefined || sigByte === undefined) return false;
+    diff |= expectedByte ^ sigByte;
+  }
   if (diff !== 0) return false;
 
   try {
@@ -62,7 +67,7 @@ export async function setSessionCookie<T extends { cookies: { set(name: string, 
   res.cookies.set(SESSION_COOKIE, await createAppSessionCookie(), {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env['NODE_ENV'] === 'production',
     path: '/',
     maxAge: SESSION_TTL_MS / 1000,
   });
@@ -73,7 +78,7 @@ export function clearSessionCookie<T extends { cookies: { set(name: string, valu
   res.cookies.set(SESSION_COOKIE, '', {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env['NODE_ENV'] === 'production',
     path: '/',
     maxAge: 0,
   });

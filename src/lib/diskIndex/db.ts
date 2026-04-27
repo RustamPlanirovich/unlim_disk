@@ -101,6 +101,7 @@ function runMigrations(database: Database.Database): void {
   for (let i = 0; i < pending.length; i++) {
     const version = currentVersion + i + 1;
     const migration = pending[i];
+    if (!migration) continue;
 
     database.transaction(() => {
       database.exec(migration.up);
@@ -341,7 +342,10 @@ export function rowsToDiskIndex(_groupId: string, rows: Array<any>, indexMessage
     if (row.deleted_at != null) continue;
     const item = deserializeRow(row);
     if (!items[item.path]) items[item.path] = [];
-    items[item.path].push(item);
+    const bucket = items[item.path];
+    if (bucket) {
+      bucket.push(item);
+    }
   }
 
   return {
@@ -378,6 +382,8 @@ function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any
       category: null,
       isChunked: 0,
       chunkIds: null,
+      source_group_id: null,
+      source_message_id: null,
     };
   }
 

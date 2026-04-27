@@ -32,7 +32,7 @@ export default function AudioPlayer({
   onTogglePlayPause, onSeek, onVolumeChange, onToggleMute, onSkip,
 }: AudioPlayerProps) {
   return (
-    <div className={styles.audioPlayerBody}>
+    <div className={styles['audioPlayerBody']}>
       <audio
         ref={audioRef}
         src={getItemStreamUrl(item)}
@@ -44,55 +44,55 @@ export default function AudioPlayer({
         preload="metadata"
       />
 
-      <div className={styles.audioOrb}>
-        <div className={`${styles.audioOrbInner} ${audioPlaying ? styles.audioOrbPulse : ''}`}>
-          <Music size={40} className={styles.audioMusicIcon} />
+      <div className={styles['audioOrb']}>
+        <div className={`${styles['audioOrbInner']} ${audioPlaying ? styles['audioOrbPulse'] : ''}`}>
+          <Music size={40} className={styles['audioMusicIcon']} />
         </div>
       </div>
 
-      <div className={styles.audioTrackTitle}>{item.filename}</div>
+      <div className={styles['audioTrackTitle']}>{item.filename}</div>
       {item.author && (
-        <div className={styles.audioTrackArtist}>{item.author}{item.year ? ` · ${item.year}` : ''}</div>
+        <div className={styles['audioTrackArtist']}>{item.author}{item.year ? ` · ${item.year}` : ''}</div>
       )}
 
-      <div className={styles.audioSeekRow}>
-        <span className={styles.audioTime}>{formatAudioTime(audioCurrentTime)}</span>
+      <div className={styles['audioSeekRow']}>
+        <span className={styles['audioTime']}>{formatAudioTime(audioCurrentTime)}</span>
         <input
           type="range"
-          className={styles.audioSeekBar}
+          className={styles['audioSeekBar']}
           min={0}
           max={audioDuration || 0}
           step={0.5}
           value={audioCurrentTime}
           onChange={onSeek}
         />
-        <span className={styles.audioTime}>{formatAudioTime(audioDuration)}</span>
+        <span className={styles['audioTime']}>{formatAudioTime(audioDuration)}</span>
       </div>
 
-      <div className={styles.audioControls}>
-        <button className={styles.audioSkipBtn} onClick={() => onSkip(-10)} title="Back 10s">
+      <div className={styles['audioControls']}>
+        <button className={styles['audioSkipBtn']} onClick={() => onSkip(-10)} title="Back 10s">
           <SkipBack size={22} />
-          <span className={styles.audioSkipLabel}>10</span>
+          <span className={styles['audioSkipLabel']}>10</span>
         </button>
-        <button className={styles.audioPlayBtn} onClick={onTogglePlayPause} title={audioPlaying ? 'Pause' : 'Play'}>
+        <button className={styles['audioPlayBtn']} onClick={onTogglePlayPause} title={audioPlaying ? 'Pause' : 'Play'}>
           {audioLoading
-            ? <span className={styles.audioSpinner} />
+            ? <span className={styles['audioSpinner']} />
             : audioPlaying ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" />
           }
         </button>
-        <button className={styles.audioSkipBtn} onClick={() => onSkip(10)} title="Forward 10s">
+        <button className={styles['audioSkipBtn']} onClick={() => onSkip(10)} title="Forward 10s">
           <SkipForward size={22} />
-          <span className={styles.audioSkipLabel}>10</span>
+          <span className={styles['audioSkipLabel']}>10</span>
         </button>
       </div>
 
-      <div className={styles.audioVolumeRow}>
-        <button className={styles.audioMuteBtn} onClick={onToggleMute}>
+      <div className={styles['audioVolumeRow']}>
+        <button className={styles['audioMuteBtn']} onClick={onToggleMute}>
           {audioMuted || audioVolume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
         <input
           type="range"
-          className={styles.audioVolumeBar}
+          className={styles['audioVolumeBar']}
           min={0}
           max={1}
           step={0.01}
@@ -104,7 +104,7 @@ export default function AudioPlayer({
       <a
         href={getItemStreamUrl(item, true)}
         download={item.filename}
-        className={styles.audioDownloadLink}
+        className={styles['audioDownloadLink']}
       >
         <Download size={14} /> Download
       </a>

@@ -45,23 +45,29 @@ export function readState(): BackupState | null {
     FROM backup_state WHERE id = 1
   `).get() as Record<string, unknown> | undefined;
   if (!row) return null;
-  return {
-    status: row.status as BackupState['status'],
-    sourceGroupId: row.source_group_id as string,
-    targetGroupIds: JSON.parse(row.target_group_ids as string),
-    startedAt: row.started_at as number,
-    total: row.total as number,
-    copied: row.copied as number,
-    skipped: row.skipped as number,
-    failed: row.failed as number,
-    lastProcessedIndex: row.last_processed_index as number,
-    currentFile: row.current_file as string,
-    nextAllowedAt: row.next_allowed_at as number | undefined,
-    errors: JSON.parse(row.errors as string),
-    skippedFiles: JSON.parse(row.skipped_files as string),
-    failedFiles: JSON.parse(row.failed_files as string),
-    targets: JSON.parse(row.targets as string),
+  const state: BackupState = {
+    status: row['status'] as BackupState['status'],
+    sourceGroupId: row['source_group_id'] as string,
+    targetGroupIds: JSON.parse(row['target_group_ids'] as string),
+    startedAt: row['started_at'] as number,
+    total: row['total'] as number,
+    copied: row['copied'] as number,
+    skipped: row['skipped'] as number,
+    failed: row['failed'] as number,
+    lastProcessedIndex: row['last_processed_index'] as number,
+    currentFile: row['current_file'] as string,
+    errors: JSON.parse(row['errors'] as string),
+    skippedFiles: JSON.parse(row['skipped_files'] as string),
+    failedFiles: JSON.parse(row['failed_files'] as string),
+    targets: JSON.parse(row['targets'] as string),
   };
+
+  const nextAllowedAt = row['next_allowed_at'];
+  if (typeof nextAllowedAt === 'number') {
+    state.nextAllowedAt = nextAllowedAt;
+  }
+
+  return state;
 }
 
 export function writeState(state: BackupState) {

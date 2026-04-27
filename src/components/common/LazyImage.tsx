@@ -100,7 +100,7 @@ const LazyImage: React.FC<LazyImageProps> = memo(({
 
   return (
     <div
-      className={`${styles.lazyImageContainer} ${className}`}
+      className={`${styles['lazyImageContainer']} ${className}`}
       style={{
         width,
         height,
@@ -111,11 +111,11 @@ const LazyImage: React.FC<LazyImageProps> = memo(({
     >
       {/* Placeholder */}
       {!isLoaded && (
-        <div className={styles.placeholder}>
+        <div className={styles['placeholder']}>
           {placeholderSrc ? (
-            <img src={placeholderSrc} alt="" className={styles.placeholderImg} />
+            <img src={placeholderSrc} alt="" className={styles['placeholderImg']} />
           ) : (
-            <div className={styles.placeholderSpinner} />
+            <div className={styles['placeholderSpinner']} />
           )}
         </div>
       )}
@@ -125,7 +125,7 @@ const LazyImage: React.FC<LazyImageProps> = memo(({
         ref={imgRef}
         src={isInView ? src : undefined}
         alt={alt}
-        className={`${styles.image} ${isLoaded ? styles.loaded : ""}`}
+        className={`${styles['image']} ${isLoaded ? styles['loaded'] : ""}`}
         onLoad={handleLoad}
         onError={handleError}
         loading="lazy" // Native lazy loading as fallback
@@ -138,7 +138,7 @@ const LazyImage: React.FC<LazyImageProps> = memo(({
 
       {/* Error State */}
       {hasError && (
-        <div className={styles.errorState}>
+        <div className={styles['errorState']}>
           <span>Failed to load image</span>
         </div>
       )}

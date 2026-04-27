@@ -37,8 +37,8 @@ export async function POST(req: Request) {
       const originalMessage = JSON.stringify(parsed);
 
       // If it's a chunk, "filename" in the form is actually the "originalFilename"
-      if (parsed.uploadId && sanitizedMetadata.filename) {
-         sanitizedMetadata.originalFilename = sanitizedMetadata.filename;
+      if (parsed.uploadId && sanitizedMetadata['filename']) {
+         sanitizedMetadata['originalFilename'] = sanitizedMetadata['filename'];
       }
 
       Object.assign(parsed, sanitizedMetadata);

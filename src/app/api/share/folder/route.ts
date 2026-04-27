@@ -10,6 +10,7 @@ const TTL_OPTIONS: Record<string, number> = {
   "7d":  7 * 24 * 60 * 60 * 1000,
   "30d": 30 * 24 * 60 * 60 * 1000,
 };
+const DEFAULT_TTL_MS = 1 * 24 * 60 * 60 * 1000;
 
 export async function POST(req: Request) {
   try {
@@ -19,7 +20,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing folderPath" }, { status: 400 });
     }
 
-    const ttlMs = TTL_OPTIONS[ttl] ?? TTL_OPTIONS["1d"];
+    const ttlMs = TTL_OPTIONS[ttl] ?? DEFAULT_TTL_MS;
     const groupId = bodyGroupId || getActiveGroupId();
 
     if (!groupId) {

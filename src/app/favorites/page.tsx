@@ -68,8 +68,8 @@ export default function FavoritesPage() {
   };
 
   return (
-    <div className={styles.container}>
-      {mobileMenuOpen && <div className={styles.overlay} onClick={() => setMobileMenuOpen(false)} />}
+    <div className={styles['container']}>
+      {mobileMenuOpen && <div className={styles['overlay']} onClick={() => setMobileMenuOpen(false)} />}
 
       <Sidebar
         collapsed={sidebarCollapsed}
@@ -79,57 +79,57 @@ export default function FavoritesPage() {
         activePage="favorites"
       />
 
-      <div className={`${styles.main} ${sidebarCollapsed ? styles.mainExpanded : ""}`}>
-        <div className={styles.header}>
-          <button className={styles.hamburger} onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
+      <div className={`${styles['main']} ${sidebarCollapsed ? styles['mainExpanded'] : ""}`}>
+        <div className={styles['header']}>
+          <button className={styles['hamburger']} onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
             <Menu size={24} />
           </button>
-          <div className={styles.title}>
+          <div className={styles['title']}>
             <Star size={20} />
             <span>Избранное</span>
           </div>
         </div>
 
-        <div className={styles.content}>
+        <div className={styles['content']}>
           {loading ? (
-            <div className={styles.empty}>Загрузка...</div>
+            <div className={styles['empty']}>Загрузка...</div>
           ) : items.length === 0 ? (
-            <div className={styles.empty}>
+            <div className={styles['empty']}>
               <Star size={48} opacity={0.3} />
               <p>Нет избранных элементов</p>
-              <p className={styles.emptyHint}>Нажмите ★ рядом с файлом или папкой, чтобы добавить в избранное</p>
-              <Link href="/" className={styles.backLink}>
+              <p className={styles['emptyHint']}>Нажмите ★ рядом с файлом или папкой, чтобы добавить в избранное</p>
+              <Link href="/" className={styles['backLink']}>
                 <HardDrive size={16} /> Перейти на диск
               </Link>
             </div>
           ) : (
-            <div className={styles.list}>
+            <div className={styles['list']}>
               {items.map(item => {
                 const name = item.type === "folder" ? item.name! : item.filename!;
                 return (
                   <div
                     key={item.id}
-                    className={styles.row}
+                    className={styles['row']}
                     onClick={() => item.type === "folder" && handleItemClick(item)}
                     style={item.type === "folder" ? { cursor: "pointer" } : undefined}
                   >
-                    <div className={styles.icon}>
+                    <div className={styles['icon']}>
                       {item.type === "folder"
                         ? <Folder size={20} fill="currentColor" />
                         : <FileIcon size={20} />}
                     </div>
-                    <div className={styles.info}>
-                      <div className={styles.name}>{name}</div>
-                      <div className={styles.meta}>
+                    <div className={styles['info']}>
+                      <div className={styles['name']}>{name}</div>
+                      <div className={styles['meta']}>
                         {item.path}
                         {item.type === "file" && item.size ? ` · ${formatSize(item.size)}` : ""}
                         {item.date ? ` · ${formatDate(item.date)}` : ""}
                       </div>
                     </div>
-                    <div className={styles.actions} onClick={e => e.stopPropagation()}>
+                    <div className={styles['actions']} onClick={e => e.stopPropagation()}>
                       {item.type === "file" && (
                         <a
-                          className={styles.btnIcon}
+                          className={styles['btnIcon']}
                           href={getItemStreamUrl(item, true)}
                           download={item.filename}
                           title="Скачать"
@@ -138,7 +138,7 @@ export default function FavoritesPage() {
                         </a>
                       )}
                       <button
-                        className={styles.btnIconStar}
+                        className={styles['btnIconStar']}
                         onClick={() => removeFromFavorites(item)}
                         title="Убрать из избранного"
                       >
