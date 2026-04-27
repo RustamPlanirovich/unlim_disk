@@ -28,6 +28,12 @@ function formatTime(seconds: number) {
   return `${m}m ${s}s`;
 }
 
+function formatLastActivity(lastProgressAt?: number) {
+  if (!lastProgressAt) return null;
+  const elapsedSec = Math.max(0, Math.floor((Date.now() - lastProgressAt) / 1000));
+  return `последняя активность ${elapsedSec}с назад`;
+}
+
 export default function UploadPanelOverlay() {
   const {
     uploadQueue,
@@ -58,6 +64,7 @@ export default function UploadPanelOverlay() {
       );
 
   const currentUploadingItem = uploadQueue.find(it => it.status === 'uploading');
+  const currentLastActivity = formatLastActivity(currentUploadingItem?.lastProgressAt);
 
   if (uploadPanelHidden) return null;
 
@@ -144,33 +151,76 @@ export default function UploadPanelOverlay() {
             <span className={styles['uploadPanelCurrentMeta']}>
               {formatSize(currentUploadingItem.loadedBytes)} / {formatSize(currentUploadingItem.totalBytes)} · {formatSpeed(currentUploadingItem.speedBps)} · {formatTime(currentUploadingItem.timeRemainingSec)}
             </span>
+            {(currentUploadingItem.phaseLabel || currentLastActivity || currentUploadingItem.totalChunks) && (
+              <div className={styles['uploadPanelCurrentStageRow']}>
+                {currentUploadingItem.totalChunks !== undefined && currentUploadingItem.chunkIndex !== undefined && (
+                  <span className={styles['uploadPanelStageBadge']}>
+                    Чанк {currentUploadingItem.chunkIndex + 1} / {currentUploadingItem.totalChunks}
+                  </span>
+                )}
+                {currentUploadingItem.isResuming && (
+                  <span className={styles['uploadPanelStageBadge']}>Продолжение</span>
+                )}
+                {currentUploadingItem.phaseLabel && (
+                  <span className={styles['uploadPanelCurrentStageText']}>{currentUploadingItem.phaseLabel}</span>
+                )}
+                {currentLastActivity && (
+                  <span className={styles['uploadPanelCurrentStageMeta']}>{currentLastActivity}</span>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
 
       <div className={styles['uploadPanelList']}>
-        {uploadQueue.map(item => (
-          <div key={item.id} className={styles['uploadPanelItem']} data-status={item.status}>
-            <div className={styles['uploadPanelItemIcon']}>
-              {item.status === 'pending' && <Clock size={16} />}
-              {item.status === 'uploading' && <Loader2 size={16} className={styles['uploadIndicatorSpin']} />}
-              {item.status === 'completed' && <CheckCircle2 size={16} />}
-              {item.status === 'failed' && <XCircle size={16} />}
-            </div>
-            <div className={styles['uploadPanelItemInfo']}>
-              <div className={styles['uploadPanelItemName']}>{item.file.name}</div>
-              <div className={styles['uploadPanelItemMeta']}>
-                {formatSize(item.file.size)} · {item.targetPath === '/' ? 'My Drive' : item.targetPath}
-                {item.error && <span className={styles['uploadPanelItemError']}> · {item.error}</span>}
+        {uploadQueue.map(item => {
+          const lastActivity = formatLastActivity(item.lastProgressAt);
+          const isStageWarning = item.phase === 'retrying-chunk' || (item.status === 'uploading' && !!lastActivity && Date.now() - (item.lastProgressAt ?? 0) > 15000);
+
+          return (
+            <div key={item.id} className={styles['uploadPanelItem']} data-status={item.status}>
+              <div className={styles['uploadPanelItemIcon']}>
+                {item.status === 'pending' && <Clock size={16} />}
+                {item.status === 'uploading' && <Loader2 size={16} className={styles['uploadIndicatorSpin']} />}
+                {item.status === 'completed' && <CheckCircle2 size={16} />}
+                {item.status === 'failed' && <XCircle size={16} />}
               </div>
-              {item.status === 'uploading' && (
-                <div className={styles['uploadPanelItemBar']}>
-                  <div className={styles['uploadPanelItemBarFill']} style={{ width: `${item.progressPercent}%` }} />
+              <div className={styles['uploadPanelItemInfo']}>
+                <div className={styles['uploadPanelItemName']}>{item.file.name}</div>
+                <div className={styles['uploadPanelItemMeta']}>
+                  {formatSize(item.file.size)} · {item.targetPath === '/' ? 'My Drive' : item.targetPath}
+                  {item.error && <span className={styles['uploadPanelItemError']}> · {item.error}</span>}
                 </div>
-              )}
+                {(item.phaseLabel || item.totalChunks !== undefined || item.isResuming || lastActivity) && (
+                  <div className={styles['uploadPanelItemStageRow']}>
+                    {item.totalChunks !== undefined && item.chunkIndex !== undefined && (
+                      <span className={styles['uploadPanelStageBadge']}>
+                        {item.chunkIndex + 1}/{item.totalChunks}
+                      </span>
+                    )}
+                    {item.isResuming && (
+                      <span className={styles['uploadPanelStageBadge']}>Продолжение</span>
+                    )}
+                    {item.phaseLabel && (
+                      <span className={isStageWarning ? styles['uploadPanelStageWarning'] : styles['uploadPanelStageText']}>
+                        {item.phaseLabel}
+                      </span>
+                    )}
+                    {lastActivity && (
+                      <span className={styles['uploadPanelStageMeta']}>{lastActivity}</span>
+                    )}
+                  </div>
+                )}
+                {item.status === 'uploading' && (
+                  <div className={styles['uploadPanelItemBar']}>
+                    <div className={styles['uploadPanelItemBarFill']} style={{ width: `${item.progressPercent}%` }} />
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {!hasActiveUploads && uploadStats.completed + uploadStats.failed > 0 && (

@@ -607,6 +607,35 @@
   font-variant-numeric: tabular-nums;
 }
 
+.uploadPanelCurrentStageRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.uploadPanelCurrentStageText {
+  font-size: 0.72rem;
+  color: var(--md-sys-color-on-surface);
+}
+
+.uploadPanelCurrentStageMeta {
+  font-size: 0.7rem;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 60%, transparent);
+}
+
+.uploadPanelStageBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-primary-container);
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-primary) 20%, transparent);
+}
+
 .uploadPanelList {
   flex: 1;
   overflow-y: auto;
@@ -673,6 +702,28 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.uploadPanelItemStageRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.uploadPanelStageText {
+  font-size: 0.7rem;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 85%, transparent);
+}
+
+.uploadPanelStageWarning {
+  font-size: 0.7rem;
+  color: var(--md-sys-color-error);
+}
+
+.uploadPanelStageMeta {
+  font-size: 0.68rem;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 60%, transparent);
 }
 
 .uploadPanelItemError {
