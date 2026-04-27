@@ -38,7 +38,7 @@ export default function Sidebar({
   activePage,
 }: SidebarProps) {
   const pathname = usePathname();
-  const backup = useBackupStatus(5000);
+  const backup = useBackupStatus(5000, activePage !== "backup");
   const isRunning = backup.status === "running";
 
   const isActive = (page: "drive" | "books" | "backup" | "settings" | "trash" | "favorites") => {

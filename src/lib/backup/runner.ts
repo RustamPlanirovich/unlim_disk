@@ -66,26 +66,56 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     const allSourceFiles: DiskIndexFileItem[] = [];
     for (const items of Object.values(sourceIndex.items)) {
       for (const item of items) {
-        if (item.type === 'file') allSourceFiles.push(item);
+        if (item.type === 'file') allSourceFiles.push({ ...item, sourceGroupId, sourceMessageId: item.id });
       }
     }
 
-    state.total = allSourceFiles.length;
-    writeState(state);
-
-    const targetData: { keys: Set<string>; progress: TargetProgress }[] = [];
+    const existingByTarget = new Map<string, Set<string>>();
     for (const tgId of targetGroupIds) {
       const idx = await loadDiskIndex(tgId);
       const keys = new Set<string>();
       for (const items of Object.values(idx.items)) {
         for (const item of items) {
-          if (item.type === 'file') keys.add(`${item.path}::${item.filename}`);
+          if (item.type === 'file') {
+            const key = item.sourceGroupId && item.sourceMessageId !== undefined
+              ? `${item.sourceGroupId}::${item.sourceMessageId}`
+              : `${item.path}::${item.filename}`;
+            keys.add(key);
+          }
         }
       }
+      existingByTarget.set(tgId, keys);
+    }
+
+    if (targetGroupIds.length > 0 && targetGroupIds.every(tgId => {
+      const keys = existingByTarget.get(tgId);
+      return keys && allSourceFiles.every(file => keys.has(`${file.sourceGroupId}::${file.sourceMessageId}`));
+    })) {
+      state.total = allSourceFiles.length;
+      state.copied = 0;
+      state.skipped = allSourceFiles.length;
+      state.failed = 0;
+      state.lastProcessedIndex = allSourceFiles.length > 0 ? allSourceFiles.length - 1 : 0;
+      state.currentFile = '';
+      state.targets = targetGroupIds.map(groupId => ({ groupId, copied: 0, skipped: allSourceFiles.length, failed: 0, status: 'completed' as const }));
+      state.status = 'completed';
+      writeState(state);
+      const completedPayload = { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed };
+      logBackupEvent('info', 'backup_completed', completedPayload);
+      insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_completed', timestamp: Date.now(), payload: completedPayload });
+      notifyBackupEvent('completed', { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed }).catch(() => {});
+      return;
+    }
+
+    const targetData: { keys: Set<string>; progress: TargetProgress }[] = [];
+    for (const tgId of targetGroupIds) {
+      const keys = existingByTarget.get(tgId) || new Set<string>();
       const progress = state.targets.find(t => t.groupId === tgId) || { groupId: tgId, copied: 0, skipped: 0, failed: 0, status: 'pending' as const };
       progress.status = 'running';
       targetData.push({ keys, progress });
     }
+
+    state.total = allSourceFiles.length;
     writeState(state);
 
     for (let i = resumeFrom; i < allSourceFiles.length; i++) {

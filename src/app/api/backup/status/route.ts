@@ -1,7 +1,4 @@
 import { NextResponse } from 'next/server';
-import { logBackupEvent } from '@/lib/backupLogger';
-import { insertBackupEvent } from '@/lib/backup/eventsDb';
-import { randomUUID } from 'crypto';
 import { getStateDb } from '@/lib/state/db';
 
 export async function GET() {
@@ -34,15 +31,6 @@ export async function GET() {
       targets: JSON.parse(row.targets as string),
     };
 
-    const payload = { status: state.status };
-    logBackupEvent('info', 'backup_status_checked', payload);
-    insertBackupEvent({
-      id: randomUUID(),
-      groupId: (state.sourceGroupId as string) || 'backup',
-      eventType: 'backup_status_checked',
-      timestamp: Date.now(),
-      payload,
-    });
     return NextResponse.json(state);
   } catch {
     return NextResponse.json({ status: 'idle' });

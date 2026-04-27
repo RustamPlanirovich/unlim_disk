@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useBackupStatus } from '@/hooks/useBackupStatus';
 
 export type BackupStatus = 'idle' | 'running' | 'paused' | 'interrupted' | 'completed' | 'failed';
 
@@ -40,9 +41,11 @@ export function useBackupRunner(groups: { id: string }[]) {
     setBackupState(data);
   };
 
+  useBackupStatus(5000, false);
+
   useEffect(() => {
     if (backupState.status !== 'running') return;
-    const interval = setInterval(fetchStatus, 2000);
+    const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
   }, [backupState.status]);
 

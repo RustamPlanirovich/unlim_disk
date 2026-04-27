@@ -13,6 +13,8 @@ export interface DiskIndexFileItem {
   category?: string;
   isChunked?: boolean;
   chunkIds?: number[];
+  sourceGroupId?: string;
+  sourceMessageId?: number;
 }
 
 export interface DiskIndexFolderItem {

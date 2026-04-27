@@ -35,6 +35,12 @@ export async function copyMessageToTarget(
   return (sent as any).id as number;
 }
 
+function getBackupKey(file: Pick<DiskIndexFileItem, 'sourceGroupId' | 'sourceMessageId' | 'size' | 'mimeType' | 'filename' | 'isChunked' | 'chunkIds'>): string {
+  if (file.sourceGroupId && file.sourceMessageId !== undefined) return `${file.sourceGroupId}::${file.sourceMessageId}`;
+  if (file.isChunked && file.chunkIds?.length) return `chunked::${file.size}::${file.mimeType}::${file.filename}::${file.chunkIds.length}`;
+  return `fallback::${file.size}::${file.mimeType}::${file.filename}`;
+}
+
 export async function uploadFileToTarget(
   client: any,
   file: DiskIndexFileItem,
@@ -42,7 +48,7 @@ export async function uploadFileToTarget(
   targetGroupId: string,
   targetKeys: Set<string>,
 ): Promise<'copied' | 'skipped' | 'failed' | 'paused' | { error: string }> {
-  const key = `${file.path}::${file.filename}`;
+  const key = getBackupKey(file);
   if (targetKeys.has(key)) return 'skipped';
 
   const MAX_RETRIES = 3;
@@ -89,6 +95,8 @@ export async function uploadFileToTarget(
           category: file.category,
           isChunked: true,
           chunkIds: newChunkIds,
+          sourceGroupId,
+          sourceMessageId: file.id,
         });
         targetKeys.add(key);
         return 'copied';
@@ -136,6 +144,8 @@ export async function uploadFileToTarget(
         year: file.year,
         coverUrl: file.coverUrl,
         category: file.category,
+        sourceGroupId,
+        sourceMessageId: file.id,
       });
       targetKeys.add(key);
       return 'copied';

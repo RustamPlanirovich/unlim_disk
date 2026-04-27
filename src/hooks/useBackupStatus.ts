@@ -14,11 +14,13 @@ export interface BackupStatusData {
   nextAllowedAt?: number;
 }
 
-export function useBackupStatus(pollInterval = 5000) {
+export function useBackupStatus(pollInterval = 5000, enabled = true) {
   const [data, setData] = useState<BackupStatusData>({ status: "idle" });
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
 
     const poll = async () => {
       try {
@@ -26,16 +28,21 @@ export function useBackupStatus(pollInterval = 5000) {
         if (!cancelled && res.ok) {
           const json = await res.json();
           setData(json);
+          if (json.status !== "running" && intervalId) {
+            clearInterval(intervalId);
+            intervalId = null;
+          }
         }
       } catch {}
     };
 
     poll();
-    // Only keep polling while backup is running
-    if (data.status !== "running") return;
-    const id = setInterval(poll, pollInterval);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [pollInterval, data.status]);
+    intervalId = setInterval(poll, pollInterval);
+    return () => {
+      cancelled = true;
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [pollInterval, enabled]);
 
   return data;
 }

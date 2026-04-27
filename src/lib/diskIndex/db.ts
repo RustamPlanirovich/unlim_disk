@@ -55,11 +55,14 @@ const MIGRATIONS: Array<{ description: string; up: string }> = [
         cover_url TEXT,
         category TEXT,
         is_chunked INTEGER DEFAULT 0,
-        chunk_ids TEXT
+        chunk_ids TEXT,
+        source_group_id TEXT,
+        source_message_id INTEGER
       );
 
       CREATE INDEX IF NOT EXISTS idx_items_group_path ON items(group_id, path);
       CREATE INDEX IF NOT EXISTS idx_items_group_id   ON items(group_id, id);
+      CREATE INDEX IF NOT EXISTS idx_items_source_key ON items(group_id, source_group_id, source_message_id);
 
       CREATE TABLE IF NOT EXISTS disk_meta (
         group_id TEXT PRIMARY KEY,
@@ -390,6 +393,8 @@ function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any
     category: item.category ?? null,
     isChunked: item.isChunked ? 1 : 0,
     chunkIds: item.chunkIds ? JSON.stringify(item.chunkIds) : null,
+    source_group_id: item.sourceGroupId ?? null,
+    source_message_id: item.sourceMessageId ?? null,
   };
 }
 
@@ -419,5 +424,24 @@ function deserializeRow(row: any): DiskIndexItem {
     category: row.category ?? undefined,
     isChunked: Boolean(row.is_chunked),
     chunkIds: row.chunk_ids ? JSON.parse(row.chunk_ids) : undefined,
+    sourceGroupId: row.source_group_id ?? undefined,
+    sourceMessageId: row.source_message_id ?? undefined,
   };
 }
+
+function migrateSourceIdentityColumns(database: Database.Database): void {
+  const columns = database.prepare(`PRAGMA table_info(items)`).all() as Array<{ name: string }>;
+  const names = new Set(columns.map(c => c.name));
+  if (!names.has('source_group_id')) {
+    database.prepare(`ALTER TABLE items ADD COLUMN source_group_id TEXT`).run();
+  }
+  if (!names.has('source_message_id')) {
+    database.prepare(`ALTER TABLE items ADD COLUMN source_message_id INTEGER`).run();
+  }
+}
+
+function ensureSourceIdentityColumns(database: Database.Database): void {
+  migrateSourceIdentityColumns(database);
+}
+
+ensureSourceIdentityColumns(getDatabase());
