@@ -6,9 +6,15 @@ import { handleApiError } from '@/lib/api-error';
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const client = await getTelegramClient();
-    const { id: groupId } = await params;
+    const { id } = await params;
+    const groupId = decodeURIComponent(id);
 
-    const entity = await client.getEntity(groupId);
+    let entity;
+    try {
+      entity = await client.getEntity(groupId);
+    } catch {
+      return NextResponse.json({ error: 'Group not found' }, { status: 404 });
+    }
 
     if (entity instanceof Api.Channel || entity instanceof Api.ChannelForbidden) {
       const result = await client.invoke(
@@ -20,6 +26,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           hash: 0 as any,
         })
       ) as Api.channels.ChannelParticipants;
+
+      if (!result.count) {
+        return NextResponse.json({ members: [], total: 0 });
+      }
 
       const members = result.participants.map((p) => {
         let userId: string | undefined;

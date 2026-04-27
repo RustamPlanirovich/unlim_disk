@@ -1,3 +1,4 @@
+import { NextRequest } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
@@ -5,6 +6,9 @@ import { verifyAppSessionCookie } from "@/lib/auth/session";
 import { loadDiskIndex } from "@/lib/diskIndex/storage";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { validateShareToken } from "@/lib/shareTokens/storage";
+import { cookies } from "next/headers";
+
+export const dynamic = 'force-dynamic';
 
 const logger = createLogger('StreamAPI');
 
@@ -31,19 +35,28 @@ function getSharedFile(items: DiskIndexItem[], targetIds: number[]) {
   });
 }
 
-async function authorizeStreamAccess(req: Request, groupId: string, targetIds: number[]): Promise<boolean> {
-  const session = req.headers.get('cookie')
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith('ud_session='))
-    ?.slice('ud_session='.length);
+async function authorizeStreamAccess(req: NextRequest, groupId: string, targetIds: number[]): Promise<boolean> {
+  const cookieStore = await cookies();
+  const session = cookieStore.get('ud_session')?.value;
+  
+  const allHeaders: Record<string, string> = {};
+  req.headers.forEach((val, key) => allHeaders[key] = val);
+  
+  logger.info('Stream auth check', { 
+    hasSession: !!session, 
+    cookieHeader: req.headers.get('cookie'),
+    allHeaders,
+    url: req.url 
+  });
 
   if (await verifyAppSessionCookie(session)) {
+    logger.info('Stream auth success via session');
     return true;
   }
 
   const token = new URL(req.url).searchParams.get('token');
   if (!token) {
+    logger.info('Stream auth failed - no token');
     return false;
   }
 
@@ -68,7 +81,7 @@ export async function OPTIONS() {
   });
 }
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');

@@ -1,6 +1,20 @@
 import { NextResponse } from 'next/server';
 import { getStateDb } from '@/lib/state/db';
 
+export async function DELETE() {
+  try {
+    const db = getStateDb();
+    const row = db.prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
+    if (row?.status === 'running') {
+      return NextResponse.json({ error: 'Cannot reset while backup is running' }, { status: 409 });
+    }
+    db.prepare(`DELETE FROM backup_state WHERE id = 1`).run();
+    return NextResponse.json({ ok: true });
+  } catch {
+    return NextResponse.json({ error: 'Failed to reset backup state' }, { status: 500 });
+  }
+}
+
 export async function GET() {
   try {
     const row = getStateDb().prepare(`

@@ -1,6 +1,6 @@
 'use client';
 
-import { Loader2, Play, Pause, RotateCcw, AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
+import { Loader2, Play, Pause, RotateCcw, AlertCircle, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
 import type { GroupConfig } from '@/lib/groups/types';
 import type { BackupState } from '@/hooks/useBackupRunner';
 import styles from '@/app/backup/page.module.css';
@@ -21,6 +21,7 @@ interface BackupRunnerProps {
   onToggleTarget: (id: string) => void;
   onStart: () => void;
   onPause: () => void;
+  onReset: () => void;
   roleLabel: (role: GroupConfig['role']) => string;
   roleBadgeClass: (role: GroupConfig['role']) => string;
   groupName: (id: string) => string;
@@ -29,7 +30,7 @@ interface BackupRunnerProps {
 export default function BackupRunner({
   groups, backupState, sourceId, setSourceId, targetIds,
   starting, pausing, error, isResumable, canStart, progress, rateLimitWaitSec,
-  onToggleTarget, onStart, onPause, roleLabel, roleBadgeClass, groupName,
+  onToggleTarget, onStart, onPause, onReset, roleLabel, roleBadgeClass, groupName,
 }: BackupRunnerProps) {
   return (
     <section className={styles.section}>
@@ -84,10 +85,26 @@ export default function BackupRunner({
               {starting ? <Loader2 size={16} className={styles.spin} /> : <Play size={16} />} Запустить резервное копирование
             </button>
           )}
+          {(backupState.status === 'failed' || backupState.status === 'completed' || backupState.status === 'interrupted') && (
+            <button className={styles.btnSecondary} onClick={onReset} title="Сбросить статус">
+              <Trash2 size={16} /> Сбросить
+            </button>
+          )}
         </div>
       </div>
 
       {error && <div className={styles.errorBox}><AlertCircle size={16} /> {error}</div>}
+
+      {backupState.errors && backupState.errors.length > 0 && (
+        <div className={styles.errorList}>
+          {backupState.errors.map((e, i) => (
+            <div key={i} className={styles.errorItem}>
+              <AlertCircle size={12} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 4 }} />
+              {e}
+            </div>
+          ))}
+        </div>
+      )}
 
       {backupState.status !== 'idle' && (
         <div className={styles.progressBox}>

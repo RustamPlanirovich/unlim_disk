@@ -49,15 +49,29 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
   try {
     const client = await getTelegramClient();
 
-    const dialogs = await client.getDialogs({ limit: 500 });
     const allGroupIds = [sourceGroupId, ...targetGroupIds];
     for (const gid of allGroupIds) {
-      const numId = BigInt(gid.replace(/^-100/, ''));
-      const found = dialogs.find((d: any) => {
-        const eid = d.entity?.id;
-        return eid !== undefined && BigInt(eid) === numId;
-      });
-      if (!found) {
+      let isMember = false;
+      try {
+        await client.getEntity(gid);
+        isMember = true;
+      } catch (err) {
+        // Fallback if getEntity fails (e.g., access hash not cached)
+      }
+
+      if (!isMember) {
+        const numId = BigInt(gid.replace(/^-100/, ''));
+        // Fallback to iterating dialogs without a limit until we find it
+        for await (const dialog of client.iterDialogs({})) {
+          const eid = dialog.entity?.id;
+          if (eid !== undefined && BigInt(eid) === numId) {
+            isMember = true;
+            break;
+          }
+        }
+      }
+
+      if (!isMember) {
         throw new Error(`Account is not a member of group ${gid}. Please join the group first.`);
       }
     }
@@ -174,7 +188,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
           state.failedFiles.push({ filename: file.filename, path: file.path, reason: result.error });
         }
         writeState(state);
-        await sleep(1000);
+        await sleep(300);
       }
     }
 

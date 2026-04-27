@@ -146,10 +146,12 @@ export function upsertItems(groupId: string, items: DiskIndexItem[]): void {
   const insert = database.prepare(`
     INSERT OR REPLACE INTO items (
       id, group_id, type, name, path, size, mime_type, date,
-      description, author, year, cover_url, category, is_chunked, chunk_ids
+      description, author, year, cover_url, category, is_chunked, chunk_ids,
+      source_group_id, source_message_id
     ) VALUES (
       @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
-      @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds
+      @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds,
+      @source_group_id, @source_message_id
     )
   `);
 
@@ -168,10 +170,12 @@ export function replaceGroupItems(groupId: string, items: DiskIndexItem[]): void
   const insert = database.prepare(`
     INSERT OR REPLACE INTO items (
       id, group_id, type, name, path, size, mime_type, date,
-      description, author, year, cover_url, category, is_chunked, chunk_ids
+      description, author, year, cover_url, category, is_chunked, chunk_ids,
+      source_group_id, source_message_id
     ) VALUES (
       @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
-      @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds
+      @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds,
+      @source_group_id, @source_message_id
     )
   `);
 

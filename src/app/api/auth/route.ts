@@ -4,8 +4,8 @@ import { StringSession } from "telegram/sessions";
 import { clearSessionCookie, setSessionCookie, verifyAppSessionCookie } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api-error";
 
-const apiId = Number(process.env.TELEGRAM_API_ID);
-const apiHash = process.env.TELEGRAM_API_HASH as string;
+const apiId = Number(process.env["TELEGRAM_API_ID"]);
+const apiHash = process.env["TELEGRAM_API_HASH"] as string;
 
 function unauthorizedResponse(message = 'Not authenticated') {
   return NextResponse.json({ authenticated: false, error: message }, { status: 401 });

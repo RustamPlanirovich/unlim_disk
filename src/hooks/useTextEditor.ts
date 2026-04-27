@@ -107,8 +107,11 @@ export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEdito
     setSavedTextFileId(item.id);
     setEditingTextFile(item);
     try {
-      const response = await fetch(getItemStreamUrl(item));
-      if (!response.ok) throw new Error('Не удалось загрузить текстовый файл.');
+      const response = await fetch(`/api/read-text?id=${item.id}`);
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || 'Не удалось загрузить текстовый файл.');
+      }
       const text = await response.text();
       setTextForm({ filename: item.filename || 'untitled.txt', content: text });
     } catch (error) {

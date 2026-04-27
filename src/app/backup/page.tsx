@@ -180,6 +180,7 @@ export default function BackupPage() {
             onToggleTarget={runnerHook.toggleTarget}
             onStart={runnerHook.startBackup}
             onPause={runnerHook.pauseBackup}
+            onReset={runnerHook.resetBackup}
             roleLabel={roleLabel}
             roleBadgeClass={roleBadgeClass}
             groupName={groupName}

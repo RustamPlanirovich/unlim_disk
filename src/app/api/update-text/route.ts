@@ -13,6 +13,7 @@ import {
   ValidationError,
 } from "@/lib/core/validation";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { addItem, removeItems } from "@/lib/diskIndex/operations";
 
 export async function POST(req: Request) {
   try {
@@ -56,6 +57,23 @@ export async function POST(req: Request) {
     );
 
     invalidateMessageCache();
+
+    if (sentMessage) {
+      try {
+        addItem(groupId, {
+          id: (sentMessage as any).id,
+          type: 'file',
+          filename: validatedFilename,
+          path: validatedPath,
+          size: buffer.byteLength,
+          mimeType: "text/plain",
+          date: (sentMessage as any).date || Math.floor(Date.now() / 1000),
+        });
+        removeItems(groupId, [Number(id)]);
+      } catch (indexErr: any) {
+        logger.error('Failed to update index for text file', { message: indexErr?.message || String(indexErr) });
+      }
+    }
 
     return NextResponse.json({
       success: true,

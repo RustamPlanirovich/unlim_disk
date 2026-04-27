@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useBackupStatus } from '@/hooks/useBackupStatus';
 
 export type BackupStatus = 'idle' | 'running' | 'paused' | 'interrupted' | 'completed' | 'failed';
 
@@ -41,7 +40,6 @@ export function useBackupRunner(groups: { id: string }[]) {
     setBackupState(data);
   };
 
-  useBackupStatus(5000, false);
 
   useEffect(() => {
     if (backupState.status !== 'running') return;
@@ -85,6 +83,17 @@ export function useBackupRunner(groups: { id: string }[]) {
     finally { setPausing(false); }
   };
 
+  const resetBackup = async () => {
+    try {
+      const res = await fetch('/api/backup/status', { method: 'DELETE' });
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || 'Failed to reset');
+      }
+      setBackupState({ status: 'idle', total: 0, copied: 0, skipped: 0, failed: 0 });
+    } catch (e: any) { setError(e.message); }
+  };
+
   const isResumable = backupState.status === 'paused' || backupState.status === 'interrupted';
   const canStart = !!(sourceId && targetIds.length > 0 && backupState.status !== 'running' && !starting);
   const progress = backupState.total > 0
@@ -97,7 +106,7 @@ export function useBackupRunner(groups: { id: string }[]) {
   return {
     backupState, sourceId, setSourceId, targetIds, starting, pausing,
     error, setError,
-    fetchStatus, toggleTarget, startBackup, pauseBackup,
+    fetchStatus, toggleTarget, startBackup, pauseBackup, resetBackup,
     isResumable, canStart, progress, rateLimitWaitSec,
   };
 }

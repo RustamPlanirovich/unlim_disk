@@ -13,6 +13,7 @@ import {
 } from "@/lib/core/validation";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
+import { addItem } from "@/lib/diskIndex/operations";
 
 export async function POST(req: Request) {
   try {
@@ -47,6 +48,19 @@ export async function POST(req: Request) {
     if (sentMessage) {
       addCachedMessages([sentMessage as any]);
       notifyUploadCreated(validatedFilename, validatedPath, 'text-create').catch(() => {});
+      try {
+        addItem(groupId, {
+          id: (sentMessage as any).id,
+          type: 'file',
+          filename: validatedFilename,
+          path: validatedPath,
+          size: buffer.byteLength,
+          mimeType: "text/plain",
+          date: (sentMessage as any).date || Math.floor(Date.now() / 1000),
+        });
+      } catch (indexErr: any) {
+        logger.error('Failed to index created text file', { message: indexErr?.message || String(indexErr) });
+      }
     }
 
     return NextResponse.json({
