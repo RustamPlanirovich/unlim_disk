@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import {
   getSession,
   getCompletedChunkIds,
+  getAllSessionChunkIds,
+  updateSessionTotalChunks,
   markSessionCompleted,
   markSessionFailed,
 } from "@/lib/upload/chunkSessions";
@@ -30,19 +32,33 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, alreadyFinalized: true });
     }
 
-    const chunkIds = getCompletedChunkIds(session);
+    let chunkIds = getCompletedChunkIds(session);
     if (!chunkIds) {
-      const received = Object.keys(session.chunkMessageIds).length;
-      return NextResponse.json(
-        { error: "Not all chunks uploaded", received, total: session.totalChunks },
-        { status: 409 }
-      );
+      const recoveredChunkIds = getAllSessionChunkIds(uploadId);
+      if (recoveredChunkIds.length === session.totalChunks) {
+        chunkIds = recoveredChunkIds;
+      } else {
+        const received = recoveredChunkIds.length;
+        return NextResponse.json(
+          { error: "Not all chunks uploaded", received, total: session.totalChunks },
+          { status: 409 }
+        );
+      }
     }
 
     const firstChunkId = chunkIds[0];
     if (firstChunkId === undefined) {
       markSessionFailed(uploadId);
       return NextResponse.json({ error: "No chunk ids found" }, { status: 500 });
+    }
+
+    if (chunkIds.length !== session.totalChunks) {
+      updateSessionTotalChunks(uploadId, chunkIds.length);
+      logUploadEvent("warn", "Corrected chunk session total before finalize", {
+        uploadId,
+        previousTotal: session.totalChunks,
+        actualTotal: chunkIds.length,
+      });
     }
 
     try {

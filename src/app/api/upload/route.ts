@@ -15,6 +15,7 @@ import {
   upsertSession,
   recordChunk,
   pruneOldSessions,
+  isSessionCompatible,
 } from "@/lib/upload/chunkSessions";
 import {
   joinValidatedPath,
@@ -111,20 +112,51 @@ export async function POST(req: Request) {
       const { uploadId, chunkIndex, totalChunks, originalSize, mimeType: chunkMimeType } = chunkMeta;
       const realFilename = validateFilename(String(chunkMeta.filename || finalFilename));
       const realPath = validatePath(String(chunkMeta.path || finalPath));
+      const normalizedChunkIndex = Number(chunkIndex);
+      const normalizedTotalChunks = Number(totalChunks);
+      const normalizedOriginalSize = Number(originalSize || 0);
 
-      if (!uploadId || chunkIndex === undefined || !totalChunks) {
+      if (
+        !uploadId ||
+        !Number.isInteger(normalizedChunkIndex) ||
+        normalizedChunkIndex < 0 ||
+        !Number.isInteger(normalizedTotalChunks) ||
+        normalizedTotalChunks <= 0 ||
+        normalizedChunkIndex >= normalizedTotalChunks
+      ) {
         return NextResponse.json({ error: "Invalid chunkMetadata" }, { status: 400 });
       }
 
       // Idempotency: if this chunk was already uploaded, return its message id
       let session = getSession(uploadId);
-      if (session?.chunkMessageIds[chunkIndex] !== undefined) {
+      if (session && !isSessionCompatible(session, {
+        filename: realFilename,
+        path: realPath,
+        originalSize: normalizedOriginalSize,
+        totalChunks: normalizedTotalChunks,
+      })) {
+        logUploadEvent('warn', 'Rejected incompatible chunk upload session', {
+          filename: realFilename,
+          path: realPath,
+          uploadId,
+          chunkIndex: normalizedChunkIndex,
+          sessionTotalChunks: session.totalChunks,
+          requestedTotalChunks: normalizedTotalChunks,
+          sessionOriginalSize: session.originalSize,
+          requestedOriginalSize: normalizedOriginalSize,
+        });
+        return NextResponse.json(
+          { error: "Upload session uses a different chunk layout. Restart this file upload." },
+          { status: 409 }
+        );
+      }
+      if (session?.chunkMessageIds[normalizedChunkIndex] !== undefined) {
         return NextResponse.json({
           success: true,
-          chunkIndex,
-          messageId: session.chunkMessageIds[chunkIndex],
+          chunkIndex: normalizedChunkIndex,
+          messageId: session.chunkMessageIds[normalizedChunkIndex],
           receivedChunks: Object.keys(session.chunkMessageIds).length,
-          totalChunks,
+          totalChunks: normalizedTotalChunks,
         });
       }
 
@@ -136,8 +168,8 @@ export async function POST(req: Request) {
           filename: realFilename,
           path: realPath,
           mimeType: chunkMimeType || 'application/octet-stream',
-          originalSize: originalSize || 0,
-          totalChunks,
+          originalSize: normalizedOriginalSize,
+          totalChunks: normalizedTotalChunks,
           chunkMessageIds: {},
           status: 'uploading',
           createdAt: Date.now(),
@@ -157,7 +189,7 @@ export async function POST(req: Request) {
       try {
         tempResult = await streamToTempFile(file.stream());
       } catch (err: any) {
-        logUploadEvent('error', 'Failed to stream chunk to temp file', { filename: realFilename, path: realPath, chunkIndex, message: err?.message });
+        logUploadEvent('error', 'Failed to stream chunk to temp file', { filename: realFilename, path: realPath, chunkIndex: normalizedChunkIndex, message: err?.message });
         return NextResponse.json({ error: err?.message || 'Failed to buffer chunk' }, { status: 413 });
       }
 
@@ -165,7 +197,7 @@ export async function POST(req: Request) {
 
       if (chunkSize === 0) {
         cleanupChunk();
-        logUploadEvent('error', 'Rejected empty chunk', { filename: realFilename, path: realPath, chunkIndex });
+        logUploadEvent('error', 'Rejected empty chunk', { filename: realFilename, path: realPath, chunkIndex: normalizedChunkIndex });
         return NextResponse.json({ error: "Chunk is empty (0 bytes)" }, { status: 400 });
       }
 
@@ -173,9 +205,9 @@ export async function POST(req: Request) {
         filename: realFilename,
         path: realPath,
         uploadId,
-        chunkIndex,
-        totalChunks,
-        originalSize: originalSize || 0,
+        chunkIndex: normalizedChunkIndex,
+        totalChunks: normalizedTotalChunks,
+        originalSize: normalizedOriginalSize,
         mimeType: chunkMimeType || 'application/octet-stream',
       });
 
@@ -208,16 +240,16 @@ export async function POST(req: Request) {
             if (sentMessage) {
               addCachedMessages([sentMessage as any]);
               const msgId = (sentMessage as any).id as number;
-              const updated = recordChunk(uploadId, chunkIndex, msgId);
-              const receivedChunks = updated ? Object.keys(updated.chunkMessageIds).length : chunkIndex + 1;
-              return NextResponse.json({ success: true, chunkIndex, messageId: msgId, receivedChunks, totalChunks });
+              const updated = recordChunk(uploadId, normalizedChunkIndex, msgId);
+              const receivedChunks = updated ? Object.keys(updated.chunkMessageIds).length : normalizedChunkIndex + 1;
+              return NextResponse.json({ success: true, chunkIndex: normalizedChunkIndex, messageId: msgId, receivedChunks, totalChunks: normalizedTotalChunks });
             }
 
             return NextResponse.json({ error: 'No message returned' }, { status: 500 });
           } catch (err: any) {
             lastError = err;
             logUploadEvent('error', 'Chunk upload attempt failed', {
-              filename: realFilename, path: realPath, chunkIndex, attempt,
+              filename: realFilename, path: realPath, chunkIndex: normalizedChunkIndex, attempt,
               message: err instanceof Error ? err.message : String(err),
             });
             if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
@@ -234,7 +266,7 @@ export async function POST(req: Request) {
       }
 
       logUploadEvent('error', 'Chunk upload failed permanently', {
-        filename: realFilename, path: realPath, chunkIndex,
+        filename: realFilename, path: realPath, chunkIndex: normalizedChunkIndex,
         message: lastError?.message || String(lastError),
       });
       return NextResponse.json({ error: lastError?.message || 'Chunk upload failed' }, { status: 500 });

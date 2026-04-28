@@ -454,4 +454,12 @@ function ensureSourceIdentityColumns(database: Database.Database): void {
   migrateSourceIdentityColumns(database);
 }
 
+export function getItemById(groupId: string, id: number): DiskIndexItem | null {
+  const database = getDatabase();
+  const row = database.prepare(
+    'SELECT * FROM items WHERE group_id = ? AND id = ? AND deleted_at IS NULL'
+  ).get(groupId, id) as any;
+  return row ? deserializeRow(row) : null;
+}
+
 ensureSourceIdentityColumns(getDatabase());

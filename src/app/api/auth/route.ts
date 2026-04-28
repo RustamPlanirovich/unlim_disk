@@ -13,7 +13,7 @@ function unauthorizedResponse(message = 'Not authenticated') {
 
 export async function GET(req: NextRequest) {
   const cookie = req.cookies.get('ud_session')?.value;
-  return NextResponse.json({ authenticated: verifyAppSessionCookie(cookie) });
+  return NextResponse.json({ authenticated: await verifyAppSessionCookie(cookie) });
 }
 
 export async function POST(req: Request) {

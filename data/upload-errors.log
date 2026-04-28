@@ -15,3 +15,62 @@
 {"ts":"2026-04-27T20:39:54.392Z","level":"info","message":"Bot receiver started"}
 {"ts":"2026-04-27T20:39:57.913Z","level":"info","message":"Bot receiver started"}
 {"ts":"2026-04-27T22:38:51.487Z","level":"info","message":"Chunked upload finalized","meta":{"filename":"Программа «Супермозг».zip","path":"/Book","uploadId":"42c748a6-0a88-4516-b4ff-57bc02359b3f","chunks":15}}
+{"ts":"2026-04-27T23:41:03.663Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-27T23:41:09.203Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T00:00:03.409Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T00:00:16.890Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T00:00:27.142Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T00:16:47.787Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T00:29:57.292Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T01:15:17.111Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T01:15:20.112Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T01:15:33.898Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T01:15:47.410Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T01:16:00.914Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T03:31:28.038Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T03:31:31.087Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T03:31:45.366Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T03:31:58.875Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T03:32:12.378Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T05:33:30.483Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T05:33:45.263Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T05:33:58.765Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T05:34:12.274Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T07:35:32.042Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T07:35:35.081Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T07:35:48.431Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T07:36:01.943Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T07:36:15.445Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T08:36:42.014Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T08:36:55.530Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T09:28:18.046Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T09:28:21.065Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T09:28:34.917Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T09:28:48.426Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T09:29:01.927Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T10:38:35.028Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T10:38:38.065Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T10:38:52.543Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T10:39:06.045Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T10:39:19.553Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T10:48:31.508Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T10:49:54.604Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-04-28T12:22:57.757Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T12:24:42.831Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T12:25:14.696Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T12:25:30.211Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T12:41:22.429Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T12:41:27.159Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T12:55:52.373Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T12:57:14.407Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T13:21:49.756Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T13:22:00.121Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T13:52:21.928Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T13:52:27.692Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T14:22:38.425Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T14:22:41.679Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T15:01:33.333Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T15:01:36.867Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T17:11:59.873Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T17:17:43.941Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-04-28T17:18:21.332Z","level":"info","message":"Bot receiver started"}

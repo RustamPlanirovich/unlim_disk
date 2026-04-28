@@ -45,6 +45,21 @@ function buildChunkSession(row: ChunkSessionRow, messageRows: Array<{ chunk_inde
   };
 }
 
+function getChunkMessageRows(uploadId: string): Array<{ chunk_index: number; message_id: number }> {
+  const database = getStateDb();
+  return database.prepare(`
+    SELECT chunk_index, message_id
+    FROM chunk_session_messages
+    WHERE upload_id = ?
+    ORDER BY chunk_index ASC
+  `).all(uploadId) as Array<{ chunk_index: number; message_id: number }>;
+}
+
+function getObservedTotalChunks(messageRows: Array<{ chunk_index: number }>): number {
+  if (messageRows.length === 0) return 0;
+  return Math.max(...messageRows.map(row => row.chunk_index)) + 1;
+}
+
 export function getSession(uploadId: string): ChunkSession | null {
   const database = getStateDb();
   const row = database.prepare(`
@@ -55,12 +70,7 @@ export function getSession(uploadId: string): ChunkSession | null {
 
   if (!row) return null;
 
-  const messageRows = database.prepare(`
-    SELECT chunk_index, message_id
-    FROM chunk_session_messages
-    WHERE upload_id = ?
-    ORDER BY chunk_index ASC
-  `).all(uploadId) as Array<{ chunk_index: number; message_id: number }>;
+  const messageRows = getChunkMessageRows(uploadId);
 
   return buildChunkSession(row, messageRows);
 }
@@ -68,15 +78,22 @@ export function getSession(uploadId: string): ChunkSession | null {
 export function upsertSession(session: ChunkSession): void {
   const database = getStateDb();
   const upsertSessionStatement = database.prepare(`
-    INSERT OR REPLACE INTO chunk_sessions (
+    INSERT INTO chunk_sessions (
       upload_id, filename, path, mime_type, original_size, total_chunks, status, created_at, updated_at
     ) VALUES (
       @uploadId, @filename, @path, @mimeType, @originalSize, @totalChunks, @status, @createdAt, @updatedAt
     )
+    ON CONFLICT(upload_id) DO UPDATE SET
+      filename = excluded.filename,
+      path = excluded.path,
+      mime_type = excluded.mime_type,
+      original_size = excluded.original_size,
+      total_chunks = excluded.total_chunks,
+      status = excluded.status,
+      updated_at = excluded.updated_at
   `);
-  const deleteMessagesStatement = database.prepare('DELETE FROM chunk_session_messages WHERE upload_id = ?');
   const insertMessageStatement = database.prepare(`
-    INSERT INTO chunk_session_messages (upload_id, chunk_index, message_id)
+    INSERT OR REPLACE INTO chunk_session_messages (upload_id, chunk_index, message_id)
     VALUES (?, ?, ?)
   `);
 
@@ -86,7 +103,6 @@ export function upsertSession(session: ChunkSession): void {
       ...nextSession,
       updatedAt,
     });
-    deleteMessagesStatement.run(nextSession.uploadId);
     for (const [chunkIndex, messageId] of Object.entries(nextSession.chunkMessageIds)) {
       insertMessageStatement.run(nextSession.uploadId, Number(chunkIndex), messageId);
     }
@@ -112,6 +128,15 @@ export function recordChunk(uploadId: string, chunkIndex: number, messageId: num
   return transaction(uploadId, chunkIndex, messageId);
 }
 
+export function updateSessionTotalChunks(uploadId: string, totalChunks: number): void {
+  const database = getStateDb();
+  database.prepare(`
+    UPDATE chunk_sessions
+    SET total_chunks = ?, updated_at = ?
+    WHERE upload_id = ?
+  `).run(totalChunks, Date.now(), uploadId);
+}
+
 export function markSessionCompleted(uploadId: string): void {
   const database = getStateDb();
   database.prepare(`
@@ -131,13 +156,64 @@ export function markSessionFailed(uploadId: string): void {
 }
 
 export function getCompletedChunkIds(session: ChunkSession): number[] | null {
+  const messageRows = getChunkMessageRows(session.uploadId);
+  const expectedTotalChunks = Math.max(session.totalChunks, getObservedTotalChunks(messageRows));
+  const chunkMessageIds: Record<number, number> = {};
+  for (const row of messageRows) {
+    chunkMessageIds[row.chunk_index] = row.message_id;
+  }
+
   const ids: number[] = [];
-  for (let i = 0; i < session.totalChunks; i++) {
-    const msgId = session.chunkMessageIds[i];
+  for (let i = 0; i < expectedTotalChunks; i++) {
+    const msgId = chunkMessageIds[i];
     if (msgId === undefined) return null;
     ids.push(msgId);
   }
   return ids;
+}
+
+export function getSessionExpectedTotalChunks(session: ChunkSession): number {
+  const messageRows = getChunkMessageRows(session.uploadId);
+  return Math.max(session.totalChunks, getObservedTotalChunks(messageRows));
+}
+
+export function isSessionCompatible(
+  session: ChunkSession,
+  expected: {
+    filename?: string;
+    path?: string;
+    originalSize?: number;
+    totalChunks?: number;
+  },
+): boolean {
+  if (expected.filename !== undefined && session.filename !== expected.filename) return false;
+  if (expected.path !== undefined && session.path !== expected.path) return false;
+  if (expected.originalSize !== undefined && session.originalSize !== expected.originalSize) return false;
+  if (expected.totalChunks !== undefined) {
+    const observedTotalChunks = getSessionExpectedTotalChunks(session);
+    if (observedTotalChunks !== expected.totalChunks) return false;
+  }
+  return true;
+}
+
+export function getAllSessionChunkIds(uploadId: string): number[] {
+  const rows = getChunkMessageRows(uploadId);
+  return rows.map(row => row.message_id);
+}
+
+export function findLatestCompletedSessionChunkIds(filename: string, path: string, originalSize: number): number[] | null {
+  const database = getStateDb();
+  const row = database.prepare(`
+    SELECT upload_id
+    FROM chunk_sessions
+    WHERE filename = ? AND path = ? AND original_size = ? AND status = 'completed'
+    ORDER BY updated_at DESC
+    LIMIT 1
+  `).get(filename, path, originalSize) as { upload_id: string } | undefined;
+
+  if (!row) return null;
+  const ids = getAllSessionChunkIds(row.upload_id);
+  return ids.length > 0 ? ids : null;
 }
 
 export function pruneOldSessions(): void {

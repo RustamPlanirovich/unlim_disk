@@ -59,8 +59,10 @@ export const getItemIds = (item: DriveItem) =>
 
 export const getItemStreamUrl = (item: DriveItem, download = false) => {
   const filename = encodeURIComponent(item.filename || 'download');
+  const downloadParam = download ? `&download=true&filename=${filename}` : '';
   if (item.isChunked && item.chunkIds?.length) {
-    return `/api/stream?ids=${item.chunkIds.join(',')}${download ? `&download=true&filename=${filename}` : ''}`;
+    // Use fileId instead of listing all chunk IDs in the URL — scales to 500+ chunks
+    return `/api/stream?fileId=${item.id}${downloadParam}`;
   }
-  return `/api/stream?id=${item.id}${download ? `&download=true&filename=${filename}` : ''}`;
+  return `/api/stream?id=${item.id}${downloadParam}`;
 };

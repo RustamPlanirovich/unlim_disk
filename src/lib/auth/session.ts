@@ -2,7 +2,22 @@ const SESSION_COOKIE = 'ud_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
 
 function getSecret(): string {
-  return process.env['APP_SESSION_SECRET'] || `${process.env['TELEGRAM_API_HASH'] || ''}:${process.env['TELEGRAM_SESSION'] || ''}`;
+  const explicitSecret = process.env['APP_SESSION_SECRET'];
+  if (explicitSecret) return explicitSecret;
+
+  const telegramApiHash = process.env['TELEGRAM_API_HASH'];
+  if (telegramApiHash) return `telegram-api-hash:${telegramApiHash}`;
+
+  return `telegram-session:${process.env['TELEGRAM_SESSION'] || ''}`;
+}
+
+function getLegacySecrets(): string[] {
+  const apiHash = process.env['TELEGRAM_API_HASH'] || '';
+  const telegramSession = process.env['TELEGRAM_SESSION'] || '';
+  const legacySecret = `${apiHash}:${telegramSession}`;
+  const currentSecret = getSecret();
+
+  return legacySecret && legacySecret !== currentSecret ? [legacySecret] : [];
 }
 
 function base64urlEncode(input: string): string {
@@ -13,16 +28,31 @@ function base64urlDecode(input: string): string {
   return Buffer.from(input, 'base64url').toString('utf-8');
 }
 
-async function hmac(input: string): Promise<string> {
+async function hmac(input: string, secret = getSecret()): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
-    new TextEncoder().encode(getSecret()),
+    new TextEncoder().encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign']
   );
   const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(input));
   return Buffer.from(sig).toString('base64url');
+}
+
+function signaturesMatch(expected: string, sig: string): boolean {
+  if (expected.length !== sig.length) return false;
+
+  const expectedBytes = new TextEncoder().encode(expected);
+  const sigBytes = new TextEncoder().encode(sig);
+  let diff = 0;
+  for (let i = 0; i < expectedBytes.length; i++) {
+    const expectedByte = expectedBytes[i];
+    const sigByte = sigBytes[i];
+    if (expectedByte === undefined || sigByte === undefined) return false;
+    diff |= expectedByte ^ sigByte;
+  }
+  return diff === 0;
 }
 
 export async function createAppSessionCookie(): Promise<string> {
@@ -36,19 +66,16 @@ export async function verifyAppSessionCookie(value?: string | null): Promise<boo
   const [encoded, sig] = value.split('.');
   if (!encoded || !sig) return false;
 
-  const expected = await hmac(encoded);
-  if (expected.length !== sig.length) return false;
-
-  const expectedBytes = new TextEncoder().encode(expected);
-  const sigBytes = new TextEncoder().encode(sig);
-  let diff = 0;
-  for (let i = 0; i < expectedBytes.length; i++) {
-    const expectedByte = expectedBytes[i];
-    const sigByte = sigBytes[i];
-    if (expectedByte === undefined || sigByte === undefined) return false;
-    diff |= expectedByte ^ sigByte;
+  const secrets = [getSecret(), ...getLegacySecrets()];
+  let validSignature = false;
+  for (const secret of secrets) {
+    const expected = await hmac(encoded, secret);
+    if (signaturesMatch(expected, sig)) {
+      validSignature = true;
+      break;
+    }
   }
-  if (diff !== 0) return false;
+  if (!validSignature) return false;
 
   try {
     const parsed = JSON.parse(base64urlDecode(encoded)) as { exp?: number };

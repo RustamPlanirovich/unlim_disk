@@ -18,6 +18,7 @@ import { useBackupStatus } from "@/hooks/useBackupStatus";
 import EpubViewer from "@/components/viewers/EpubViewer";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { useUpload } from "@/contexts/UploadContext";
+import { useDownload } from "@/contexts/DownloadContext";
 import { useNotification } from "@/contexts/NotificationContext";
 import {
   DriveItem, MoveContext, getItemIds, getItemStreamUrl, isBulkMoveContext,
@@ -50,6 +51,7 @@ export default function Dashboard() {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   const { enqueueFiles, setCurrentPath: setUploadCurrentPath, registerRefresh } = useUpload();
+  const { startDownload } = useDownload();
   const { pushNotice } = useNotification();
 
   // Modals
@@ -390,13 +392,7 @@ export default function Dashboard() {
 
   const handleDownload = (item: DriveItem) => {
     if (item.type === 'folder') return;
-    const filename = item.filename || item.name || 'download';
-    const link = document.createElement('a');
-    link.href = getItemStreamUrl(item, true);
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    startDownload(item, selectedGroupId || undefined);
   };
 
   const formatSize = (bytes: number) => {
@@ -857,7 +853,7 @@ export default function Dashboard() {
                   <div style={{ textAlign: 'center', color: '#888' }}>
                     <FileIcon size={64} style={{ marginBottom: '16px', opacity: 0.5 }} />
                     <p>Предпросмотр недоступен для этого типа файла.</p>
-                    <a href={getItemStreamUrl(viewerContext, true)} download={viewerContext.filename} style={{ color: '#3b82f6', textDecoration: 'none', marginTop: '8px', display: 'inline-block' }}>Скачать файл</a>
+                    <button onClick={() => handleDownload(viewerContext)} style={{ color: '#3b82f6', background: 'none', border: 'none', cursor: 'pointer', marginTop: '8px', display: 'inline-block' }}>Скачать файл</button>
                   </div>
                 )}
               </div>

@@ -3,8 +3,10 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { UploadProvider } from "@/contexts/UploadContext";
+import { DownloadProvider } from "@/contexts/DownloadContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
 import UploadPanelOverlay from "@/components/upload/UploadPanelOverlay";
+import DownloadPanelOverlay from "@/components/download/DownloadPanelOverlay";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -39,8 +41,11 @@ export default function RootLayout({
         <ThemeProvider>
           <NotificationProvider>
             <UploadProvider>
-              {children}
-              <UploadPanelOverlay />
+              <DownloadProvider>
+                {children}
+                <UploadPanelOverlay />
+                <DownloadPanelOverlay />
+              </DownloadProvider>
             </UploadProvider>
           </NotificationProvider>
         </ThemeProvider>

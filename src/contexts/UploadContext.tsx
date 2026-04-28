@@ -202,10 +202,26 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             // Check server for already-uploaded chunks (resume support)
             let uploadedChunkIndexes = new Set<number>();
             try {
-              const sessionRes = await fetch(`/api/upload/session?uploadId=${uploadId}`);
+              const sessionParams = new URLSearchParams({
+                uploadId,
+                filename: file.name,
+                path: targetPath,
+                originalSize: String(file.size),
+                totalChunks: String(totalChunks),
+              });
+              const sessionRes = await fetch(`/api/upload/session?${sessionParams.toString()}`);
               if (sessionRes.ok) {
                 const sessionData = await sessionRes.json();
-                if (sessionData.exists && sessionData.status !== 'completed') {
+                if (sessionData.exists && sessionData.compatible === false) {
+                  uploadId = crypto.randomUUID();
+                  sessionStorage.setItem(sessionKey, uploadId);
+                  setUploadPhase(id, {
+                    phase: 'checking-session',
+                    phaseLabel: 'Схема чанков изменилась, начинаем новую сессию...',
+                    totalChunks,
+                    lastProgressAt: Date.now(),
+                  });
+                } else if (sessionData.exists && sessionData.status !== 'completed') {
                   uploadedChunkIndexes = new Set<number>(sessionData.uploadedChunkIndexes ?? []);
                 }
               }
@@ -246,7 +262,6 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
               // Skip already-uploaded chunks
               if (uploadedChunkIndexes.has(chunkIndex)) {
-                previousChunksLoaded += chunkBlob.size;
                 setUploadPhase(id, {
                   phase: 'checking-session',
                   phaseLabel: `Продолжаем загрузку: часть ${chunkIndex + 1} уже есть`,
