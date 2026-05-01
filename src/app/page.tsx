@@ -95,6 +95,7 @@ export default function Dashboard() {
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
+  const [dragOverFolderId, setDragOverFolderId] = useState<number | null>(null);
 
   // Metadata form
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
@@ -156,7 +157,7 @@ export default function Dashboard() {
   }, [router, pushNotice]);
 
   // Selection
-  const { selectedIds, selectionMode, toggleSelection, selectAll, clearSelection, handleLongPressStart, handleLongPressCancel } = useFileSelection(items);
+  const { selectedIds, selectionMode, toggleSelection, handleItemClick, selectAll, clearSelection, handleLongPressStart, handleLongPressCancel } = useFileSelection(items);
 
   // Audio
   const audio = useAudioPlayer();
@@ -486,6 +487,23 @@ export default function Dashboard() {
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'move';
+    setDragOverFolderId(targetFolder.id);
+  };
+
+  const handleFolderDragEnter = (e: React.DragEvent, targetFolder: DriveItem) => {
+    if (targetFolder.type !== 'folder') return;
+    if (!e.dataTransfer.types.includes('application/x-unlimidrive-items')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverFolderId(targetFolder.id);
+  };
+
+  const handleFolderDragLeave = (e: React.DragEvent, targetFolder: DriveItem) => {
+    if (targetFolder.type !== 'folder') return;
+    if (!e.dataTransfer.types.includes('application/x-unlimidrive-items')) return;
+    const nextTarget = e.relatedTarget instanceof Node ? e.relatedTarget : null;
+    if (nextTarget && e.currentTarget.contains(nextTarget)) return;
+    setDragOverFolderId(current => current === targetFolder.id ? null : current);
   };
 
   const handleFolderDrop = async (e: React.DragEvent, targetFolder: DriveItem) => {
@@ -736,6 +754,7 @@ export default function Dashboard() {
                   key={item.id}
                   className={(viewMode === 'grid' ? styles['fileCard'] : styles['fileListRow']) + ` ${styles['animate-fade-in']}`}
                   onClick={(e) => {
+                    if (handleItemClick(item.id, e)) return;
                     if (selectionMode) { e.stopPropagation(); toggleSelection(item.id); }
                     else {
                       if (item.type === 'folder') navigateTo(item.name!);
@@ -747,11 +766,14 @@ export default function Dashboard() {
                   onTouchMove={handleLongPressCancel}
                   onTouchEnd={handleLongPressCancel}
                   onTouchCancel={handleLongPressCancel}
-                  draggable={selectedIds.has(item.id) || selectionMode}
+                  draggable={true}
                   onDragStart={(e) => handleDragStart(e, item)}
-                  onDragOver={(e) => item.type === 'folder' && handleFolderDragOver(e, item)}
-                  onDrop={(e) => item.type === 'folder' && handleFolderDrop(e, item)}
+                  onDragOver={(e) => handleFolderDragOver(e, item)}
+                  onDragEnter={(e) => handleFolderDragEnter(e, item)}
+                  onDragLeave={(e) => handleFolderDragLeave(e, item)}
+                  onDrop={(e) => { setDragOverFolderId(null); if (item.type === 'folder') handleFolderDrop(e, item); }}
                   data-selected={selectedIds.has(item.id)}
+                  data-drag-over={dragOverFolderId === item.id || undefined}
                   style={item.type === 'folder' ? { cursor: 'pointer' } : { cursor: selectionMode ? 'pointer' : 'zoom-in' }}
                 >
                   {selectionMode && (

@@ -13,11 +13,20 @@ interface UseDriveDragDropOptions {
   itemsRef: React.MutableRefObject<DriveItem[]>;
 }
 
+const INTERNAL_MOVE_DRAG_TYPE = 'application/x-unlimidrive-items';
+
+function isExternalFileDrag(dataTransfer: DataTransfer | null): boolean {
+  if (!dataTransfer) return false;
+  const types = Array.from(dataTransfer.types);
+  return types.includes('Files') && !types.includes(INTERNAL_MOVE_DRAG_TYPE);
+}
+
 export function useDriveDragDrop({ onFiles, itemsRef }: UseDriveDragDropOptions) {
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
 
   const handleDragEnter = useCallback((e: DragEvent) => {
+    if (!isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     dragCounterRef.current++;
     if (dragCounterRef.current === 1 && e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
@@ -26,10 +35,12 @@ export function useDriveDragDrop({ onFiles, itemsRef }: UseDriveDragDropOptions)
   }, []);
 
   const handleDragOver = useCallback((e: DragEvent) => {
+    if (!isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
   }, []);
 
   const handleDragLeave = useCallback((e: DragEvent) => {
+    if (!isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     dragCounterRef.current--;
     if (dragCounterRef.current <= 0) {
@@ -39,6 +50,11 @@ export function useDriveDragDrop({ onFiles, itemsRef }: UseDriveDragDropOptions)
   }, []);
 
   const handleDrop = useCallback(async (e: DragEvent) => {
+    if (!isExternalFileDrag(e.dataTransfer)) {
+      setIsDragging(false);
+      dragCounterRef.current = 0;
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);

@@ -5806,3 +5806,33 @@
 {"ts":"2026-05-01T14:49:20.910Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
 {"ts":"2026-05-01T14:49:20.970Z","level":"info","module":"UploadWorker","message":"Stopped"}
 {"ts":"2026-05-01T14:49:24.061Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-01T14:57:34.502Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-01T14:57:34.503Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-01T14:57:51.042Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-01T14:57:51.046Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-01T14:57:51.512Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-01T14:57:51.513Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-01T14:57:51.580Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-05-01T14:57:54.750Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-01T15:01:47.394Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-01T15:01:47.396Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-01T15:01:50.208Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-01T15:01:50.937Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-01T15:01:50.938Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-01T15:02:08.218Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-01T15:02:08.293Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-01T15:02:08.625Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-01T15:02:08.862Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-01T15:02:08.865Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-01T15:02:09.258Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-05-01T15:02:20.378Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-01T15:07:38.065Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-01T15:07:38.066Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-01T15:07:52.107Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-01T15:07:52.144Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-01T15:07:52.366Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-01T15:07:52.374Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-01T15:07:52.612Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-01T15:07:52.613Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-01T15:07:52.641Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-05-01T15:07:58.255Z","level":"info","module":"UploadWorker","message":"Started"}
