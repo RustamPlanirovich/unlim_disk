@@ -16,13 +16,15 @@ function formatDate(ts: number): string {
   return new Date(ts * 1000).toLocaleDateString();
 }
 
-function streamUrl(item: Extract<DiskIndexItem, { type: "file" }>, token: string): string {
-  const filename = encodeURIComponent(item.filename || "file");
-  const encodedToken = encodeURIComponent(token);
-  if (item.isChunked && item.chunkIds?.length) {
-    return `/api/stream?ids=${item.chunkIds.join(",")}&download=true&filename=${filename}&token=${encodedToken}`;
-  }
-  return `/api/stream?id=${item.id}&download=true&filename=${filename}&token=${encodedToken}`;
+function streamUrl(item: Extract<DiskIndexItem, { type: "file" }>, token: string, groupId: string): string {
+  const params = new URLSearchParams({
+    fileId: String(item.id),
+    download: "true",
+    filename: item.filename || "file",
+    token,
+    groupId,
+  });
+  return `/api/stream?${params.toString()}`;
 }
 
 function escHtml(s: string): string {
@@ -96,7 +98,7 @@ export async function GET(
         <td>${escHtml(f.filename)}</td>
         <td>${formatSize(f.size)}</td>
         <td>${formatDate(f.date)}</td>
-        <td><a href="${streamUrl(f, token)}" class="dl">↓ Скачать</a></td>
+        <td><a href="${streamUrl(f, token, shareToken.groupId)}" class="dl">↓ Скачать</a></td>
       </tr>`),
   ].join("");
 

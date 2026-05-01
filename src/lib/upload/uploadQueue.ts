@@ -354,6 +354,11 @@ class UploadQueue {
     return result.changes > 0;
   }
 
+  removeByUploadId(uploadId: string): number {
+    const result = this.database.prepare('DELETE FROM upload_queue WHERE upload_id = ?').run(uploadId);
+    return result.changes;
+  }
+
   clearAll(): void {
     this.database.prepare('DELETE FROM upload_queue').run();
     logger.info('Cleared all items');

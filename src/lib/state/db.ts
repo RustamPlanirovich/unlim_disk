@@ -37,6 +37,12 @@ function readJsonFile<T>(filePath: string): T | null {
   }
 }
 
+function addColumnIfMissing(database: Database.Database, tableName: string, columnName: string, columnDefinition: string): void {
+  const columns = database.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+  if (columns.some(column => column.name === columnName)) return;
+  database.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDefinition}`);
+}
+
 function initDb(database: Database.Database): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -60,7 +66,9 @@ function initDb(database: Database.Database): void {
 
     CREATE TABLE IF NOT EXISTS share_tokens (
       token TEXT PRIMARY KEY,
+      target_type TEXT NOT NULL DEFAULT 'folder',
       folder_path TEXT NOT NULL,
+      file_id INTEGER,
       group_id TEXT NOT NULL,
       expires_at INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
@@ -75,6 +83,7 @@ function initDb(database: Database.Database): void {
       mime_type TEXT NOT NULL,
       original_size INTEGER NOT NULL,
       total_chunks INTEGER NOT NULL,
+      chunk_size INTEGER,
       status TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
@@ -140,6 +149,10 @@ function initDb(database: Database.Database): void {
       updated_at INTEGER NOT NULL
     );
   `);
+
+  addColumnIfMissing(database, 'share_tokens', 'target_type', "TEXT NOT NULL DEFAULT 'folder'");
+  addColumnIfMissing(database, 'share_tokens', 'file_id', 'INTEGER');
+  addColumnIfMissing(database, 'chunk_sessions', 'chunk_size', 'INTEGER');
 }
 
 function hasMigration(database: Database.Database, name: string): boolean {
@@ -229,13 +242,17 @@ function importShareTokens(database: Database.Database): void {
   if (!tokens?.length) return;
 
   const insert = database.prepare(`
-    INSERT OR REPLACE INTO share_tokens (token, folder_path, group_id, expires_at, created_at, revoked_at)
-    VALUES (@token, @folderPath, @groupId, @expiresAt, @createdAt, NULL)
+    INSERT OR REPLACE INTO share_tokens (token, target_type, folder_path, file_id, group_id, expires_at, created_at, revoked_at)
+    VALUES (@token, @targetType, @folderPath, @fileId, @groupId, @expiresAt, @createdAt, NULL)
   `);
 
   const transaction = database.transaction(() => {
     for (const token of tokens) {
-      insert.run(token);
+      insert.run({
+        ...token,
+        targetType: token.targetType ?? 'folder',
+        fileId: token.fileId ?? null,
+      });
     }
     markMigration(database, SHARE_TOKENS_MIGRATION);
   });
@@ -257,9 +274,9 @@ function importChunkSessions(database: Database.Database): void {
 
   const insertSession = database.prepare(`
     INSERT OR REPLACE INTO chunk_sessions (
-      upload_id, filename, path, mime_type, original_size, total_chunks, status, created_at, updated_at
+      upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, status, created_at, updated_at
     ) VALUES (
-      @uploadId, @filename, @path, @mimeType, @originalSize, @totalChunks, @status, @createdAt, @updatedAt
+      @uploadId, @filename, @path, @mimeType, @originalSize, @totalChunks, @chunkSize, @status, @createdAt, @updatedAt
     )
   `);
   const insertMessage = database.prepare(`
@@ -269,7 +286,10 @@ function importChunkSessions(database: Database.Database): void {
 
   const transaction = database.transaction(() => {
     for (const session of Object.values(sessions)) {
-      insertSession.run(session);
+      insertSession.run({
+        ...session,
+        chunkSize: session.chunkSize ?? null,
+      });
       for (const [chunkIndex, messageId] of Object.entries(session.chunkMessageIds)) {
         insertMessage.run(session.uploadId, Number(chunkIndex), messageId);
       }

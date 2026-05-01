@@ -21,6 +21,10 @@ interface RateLimiterState {
   backoffUntil: number; // timestamp when backoff ends
 }
 
+interface WaitForTokenOptions {
+  maxCost?: number;
+}
+
 const DATA_DIR = path.join(process.cwd(), 'data');
 const STATE_FILE = path.join(DATA_DIR, 'rate-limiter-state.json');
 
@@ -98,16 +102,21 @@ class RateLimiter {
    * Calculate token cost based on file size
    * Larger files consume more tokens to prevent API overload
    */
-  private calculateCost(fileSizeMB: number): number {
-    return 1 + Math.floor(fileSizeMB / 10);
+  private calculateCost(fileSizeMB: number, options: WaitForTokenOptions = {}): number {
+    const baseCost = 1 + Math.floor(fileSizeMB / 10);
+    const maxCost = options.maxCost;
+    if (maxCost !== undefined && Number.isFinite(maxCost) && maxCost > 0) {
+      return Math.max(1, Math.min(baseCost, Math.floor(maxCost)));
+    }
+    return baseCost;
   }
 
   /**
    * Wait for available tokens before proceeding
    * Returns immediately if tokens are available, otherwise waits
    */
-  async waitForToken(fileSizeMB: number): Promise<void> {
-    const cost = this.calculateCost(fileSizeMB);
+  async waitForToken(fileSizeMB: number, options: WaitForTokenOptions = {}): Promise<void> {
+    const cost = this.calculateCost(fileSizeMB, options);
 
     while (true) {
       this.refillTokens();

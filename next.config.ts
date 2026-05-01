@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   experimental: {
-    middlewareClientMaxBodySize: '450mb',
+    proxyClientMaxBodySize: '450mb',
   },
 
   async headers() {

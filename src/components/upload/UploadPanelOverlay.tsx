@@ -40,6 +40,7 @@ export default function UploadPanelOverlay() {
     uploadPanelHidden,
     uploadPanelMinimized,
     setUploadPanelMinimized,
+    cancelUpload,
     closeUploadPanel,
     clearCompletedUploads,
   } = useUpload();
@@ -52,13 +53,14 @@ export default function UploadPanelOverlay() {
     uploading: uploadQueue.filter(it => it.status === 'uploading').length,
     completed: uploadQueue.filter(it => it.status === 'completed').length,
     failed: uploadQueue.filter(it => it.status === 'failed').length,
+    canceled: uploadQueue.filter(it => it.status === 'canceled').length,
   };
 
   const overallProgressPercent = uploadQueue.length === 0
     ? 0
     : Math.round(
         uploadQueue.reduce((sum, it) => {
-          if (it.status === 'completed' || it.status === 'failed') return sum + 100;
+          if (it.status === 'completed' || it.status === 'failed' || it.status === 'canceled') return sum + 100;
           return sum + (it.progressPercent || 0);
         }, 0) / uploadQueue.length
       );
@@ -141,6 +143,9 @@ export default function UploadPanelOverlay() {
           <span>Ожидает: {uploadStats.pending}</span>
           <span>Загружается: {uploadStats.uploading}</span>
           <span>Готово: {uploadStats.completed}</span>
+          {uploadStats.canceled > 0 && (
+            <span>Отменено: {uploadStats.canceled}</span>
+          )}
           {uploadStats.failed > 0 && (
             <span className={styles['uploadPanelFailed']}>Ошибок: {uploadStats.failed}</span>
           )}
@@ -177,6 +182,7 @@ export default function UploadPanelOverlay() {
         {uploadQueue.map(item => {
           const lastActivity = formatLastActivity(item.lastProgressAt);
           const isStageWarning = item.phase === 'retrying-chunk' || (item.status === 'uploading' && !!lastActivity && Date.now() - (item.lastProgressAt ?? 0) > 15000);
+          const canCancel = item.status === 'pending' || item.status === 'uploading';
 
           return (
             <div key={item.id} className={styles['uploadPanelItem']} data-status={item.status}>
@@ -185,6 +191,7 @@ export default function UploadPanelOverlay() {
                 {item.status === 'uploading' && <Loader2 size={16} className={styles['uploadIndicatorSpin']} />}
                 {item.status === 'completed' && <CheckCircle2 size={16} />}
                 {item.status === 'failed' && <XCircle size={16} />}
+                {item.status === 'canceled' && <XCircle size={16} />}
               </div>
               <div className={styles['uploadPanelItemInfo']}>
                 <div className={styles['uploadPanelItemName']}>{item.file.name}</div>
@@ -218,12 +225,22 @@ export default function UploadPanelOverlay() {
                   </div>
                 )}
               </div>
+              {canCancel && (
+                <button
+                  className={styles['uploadPanelItemActionBtn']}
+                  onClick={() => cancelUpload(item.id)}
+                  title="Отменить загрузку"
+                  aria-label={`Отменить загрузку ${item.file.name}`}
+                >
+                  <X size={14} />
+                </button>
+              )}
             </div>
           );
         })}
       </div>
 
-      {!hasActiveUploads && uploadStats.completed + uploadStats.failed > 0 && (
+      {!hasActiveUploads && uploadStats.completed + uploadStats.failed + uploadStats.canceled > 0 && (
         <div className={styles['uploadPanelFooter']}>
           <button className={styles['uploadPanelFooterBtn']} onClick={clearCompletedUploads}>
             Очистить завершённые

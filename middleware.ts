@@ -5,7 +5,7 @@ import { WEBDAV_SECRET, WEBDAV_SECRET_HEADER } from '@/lib/webdav/config';
 const PROTECTED_PATHS = ['/', '/books', '/backup'];
 const AUTH_EXEMPT_PATHS = ['/setup'];
 const AUTH_EXEMPT_API_PATHS = ['/api/auth'];
-const PUBLIC_API_PREFIXES = ['/api/share/folder/', '/api/share/text/', '/api/stream'];
+const PUBLIC_API_PREFIXES = ['/api/share/folder/', '/api/share/file/', '/api/share/text/', '/api/stream'];
 
 function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`));

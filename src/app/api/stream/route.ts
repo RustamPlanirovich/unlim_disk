@@ -8,6 +8,7 @@ import { loadDiskIndex } from "@/lib/diskIndex/storage";
 import { getItemById } from "@/lib/diskIndex/db";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { validateShareToken } from "@/lib/shareTokens/storage";
+import type { ShareToken } from "@/lib/shareTokens/storage";
 import { findLatestCompletedSessionChunkIds } from "@/lib/upload/chunkSessions";
 import { cookies } from "next/headers";
 
@@ -44,11 +45,28 @@ function getRequestedIds(id: string | null, idsParam: string | null): number[] {
 function getSharedFile(items: DiskIndexItem[], targetIds: number[]) {
   return items.find((item): item is Extract<DiskIndexItem, { type: 'file' }> => {
     if (item.type !== 'file') return false;
-    if (item.isChunked && item.chunkIds?.length) {
-      return item.chunkIds.length === targetIds.length && item.chunkIds.every((chunkId, index) => chunkId === targetIds[index]);
-    }
-    return targetIds.length === 1 && item.id === targetIds[0];
+    return fileMatchesTargetIds(item, targetIds);
   });
+}
+
+function fileMatchesTargetIds(item: Extract<DiskIndexItem, { type: 'file' }>, targetIds: number[]) {
+  if (item.isChunked && item.chunkIds?.length) {
+    if (targetIds.length === 1 && targetIds[0] === item.id) return true;
+    return item.chunkIds.length === targetIds.length && item.chunkIds.every((chunkId, index) => chunkId === targetIds[index]);
+  }
+  return targetIds.length === 1 && item.id === targetIds[0];
+}
+
+async function shareTokenAllowsTargets(shareToken: ShareToken, targetIds: number[]): Promise<boolean> {
+  if (shareToken.targetType === 'file') {
+    if (typeof shareToken.fileId !== 'number') return false;
+    const item = getItemById(shareToken.groupId, shareToken.fileId);
+    return Boolean(item && item.type === 'file' && fileMatchesTargetIds(item, targetIds));
+  }
+
+  const index = await loadDiskIndex(shareToken.groupId);
+  const items = index.items[shareToken.folderPath] ?? [];
+  return Boolean(getSharedFile(items, targetIds));
 }
 
 function getMessageSize(message: any): number {
@@ -160,9 +178,7 @@ async function authorizeStreamAccess(req: NextRequest, groupId: string, targetId
     return false;
   }
 
-  const index = await loadDiskIndex(shareToken.groupId);
-  const items = index.items[shareToken.folderPath] ?? [];
-  return Boolean(getSharedFile(items, targetIds));
+  return shareTokenAllowsTargets(shareToken, targetIds);
 }
 
 export async function OPTIONS() {

@@ -83,7 +83,7 @@ export default function Dashboard() {
   const backupStatus = useBackupStatus(5000);
   const backupRunning = backupStatus.status === 'running';
 
-  // Share folder modal
+  // Share modal
   const [shareFolderContext, setShareFolderContext] = useState<DriveItem | null>(null);
   const [shareFolderTtl, setShareFolderTtl] = useState('1d');
   const [shareFolderUrl, setShareFolderUrl] = useState<string | null>(null);
@@ -212,16 +212,53 @@ export default function Dashboard() {
     setUploadCurrentPath(currentPath);
   }, [currentPath, setUploadCurrentPath]);
 
+  const searchQueryRef = useRef(searchQuery);
+  useEffect(() => { searchQueryRef.current = searchQuery; }, [searchQuery]);
+
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
 
+  const appendUploadedItem = useCallback((item: DriveItem) => {
+    const activeSearch = searchQueryRef.current.trim();
+    if (activeSearch) {
+      const matchesSearch = item.type === 'folder'
+        ? matchesDiskIndexSearch({ type: 'folder', name: item.name || '' }, activeSearch)
+        : matchesDiskIndexSearch({
+          type: 'file',
+          ...(item.filename !== undefined ? { filename: item.filename } : {}),
+          ...(item.description !== undefined ? { description: item.description } : {}),
+          ...(item.author !== undefined ? { author: item.author } : {}),
+          ...(item.year !== undefined ? { year: item.year } : {}),
+          ...(item.size !== undefined ? { size: item.size } : {}),
+        }, activeSearch);
+      if (!matchesSearch) return;
+    }
+
+    const alreadyVisible = itemsRef.current.some(existing => existing.id === item.id);
+    setItems(prev => (
+      alreadyVisible
+        ? prev.map(existing => existing.id === item.id ? item : existing)
+        : [...prev, item]
+    ));
+    if (!alreadyVisible) {
+      setTotalCount(prev => prev + 1);
+      setTotalSize(prev => prev + (item.size || 0));
+    }
+    setLoading(false);
+    clearSelection();
+  }, [clearSelection]);
+
   useEffect(() => {
-    return registerRefresh((path) => {
+    return registerRefresh((path, item) => {
       if (path === currentPathRef.current) {
-        fetchItems(currentPathRef.current, '', true);
+        if (item) {
+          appendUploadedItem(item);
+        } else {
+          fetchItems(currentPathRef.current, searchQueryRef.current, true);
+        }
       }
     });
-  }, [registerRefresh, fetchItems]);
+  }, [registerRefresh, fetchItems, appendUploadedItem]);
 
   // Drag-drop
   const onDroppedFiles = useCallback((files: File[]) => {
@@ -517,16 +554,22 @@ export default function Dashboard() {
     setShareFolderUrl(null);
     setShareFolderError(null);
     try {
-      const folderPath = shareFolderContext.path === '/' ? `/${shareFolderContext.name}` : `${shareFolderContext.path}/${shareFolderContext.name}`;
-      const res = await fetch('/api/share/folder', {
+      const isFile = shareFolderContext.type === 'file';
+      const folderPath = isFile
+        ? shareFolderContext.path
+        : (shareFolderContext.path === '/' ? `/${shareFolderContext.name}` : `${shareFolderContext.path}/${shareFolderContext.name}`);
+      const res = await fetch(isFile ? '/api/share/file' : '/api/share/folder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ folderPath, groupId: selectedGroupId, ttl: shareFolderTtl }),
+        body: JSON.stringify(isFile
+          ? { fileId: shareFolderContext.id, groupId: selectedGroupId, ttl: shareFolderTtl }
+          : { folderPath, groupId: selectedGroupId, ttl: shareFolderTtl }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Ошибка');
-      const segments = folderPath.replace(/^\//, '');
-      const url = `${window.location.origin}/api/share/folder/${segments}?token=${data.token}`;
+      const url = isFile
+        ? `${window.location.origin}/api/share/file/${shareFolderContext.id}?token=${encodeURIComponent(data.token)}`
+        : `${window.location.origin}/api/share/folder/${folderPath.replace(/^\//, '').split('/').map(encodeURIComponent).join('/')}?token=${encodeURIComponent(data.token)}`;
       setShareFolderUrl(url);
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Ошибка генерации ссылки';
@@ -542,7 +585,7 @@ export default function Dashboard() {
     navigator.clipboard.writeText(shareFolderUrl)
       .then(() => {
         setShareFolderCopied(true);
-        pushNotice('Публичная папка скопирована', 'success');
+        pushNotice(shareFolderContext?.type === 'file' ? 'Публичный файл скопирован' : 'Публичная папка скопирована', 'success');
         setTimeout(() => setShareFolderCopied(false), 2000);
       })
       .catch(() => {
@@ -716,9 +759,7 @@ export default function Dashboard() {
                       {item.type === 'file' && (
                         <button className={styles['actionBtn']} onClick={() => handleDownload(item)} title="Скачать"><Download size={16} /></button>
                       )}
-                      {item.type === 'folder' && (
-                        <button className={styles['actionBtn']} onClick={() => openShareFolderModal(item)} title="Поделиться папкой"><Share2 size={16} /></button>
-                      )}
+                      <button className={styles['actionBtn']} onClick={() => openShareFolderModal(item)} title={item.type === 'file' ? 'Поделиться файлом' : 'Поделиться папкой'}><Share2 size={16} /></button>
                       <button
                         className={styles['actionBtn']}
                         onClick={() => toggleFavorite(item)}

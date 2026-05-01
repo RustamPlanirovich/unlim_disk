@@ -1,7 +1,6 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { once } from 'events';
 import bigInt from 'big-integer';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { getActiveGroupId } from '@/lib/groups/storage';
@@ -41,16 +40,28 @@ type InternalDownloadJob = ServerDownloadSnapshot & {
   targetIds: number[];
   abortController: AbortController;
   tempPath?: string | undefined;
-  resumePaused?: (() => void) | undefined;
+  resumePaused?: Array<() => void> | undefined;
+  completedChunks: number;
+  downloadBackoffUntil?: number | undefined;
 };
 
 const logger = createLogger('DownloadJobs');
-const DOWNLOAD_REQUEST_SIZE = 1024 * 1024;
+// GramJS clamps upload.getFile requests to 512 KB, so larger values only make
+// progress math wrong. Extra throughput comes from bounded segment parallelism.
+const DOWNLOAD_REQUEST_SIZE = 512 * 1024;
+const DEFAULT_DOWNLOAD_CONCURRENCY = 3;
+const MAX_DOWNLOAD_CONCURRENCY = 6;
 const SEGMENT_MAX_RETRIES = 6;
 const RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000, 60000];
 const DONE_JOB_TTL_MS = 60 * 60 * 1000;
 
 const jobs = new Map<string, InternalDownloadJob>();
+
+interface DownloadSegment {
+  message: any;
+  start: number;
+  size: number;
+}
 
 function now(): number {
   return Date.now();
@@ -80,16 +91,16 @@ function sanitizeDownloadFilename(filename: string): string {
 }
 
 function getDownloadsDir(): string {
-  return path.join(os.homedir(), 'Downloads');
+  return path.join(/* turbopackIgnore: true */ os.homedir(), 'Downloads');
 }
 
 function uniqueDestinationPath(downloadDir: string, filename: string): string {
   const ext = path.extname(filename);
   const base = ext ? filename.slice(0, -ext.length) : filename;
-  let candidate = path.join(downloadDir, filename);
+  let candidate = path.join(/* turbopackIgnore: true */ downloadDir, filename);
 
-  for (let i = 1; fs.existsSync(candidate); i++) {
-    candidate = path.join(downloadDir, `${base} (${i})${ext}`);
+  for (let i = 1; fs.existsSync(/* turbopackIgnore: true */ candidate); i++) {
+    candidate = path.join(/* turbopackIgnore: true */ downloadDir, `${base} (${i})${ext}`);
   }
 
   return candidate;
@@ -121,6 +132,13 @@ function updateJob(job: InternalDownloadJob, patch: Partial<ServerDownloadSnapsh
   Object.assign(job, patch, { updatedAt: now() });
 }
 
+function getDownloadConcurrency(): number {
+  const rawValue = process.env['TELEGRAM_DOWNLOAD_CONCURRENCY'] || process.env['DOWNLOAD_CONCURRENCY'];
+  const parsed = rawValue ? Number(rawValue) : DEFAULT_DOWNLOAD_CONCURRENCY;
+  if (!Number.isFinite(parsed)) return DEFAULT_DOWNLOAD_CONCURRENCY;
+  return Math.max(1, Math.min(MAX_DOWNLOAD_CONCURRENCY, Math.floor(parsed)));
+}
+
 function cleanupOldJobs(): void {
   const cutoff = now() - DONE_JOB_TTL_MS;
   for (const [id, job] of jobs) {
@@ -140,26 +158,58 @@ function throwIfCancelled(job: InternalDownloadJob): void {
   throw error;
 }
 
+function resolvePausedWaiters(job: InternalDownloadJob): void {
+  const waiters = job.resumePaused;
+  job.resumePaused = undefined;
+  waiters?.forEach(resolve => resolve());
+}
+
 async function waitIfPaused(job: InternalDownloadJob): Promise<void> {
   while (job.status === 'paused') {
     throwIfCancelled(job);
     await new Promise<void>(resolve => {
-      job.resumePaused = resolve;
+      if (!job.resumePaused) job.resumePaused = [];
+      job.resumePaused.push(resolve);
     });
   }
-  job.resumePaused = undefined;
   throwIfCancelled(job);
 }
 
-async function writeBuffer(stream: fs.WriteStream, buffer: Buffer): Promise<void> {
-  if (stream.write(buffer)) return;
-  await once(stream, 'drain');
+async function sleepWithControls(job: InternalDownloadJob, delayMs: number): Promise<void> {
+  const deadline = now() + delayMs;
+  while (now() < deadline) {
+    await waitIfPaused(job);
+    throwIfCancelled(job);
+    await new Promise(resolve => setTimeout(resolve, Math.min(1000, Math.max(deadline - now(), 0))));
+  }
 }
 
-async function closeWriteStream(stream: fs.WriteStream): Promise<void> {
-  if (stream.closed) return;
-  stream.end();
-  await once(stream, 'close');
+async function waitForDownloadBackoff(job: InternalDownloadJob): Promise<void> {
+  while (job.downloadBackoffUntil && job.downloadBackoffUntil > now()) {
+    const remainingMs = job.downloadBackoffUntil - now();
+    updateJob(job, {
+      status: 'downloading',
+      phaseLabel: `Telegram просит подождать ${Math.ceil(remainingMs / 1000)}с`,
+    });
+    await sleepWithControls(job, Math.min(remainingMs, 1000));
+  }
+}
+
+function getFloodWaitMs(error: unknown): number | null {
+  const err = error as { seconds?: unknown; errorMessage?: unknown; message?: unknown } | null;
+  const seconds = Number(err?.seconds);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return seconds * 1000;
+  }
+
+  const text = `${String(err?.errorMessage ?? '')} ${String(err?.message ?? '')}`;
+  const match = /FLOOD(?:_PREMIUM)?_WAIT_?(\d+)?/i.exec(text);
+  if (!match) return null;
+
+  const matchedSeconds = Number(match[1]);
+  return Number.isFinite(matchedSeconds) && matchedSeconds > 0
+    ? matchedSeconds * 1000
+    : 60_000;
 }
 
 async function fetchOrderedMessages(groupId: string, targetIds: number[]): Promise<any[]> {
@@ -181,89 +231,128 @@ async function fetchOrderedMessages(groupId: string, targetIds: number[]): Promi
   return targetIds.map(targetId => messageMap.get(targetId)).filter(Boolean);
 }
 
-function getUsableMessages(messages: any[], totalSize: number): any[] {
-  if (totalSize <= 0) return messages;
-
-  const usable: any[] = [];
+function buildDownloadSegments(messages: any[], totalSize: number): DownloadSegment[] {
+  const segments: DownloadSegment[] = [];
   let cursor = 0;
+
   for (const message of messages) {
-    if (cursor >= totalSize) break;
+    if (totalSize > 0 && cursor >= totalSize) break;
     const size = getMessageSize(message);
     if (size <= 0) continue;
-    usable.push(message);
+    segments.push({ message, start: cursor, size });
     cursor += size;
   }
-  return usable;
+
+  return segments;
 }
 
 async function downloadSegment(
   job: InternalDownloadJob,
-  stream: fs.WriteStream,
-  message: any,
+  fileHandle: fs.promises.FileHandle,
+  segment: DownloadSegment,
   segmentIndex: number,
   segmentCount: number,
+  concurrency: number,
 ): Promise<void> {
-  const segmentSize = getMessageSize(message);
-  const remainingTotal = job.totalSize > 0 ? job.totalSize - job.downloadedBytes : segmentSize;
-  const bytesToRead = Math.min(segmentSize, remainingTotal);
+  const segmentSize = segment.size;
+  const remainingTotal = job.totalSize > 0 ? job.totalSize - segment.start : segmentSize;
+  const bytesToRead = Math.min(segmentSize, Math.max(remainingTotal, 0));
   let sentFromSegment = 0;
+  let nextRetryDelayMs = 0;
+
+  if (bytesToRead <= 0) return;
 
   updateJob(job, {
     status: 'downloading',
-    currentChunk: segmentIndex + 1,
+    currentChunk: Math.max(job.completedChunks, 1),
     totalChunks: segmentCount,
-    phaseLabel: `Скачиваем чанк ${segmentIndex + 1} из ${segmentCount}`,
+    phaseLabel: concurrency > 1
+      ? `Скачиваем до ${concurrency} чанков параллельно`
+      : `Скачиваем чанк ${segmentIndex + 1} из ${segmentCount}`,
   });
 
   for (let attempt = 0; attempt < SEGMENT_MAX_RETRIES; attempt++) {
     await waitIfPaused(job);
-    if (attempt > 0) {
-      const delay = RETRY_DELAYS_MS[attempt - 1] ?? 60000;
+    await waitForDownloadBackoff(job);
+
+    if (nextRetryDelayMs > 0) {
       updateJob(job, {
-        phaseLabel: `Повтор чанка ${segmentIndex + 1} через ${Math.ceil(delay / 1000)}с`,
+        phaseLabel: `Повтор чанка ${segmentIndex + 1} через ${Math.ceil(nextRetryDelayMs / 1000)}с`,
       });
-      await new Promise(resolve => setTimeout(resolve, delay));
+      await sleepWithControls(job, nextRetryDelayMs);
       await waitIfPaused(job);
+      await waitForDownloadBackoff(job);
       updateJob(job, {
-        phaseLabel: `Скачиваем чанк ${segmentIndex + 1} из ${segmentCount}`,
+        phaseLabel: concurrency > 1
+          ? `Скачиваем до ${concurrency} чанков параллельно`
+          : `Скачиваем чанк ${segmentIndex + 1} из ${segmentCount}`,
       });
+      nextRetryDelayMs = 0;
     }
 
     try {
       const client = await getTelegramClient();
       for await (const chunk of client.iterDownload({
-        file: message.media,
+        file: segment.message.media,
         offset: bigInt(sentFromSegment),
         requestSize: DOWNLOAD_REQUEST_SIZE,
         limit: Math.ceil((bytesToRead - sentFromSegment) / DOWNLOAD_REQUEST_SIZE),
         fileSize: bigInt(segmentSize),
       })) {
         await waitIfPaused(job);
+        await waitForDownloadBackoff(job);
 
         const remainingInSegment = bytesToRead - sentFromSegment;
-        const remainingInFile = job.totalSize > 0 ? job.totalSize - job.downloadedBytes : remainingInSegment;
-        if (remainingInSegment <= 0 || remainingInFile <= 0) break;
+        if (remainingInSegment <= 0) break;
 
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        const writeLength = Math.min(buffer.byteLength, remainingInSegment, remainingInFile);
+        const writeLength = Math.min(buffer.byteLength, remainingInSegment);
         if (writeLength <= 0) break;
 
-        await writeBuffer(stream, buffer.subarray(0, writeLength));
+        await fileHandle.write(buffer, 0, writeLength, segment.start + sentFromSegment);
         sentFromSegment += writeLength;
 
         const elapsedSec = Math.max((now() - job.startedAt) / 1000, 0.001);
+        const nextDownloadedBytes = job.totalSize > 0
+          ? Math.min(job.totalSize, job.downloadedBytes + writeLength)
+          : job.downloadedBytes + writeLength;
         updateJob(job, {
-          downloadedBytes: job.downloadedBytes + writeLength,
-          speedBps: (job.downloadedBytes + writeLength) / elapsedSec,
-          phaseLabel: `Скачиваем чанк ${segmentIndex + 1} из ${segmentCount}`,
+          downloadedBytes: nextDownloadedBytes,
+          speedBps: nextDownloadedBytes / elapsedSec,
+          phaseLabel: concurrency > 1
+            ? `Скачиваем до ${concurrency} чанков параллельно`
+            : `Скачиваем чанк ${segmentIndex + 1} из ${segmentCount}`,
         });
 
         if (sentFromSegment >= bytesToRead) break;
       }
 
-      if (sentFromSegment >= bytesToRead) return;
+      if (sentFromSegment >= bytesToRead) {
+        job.completedChunks += 1;
+        updateJob(job, {
+          currentChunk: Math.min(job.completedChunks, segmentCount),
+          phaseLabel: concurrency > 1
+            ? `Готово чанков: ${job.completedChunks} из ${segmentCount}`
+            : `Скачиваем чанк ${Math.min(segmentIndex + 2, segmentCount)} из ${segmentCount}`,
+        });
+        return;
+      }
       throw new Error(`Segment ${segmentIndex + 1} ended early`);
     } catch (error) {
+      const floodWaitMs = getFloodWaitMs(error);
+      if (floodWaitMs) {
+        job.downloadBackoffUntil = Math.max(job.downloadBackoffUntil ?? 0, now() + floodWaitMs);
+        nextRetryDelayMs = 0;
+        logger.warn('Telegram flood wait during download', {
+          jobId: job.id,
+          segmentIndex,
+          attempt: attempt + 1,
+          waitSeconds: Math.ceil(floodWaitMs / 1000),
+        });
+      } else {
+        nextRetryDelayMs = RETRY_DELAYS_MS[attempt] ?? 60000;
+      }
+
       logger.error('Segment download failed', {
         jobId: job.id,
         segmentIndex,
@@ -277,8 +366,54 @@ async function downloadSegment(
   }
 }
 
+async function downloadSegments(
+  job: InternalDownloadJob,
+  fileHandle: fs.promises.FileHandle,
+  segments: DownloadSegment[],
+): Promise<void> {
+  const concurrency = Math.min(getDownloadConcurrency(), segments.length);
+  let nextSegmentIndex = 0;
+  let failure: unknown = null;
+
+  updateJob(job, {
+    status: 'downloading',
+    currentChunk: segments.length > 1 ? 1 : 0,
+    totalChunks: segments.length,
+    phaseLabel: concurrency > 1
+      ? `Скачиваем до ${concurrency} чанков параллельно`
+      : 'Начинаем скачивание в Загрузки...',
+  });
+
+  async function worker(): Promise<void> {
+    while (!failure) {
+      await waitIfPaused(job);
+      await waitForDownloadBackoff(job);
+
+      const segmentIndex = nextSegmentIndex;
+      nextSegmentIndex += 1;
+      if (segmentIndex >= segments.length) return;
+
+      const segment = segments[segmentIndex];
+      if (!segment?.message?.media) {
+        failure = new Error(`Chunk ${segmentIndex + 1} has no media`);
+        return;
+      }
+
+      try {
+        await downloadSegment(job, fileHandle, segment, segmentIndex, segments.length, concurrency);
+      } catch (error) {
+        failure = error;
+        return;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  if (failure) throw failure;
+}
+
 async function runDownloadJob(job: InternalDownloadJob): Promise<void> {
-  let stream: fs.WriteStream | null = null;
+  let fileHandle: fs.promises.FileHandle | null = null;
 
   try {
     updateJob(job, { status: 'preparing', phaseLabel: 'Получаем список чанков...' });
@@ -289,63 +424,61 @@ async function runDownloadJob(job: InternalDownloadJob): Promise<void> {
     }
 
     const totalSize = getTotalSize(messages, job.totalSize);
-    const usableMessages = getUsableMessages(messages, totalSize);
-    if (usableMessages.length === 0) {
+    const segments = buildDownloadSegments(messages, totalSize);
+    if (segments.length === 0) {
       throw new Error('No downloadable chunks found');
     }
 
     const downloadDir = getDownloadsDir();
-    fs.mkdirSync(downloadDir, { recursive: true });
+    fs.mkdirSync(/* turbopackIgnore: true */ downloadDir, { recursive: true });
     const filename = sanitizeDownloadFilename(job.filename);
-    const tempPath = path.join(downloadDir, `.${filename}.${job.id}.udownload`);
+    const tempPath = path.join(/* turbopackIgnore: true */ downloadDir, `.${filename}.${job.id}.udownload`);
     const destinationPath = uniqueDestinationPath(downloadDir, filename);
     job.tempPath = tempPath;
 
     updateJob(job, {
       filename,
       totalSize,
-      totalChunks: usableMessages.length,
+      totalChunks: segments.length,
       destinationPath,
       phaseLabel: 'Начинаем скачивание в Загрузки...',
     });
 
-    stream = fs.createWriteStream(tempPath, { flags: 'w' });
-
-    for (let i = 0; i < usableMessages.length; i++) {
-      await waitIfPaused(job);
-      const message = usableMessages[i];
-      if (!message?.media) {
-        throw new Error(`Chunk ${i + 1} has no media`);
-      }
-      await downloadSegment(job, stream, message, i, usableMessages.length);
-      if (job.totalSize > 0 && job.downloadedBytes >= job.totalSize) break;
+    fileHandle = await fs.promises.open(/* turbopackIgnore: true */ tempPath, 'w');
+    if (totalSize > 0) {
+      await fileHandle.truncate(totalSize);
     }
 
-    await closeWriteStream(stream);
-    stream = null;
+    await downloadSegments(job, fileHandle, segments);
+
+    await fileHandle.close();
+    fileHandle = null;
 
     if (job.totalSize > 0 && job.downloadedBytes < job.totalSize) {
       throw new Error(`Downloaded ${job.downloadedBytes} of ${job.totalSize} bytes`);
     }
 
     updateJob(job, { status: 'assembling', phaseLabel: 'Склеиваем и сохраняем файл в Загрузки...' });
-    fs.renameSync(tempPath, destinationPath);
+    fs.renameSync(
+      /* turbopackIgnore: true */ tempPath,
+      /* turbopackIgnore: true */ destinationPath,
+    );
 
     updateJob(job, {
       status: 'done',
       downloadedBytes: totalSize,
-      currentChunk: usableMessages.length,
-      totalChunks: usableMessages.length,
+      currentChunk: segments.length,
+      totalChunks: segments.length,
       phaseLabel: 'Файл сохранен в Загрузки',
       destinationPath,
     });
   } catch (error) {
-    if (stream) {
-      stream.destroy();
+    if (fileHandle) {
+      try { await fileHandle.close(); } catch {}
     }
 
     if (job.tempPath) {
-      try { fs.unlinkSync(job.tempPath); } catch {}
+      try { fs.unlinkSync(/* turbopackIgnore: true */ job.tempPath); } catch {}
     }
 
     const isAbort = error instanceof Error && error.name === 'AbortError';
@@ -397,6 +530,7 @@ export function startDownloadJob(input: { itemId: number; groupId?: string }): S
     updatedAt: timestamp,
     targetIds,
     abortController: new AbortController(),
+    completedChunks: 0,
   };
 
   jobs.set(job.id, job);
@@ -431,15 +565,13 @@ export function controlDownloadJob(id: string, action: 'pause' | 'resume' | 'can
   if (action === 'resume') {
     if (job.status === 'paused') {
       updateJob(job, { status: 'downloading', phaseLabel: 'Продолжаем скачивание...' });
-      job.resumePaused?.();
-      job.resumePaused = undefined;
+      resolvePausedWaiters(job);
     }
     return snapshot(job);
   }
 
   job.abortController.abort();
-  job.resumePaused?.();
-  job.resumePaused = undefined;
+  resolvePausedWaiters(job);
   updateJob(job, { status: 'cancelled', phaseLabel: 'Скачивание отменено' });
   return snapshot(job);
 }

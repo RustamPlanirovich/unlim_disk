@@ -20,12 +20,15 @@ interface ShareFolderModalProps {
 export default function ShareFolderModal({
   context, ttl, url, loading, copied, error, onTtlChange, onGenerate, onCopy, onClose,
 }: ShareFolderModalProps) {
+  const isFile = context.type === 'file';
+  const itemName = isFile ? context.filename : context.name;
+
   return (
     <div className={styles['uploadOverlay']} onClick={onClose}>
       <div className={styles['metadataModal']} onClick={e => e.stopPropagation()}>
         <div style={{ borderBottom: '1px solid #333', paddingBottom: '16px', marginBottom: '16px' }}>
-          <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>Поделиться папкой</h2>
-          <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>{context.name}</p>
+          <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>Поделиться {isFile ? 'файлом' : 'папкой'}</h2>
+          <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>{itemName}</p>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>

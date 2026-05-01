@@ -7,8 +7,9 @@ export interface ChunkSession {
   mimeType: string;
   originalSize: number;
   totalChunks: number;
+  chunkSize?: number;
   chunkMessageIds: Record<number, number>;
-  status: 'uploading' | 'completed' | 'failed';
+  status: 'uploading' | 'completed' | 'failed' | 'canceled';
   createdAt: number;
   updatedAt: number;
 }
@@ -20,6 +21,7 @@ type ChunkSessionRow = {
   mime_type: string;
   original_size: number;
   total_chunks: number;
+  chunk_size: number | null;
   status: ChunkSession['status'];
   created_at: number;
   updated_at: number;
@@ -38,6 +40,7 @@ function buildChunkSession(row: ChunkSessionRow, messageRows: Array<{ chunk_inde
     mimeType: row.mime_type,
     originalSize: row.original_size,
     totalChunks: row.total_chunks,
+    ...(row.chunk_size !== null ? { chunkSize: row.chunk_size } : {}),
     chunkMessageIds,
     status: row.status,
     createdAt: row.created_at,
@@ -63,7 +66,7 @@ function getObservedTotalChunks(messageRows: Array<{ chunk_index: number }>): nu
 export function getSession(uploadId: string): ChunkSession | null {
   const database = getStateDb();
   const row = database.prepare(`
-    SELECT upload_id, filename, path, mime_type, original_size, total_chunks, status, created_at, updated_at
+    SELECT upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, status, created_at, updated_at
     FROM chunk_sessions
     WHERE upload_id = ?
   `).get(uploadId) as ChunkSessionRow | undefined;
@@ -79,9 +82,9 @@ export function upsertSession(session: ChunkSession): void {
   const database = getStateDb();
   const upsertSessionStatement = database.prepare(`
     INSERT INTO chunk_sessions (
-      upload_id, filename, path, mime_type, original_size, total_chunks, status, created_at, updated_at
+      upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, status, created_at, updated_at
     ) VALUES (
-      @uploadId, @filename, @path, @mimeType, @originalSize, @totalChunks, @status, @createdAt, @updatedAt
+      @uploadId, @filename, @path, @mimeType, @originalSize, @totalChunks, @chunkSize, @status, @createdAt, @updatedAt
     )
     ON CONFLICT(upload_id) DO UPDATE SET
       filename = excluded.filename,
@@ -89,6 +92,7 @@ export function upsertSession(session: ChunkSession): void {
       mime_type = excluded.mime_type,
       original_size = excluded.original_size,
       total_chunks = excluded.total_chunks,
+      chunk_size = excluded.chunk_size,
       status = excluded.status,
       updated_at = excluded.updated_at
   `);
@@ -101,6 +105,7 @@ export function upsertSession(session: ChunkSession): void {
     const updatedAt = Date.now();
     upsertSessionStatement.run({
       ...nextSession,
+      chunkSize: nextSession.chunkSize ?? null,
       updatedAt,
     });
     for (const [chunkIndex, messageId] of Object.entries(nextSession.chunkMessageIds)) {
@@ -155,6 +160,25 @@ export function markSessionFailed(uploadId: string): void {
   `).run(Date.now(), uploadId);
 }
 
+export function markSessionCanceled(uploadId: string): void {
+  const database = getStateDb();
+  database.prepare(`
+    UPDATE chunk_sessions
+    SET status = 'canceled', updated_at = ?
+    WHERE upload_id = ?
+  `).run(Date.now(), uploadId);
+}
+
+export function deleteSession(uploadId: string): void {
+  const database = getStateDb();
+  const transaction = database.transaction((nextUploadId: string) => {
+    database.prepare('DELETE FROM chunk_session_messages WHERE upload_id = ?').run(nextUploadId);
+    database.prepare('DELETE FROM chunk_sessions WHERE upload_id = ?').run(nextUploadId);
+  });
+
+  transaction(uploadId);
+}
+
 export function getCompletedChunkIds(session: ChunkSession): number[] | null {
   const messageRows = getChunkMessageRows(session.uploadId);
   const expectedTotalChunks = Math.max(session.totalChunks, getObservedTotalChunks(messageRows));
@@ -184,11 +208,19 @@ export function isSessionCompatible(
     path?: string;
     originalSize?: number;
     totalChunks?: number;
+    chunkSize?: number;
   },
 ): boolean {
   if (expected.filename !== undefined && session.filename !== expected.filename) return false;
   if (expected.path !== undefined && session.path !== expected.path) return false;
   if (expected.originalSize !== undefined && session.originalSize !== expected.originalSize) return false;
+  if (
+    expected.chunkSize !== undefined &&
+    session.chunkSize !== undefined &&
+    session.chunkSize !== expected.chunkSize
+  ) {
+    return false;
+  }
   if (expected.totalChunks !== undefined) {
     const observedTotalChunks = getSessionExpectedTotalChunks(session);
     if (observedTotalChunks !== expected.totalChunks) return false;
@@ -216,11 +248,40 @@ export function findLatestCompletedSessionChunkIds(filename: string, path: strin
   return ids.length > 0 ? ids : null;
 }
 
+export function findLatestResumableSession(expected: {
+  filename: string;
+  path: string;
+  originalSize: number;
+  totalChunks: number;
+  chunkSize?: number;
+}): ChunkSession | null {
+  const database = getStateDb();
+  const rows = database.prepare(`
+    SELECT upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, status, created_at, updated_at
+    FROM chunk_sessions
+    WHERE filename = ?
+      AND path = ?
+      AND original_size = ?
+      AND status = 'uploading'
+    ORDER BY updated_at DESC
+    LIMIT 10
+  `).all(expected.filename, expected.path, expected.originalSize) as ChunkSessionRow[];
+
+  for (const row of rows) {
+    const session = buildChunkSession(row, getChunkMessageRows(row.upload_id));
+    if (isSessionCompatible(session, expected)) {
+      return session;
+    }
+  }
+
+  return null;
+}
+
 export function pruneOldSessions(): void {
   const database = getStateDb();
   const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
   database.prepare(`
     DELETE FROM chunk_sessions
-    WHERE status IN ('completed', 'failed') AND updated_at < ?
+    WHERE status IN ('completed', 'failed', 'canceled') AND updated_at < ?
   `).run(cutoff);
 }

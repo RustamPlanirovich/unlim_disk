@@ -2,8 +2,9 @@
 
 import { createContext, useContext, useRef, useState, useCallback, useEffect } from 'react';
 import { uploadWithProgress } from '@/lib/http/uploadWithProgress';
+import type { DriveItem } from '@/lib/drive/types';
 
-export type UploadStatus = 'pending' | 'uploading' | 'completed' | 'failed';
+export type UploadStatus = 'pending' | 'uploading' | 'completed' | 'failed' | 'canceled';
 export type UploadPhase = 'checking-session' | 'uploading-chunk' | 'waiting-between-chunks' | 'retrying-chunk' | 'finalizing';
 
 export interface UploadQueueItem {
@@ -32,14 +33,52 @@ interface UploadContextValue {
   uploadPanelMinimized: boolean;
   setUploadPanelMinimized: (v: boolean) => void;
   enqueueFiles: (files: File[], targetPath: string, groupId?: string) => Promise<void>;
+  cancelUpload: (id: string) => Promise<void>;
   closeUploadPanel: () => void;
   clearCompletedUploads: () => void;
   // notify context when current path changes so it can refresh
   setCurrentPath: (path: string) => void;
-  registerRefresh: (cb: (path: string) => void) => () => void;
+  registerRefresh: (cb: (path: string, item?: DriveItem) => void) => () => void;
 }
 
 const UploadContext = createContext<UploadContextValue | null>(null);
+
+const DEFAULT_CHUNK_SIZE_MB = 128;
+const MIN_CHUNK_SIZE_MB = 16;
+const MAX_CHUNK_SIZE_MB = 384;
+const DEFAULT_INTER_CHUNK_DELAY_MS = 0;
+
+interface ActiveChunkUpload {
+  uploadId: string;
+  groupId?: string;
+  sessionKey?: string;
+  legacySessionKey?: string;
+}
+
+function getClampedIntegerValue(rawValue: string | undefined, defaultValue: number, min: number, max: number): number {
+  const parsed = rawValue ? Number(rawValue) : defaultValue;
+  if (!Number.isFinite(parsed)) return defaultValue;
+  return Math.max(min, Math.min(max, Math.floor(parsed)));
+}
+
+function getUploadChunkSize(): number {
+  const chunkSizeMb = getClampedIntegerValue(
+    process.env['NEXT_PUBLIC_UPLOAD_CHUNK_SIZE_MB'],
+    DEFAULT_CHUNK_SIZE_MB,
+    MIN_CHUNK_SIZE_MB,
+    MAX_CHUNK_SIZE_MB,
+  );
+  return chunkSizeMb * 1024 * 1024;
+}
+
+function getInterChunkDelayMs(): number {
+  return getClampedIntegerValue(
+    process.env['NEXT_PUBLIC_UPLOAD_INTER_CHUNK_DELAY_MS'],
+    DEFAULT_INTER_CHUNK_DELAY_MS,
+    0,
+    5000,
+  );
+}
 
 export function useUpload() {
   const ctx = useContext(UploadContext);
@@ -57,17 +96,21 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const currentPathRef = useRef('/');
   const groupIdRef = useRef('');
   const foldersToRefreshRef = useRef<Set<string>>(new Set());
-  const refreshCallbacksRef = useRef<Set<(path: string) => void>>(new Set());
+  const refreshCallbacksRef = useRef<Set<(path: string, item?: DriveItem) => void>>(new Set());
+  const activeUploadControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const activeChunkUploadsRef = useRef<Map<string, ActiveChunkUpload>>(new Map());
+  const canceledItemIdsRef = useRef<Set<string>>(new Set());
+  const cancelCleanupErrorsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => { uploadQueueRef.current = uploadQueue; }, [uploadQueue]);
 
-  const registerRefresh = useCallback((cb: (path: string) => void) => {
+  const registerRefresh = useCallback((cb: (path: string, item?: DriveItem) => void) => {
     refreshCallbacksRef.current.add(cb);
     return () => { refreshCallbacksRef.current.delete(cb); };
   }, []);
 
-  const triggerRefresh = useCallback((path: string) => {
-    refreshCallbacksRef.current.forEach(cb => cb(path));
+  const triggerRefresh = useCallback((path: string, item?: DriveItem) => {
+    refreshCallbacksRef.current.forEach(cb => cb(path, item));
   }, []);
 
   const setCurrentPath = useCallback((path: string) => {
@@ -79,32 +122,54 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   }, [triggerRefresh]);
 
   const updateQueueItem = useCallback((id: string, patch: Partial<UploadQueueItem>) => {
-    setUploadQueue(prev => prev.map(it => it.id === id ? { ...it, ...patch } : it));
+    setUploadQueue(prev => {
+      const next = prev.map(it => it.id === id ? { ...it, ...patch } : it);
+      uploadQueueRef.current = next;
+      return next;
+    });
   }, []);
 
   const setUploadPhase = useCallback((id: string, patch: Partial<UploadQueueItem>) => {
     updateQueueItem(id, patch);
   }, [updateQueueItem]);
 
-  const getDynamicDelay = useCallback((size: number) => {
-    const baseDelay = 1500;
-    const sizeDelay = Math.floor((size / (1024 * 1024)) * 300);
-    return Math.min(baseDelay + sizeDelay, 5000);
-  }, []);
-
   const runUploadWorker = useCallback(async () => {
     if (uploadWorkerRunningRef.current) return;
     uploadWorkerRunningRef.current = true;
 
-    // Keep chunks conservative because the route currently starts with req.formData(),
-    // so oversized multipart bodies can stall or fail before streamToTempFile() runs.
-    const CHUNK_SIZE = 64 * 1024 * 1024;
+    // Keep chunks below the proxy body limit because the route starts with req.formData().
+    const CHUNK_SIZE = getUploadChunkSize();
+    const INTER_CHUNK_DELAY_MS = getInterChunkDelayMs();
     const DIRECT_UPLOAD_MAX_SIZE = 10 * 1024 * 1024;
     const CHUNK_MAX_RETRIES = 4;
     const CHUNK_RETRY_DELAYS_MS = [3000, 10000, 30000, 60000];
     const STALLED_PROGRESS_THRESHOLD_MS = 15000;
 
+    const createCancelError = () => new DOMException('Upload canceled', 'AbortError');
+    const isCancelError = (err: unknown) => (
+      err instanceof DOMException && err.name === 'AbortError'
+    ) || (
+      err instanceof Error && (err.name === 'AbortError' || err.message === 'Upload canceled')
+    );
+    const isItemCanceled = (id: string) => canceledItemIdsRef.current.has(id);
+    const throwIfCanceled = (id: string) => {
+      if (isItemCanceled(id)) throw createCancelError();
+    };
+    const setActiveChunkUpload = (
+      id: string,
+      uploadId: string,
+      sessionKey?: string,
+      legacySessionKey?: string,
+    ) => {
+      const activeUpload: ActiveChunkUpload = { uploadId };
+      if (groupIdRef.current) activeUpload.groupId = groupIdRef.current;
+      if (sessionKey) activeUpload.sessionKey = sessionKey;
+      if (legacySessionKey) activeUpload.legacySessionKey = legacySessionKey;
+      activeChunkUploadsRef.current.set(id, activeUpload);
+    };
+
     const markProgress = (id: string, patch: Partial<UploadQueueItem>) => {
+      if (isItemCanceled(id)) return;
       updateQueueItem(id, {
         ...patch,
         lastProgressAt: Date.now(),
@@ -129,6 +194,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     ): Promise<void> => {
       let lastErr: unknown;
       for (let attempt = 0; attempt < CHUNK_MAX_RETRIES; attempt++) {
+        throwIfCanceled(id);
         try {
           setUploadPhase(id, {
             phase: 'uploading-chunk',
@@ -138,10 +204,22 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             retryAttempt: attempt > 0 ? attempt + 1 : undefined,
             isResuming,
           });
-          await uploadWithProgress('/api/upload', formData, (loaded) => onProgress(loaded));
+          const controller = new AbortController();
+          activeUploadControllersRef.current.set(id, controller);
+          try {
+            await uploadWithProgress('/api/upload', formData, (loaded) => {
+              if (!isItemCanceled(id)) onProgress(loaded);
+            }, { signal: controller.signal });
+          } finally {
+            if (activeUploadControllersRef.current.get(id) === controller) {
+              activeUploadControllersRef.current.delete(id);
+            }
+          }
+          throwIfCanceled(id);
           return;
         } catch (err) {
           lastErr = err;
+          if (isCancelError(err) || isItemCanceled(id)) throw createCancelError();
           const retryable = isNetworkError(err) ||
             (err instanceof Error && err.message.startsWith('Upload failed with status 5'));
           if (!retryable || attempt === CHUNK_MAX_RETRIES - 1) throw err;
@@ -163,11 +241,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
     try {
       while (true) {
-        const next = uploadQueueRef.current.find(it => it.status === 'pending');
+        const next = uploadQueueRef.current.find(it => it.status === 'pending' && !isItemCanceled(it.id));
         if (!next) break;
 
         updateQueueItem(next.id, { status: 'uploading', progressPercent: 0, error: undefined });
         const { file, targetPath, id } = next;
+        let uploadedItem: DriveItem | undefined;
 
         const applyStalledState = () => {
           const currentItem = uploadQueueRef.current.find(it => it.id === id);
@@ -185,12 +264,13 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         try {
           if (file.size > DIRECT_UPLOAD_MAX_SIZE) {
             // Persist uploadId in sessionStorage so resume survives page refresh
-            const sessionKey = `upload_id:${file.name}:${file.size}:${targetPath}`;
-            let uploadId = sessionStorage.getItem(sessionKey) ?? crypto.randomUUID();
-            sessionStorage.setItem(sessionKey, uploadId);
-
             const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+            const sessionKey = `upload_id:${file.name}:${file.size}:${targetPath}:${CHUNK_SIZE}:${totalChunks}`;
+            const legacySessionKey = `upload_id:${file.name}:${file.size}:${targetPath}`;
+            const storedUploadId = sessionStorage.getItem(sessionKey) ?? sessionStorage.getItem(legacySessionKey);
+            let uploadId = storedUploadId ?? crypto.randomUUID();
             const fileStartTime = Date.now();
+            setActiveChunkUpload(id, uploadId, sessionKey, legacySessionKey);
 
             setUploadPhase(id, {
               phase: 'checking-session',
@@ -198,6 +278,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               totalChunks,
               lastProgressAt: Date.now(),
             });
+            throwIfCanceled(id);
 
             // Check server for already-uploaded chunks (resume support)
             let uploadedChunkIndexes = new Set<number>();
@@ -208,13 +289,16 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 path: targetPath,
                 originalSize: String(file.size),
                 totalChunks: String(totalChunks),
+                chunkSize: String(CHUNK_SIZE),
               });
+              if (storedUploadId) sessionParams.set('uploadId', storedUploadId);
               const sessionRes = await fetch(`/api/upload/session?${sessionParams.toString()}`);
               if (sessionRes.ok) {
                 const sessionData = await sessionRes.json();
                 if (sessionData.exists && sessionData.compatible === false) {
                   uploadId = crypto.randomUUID();
                   sessionStorage.setItem(sessionKey, uploadId);
+                  setActiveChunkUpload(id, uploadId, sessionKey, legacySessionKey);
                   setUploadPhase(id, {
                     phase: 'checking-session',
                     phaseLabel: 'Схема чанков изменилась, начинаем новую сессию...',
@@ -222,10 +306,17 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                     lastProgressAt: Date.now(),
                   });
                 } else if (sessionData.exists && sessionData.status !== 'completed') {
+                  if (typeof sessionData.uploadId === 'string' && sessionData.uploadId) {
+                    uploadId = sessionData.uploadId;
+                    setActiveChunkUpload(id, uploadId, sessionKey, legacySessionKey);
+                  }
                   uploadedChunkIndexes = new Set<number>(sessionData.uploadedChunkIndexes ?? []);
                 }
               }
             } catch {}
+            throwIfCanceled(id);
+            sessionStorage.setItem(sessionKey, uploadId);
+            if (legacySessionKey !== sessionKey) sessionStorage.removeItem(legacySessionKey);
 
             const isResuming = uploadedChunkIndexes.size > 0;
 
@@ -256,6 +347,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             }
 
             for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+              throwIfCanceled(id);
               const start = chunkIndex * CHUNK_SIZE;
               const end = Math.min(start + CHUNK_SIZE, file.size);
               const chunkBlob = file.slice(start, end);
@@ -280,11 +372,13 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               formData.append('chunkMetadata', JSON.stringify({
                 filename: file.name, path: targetPath, uploadId,
                 chunkIndex, totalChunks, originalSize: file.size,
+                chunkSize: CHUNK_SIZE,
                 mimeType: file.type || 'application/octet-stream',
               }));
 
               await uploadChunkWithRetry(id, formData, (loaded) => {
-                const overallLoaded = previousChunksLoaded + loaded;
+                const currentChunkLoaded = Math.min(chunkBlob.size, loaded);
+                const overallLoaded = previousChunksLoaded + currentChunkLoaded;
                 const elapsedSec = (Date.now() - fileStartTime) / 1000;
                 const speedBps = elapsedSec > 0 ? overallLoaded / elapsedSec : 0;
                 markProgress(id, {
@@ -301,22 +395,24 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 });
               }, chunkIndex, totalChunks, file.name, isResuming);
 
+              throwIfCanceled(id);
               previousChunksLoaded += chunkBlob.size;
-              if (chunkIndex < totalChunks - 1) {
-                const delayMs = getDynamicDelay(chunkBlob.size);
+              if (chunkIndex < totalChunks - 1 && INTER_CHUNK_DELAY_MS > 0) {
                 setUploadPhase(id, {
                   phase: 'waiting-between-chunks',
-                  phaseLabel: `Подготавливаем следующий чанк через ${Math.ceil(delayMs / 1000)}с`,
+                  phaseLabel: `Подготавливаем следующий чанк через ${Math.ceil(INTER_CHUNK_DELAY_MS / 1000)}с`,
                   chunkIndex,
                   totalChunks,
                   isResuming,
                   lastProgressAt: Date.now(),
                 });
-                await new Promise(res => setTimeout(res, delayMs));
+                await new Promise(res => setTimeout(res, INTER_CHUNK_DELAY_MS));
+                throwIfCanceled(id);
                 applyStalledState();
               }
             }
 
+            throwIfCanceled(id);
             setUploadPhase(id, {
               phase: 'finalizing',
               phaseLabel: 'Финализируем файл после загрузки частей...',
@@ -338,8 +434,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               const err = await finalizeRes.json().catch(() => ({}));
               throw new Error(err.error || `Finalize failed (${finalizeRes.status})`);
             }
+            const finalizeData = await finalizeRes.json().catch(() => ({}));
+            uploadedItem = finalizeData.item;
 
+            throwIfCanceled(id);
             sessionStorage.removeItem(sessionKey);
+            activeChunkUploadsRef.current.delete(id);
           } else {
 
             setUploadPhase(id, {
@@ -348,25 +448,41 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             });
 
             const fileStartTime = Date.now();
+            const uploadId = crypto.randomUUID();
             const formData = new FormData();
             formData.append('file', file);
             formData.append('path', targetPath);
+            formData.append('uploadId', uploadId);
             if (groupIdRef.current) formData.append('groupId', groupIdRef.current);
+            setActiveChunkUpload(id, uploadId);
 
-            await uploadWithProgress('/api/upload', formData, (loaded, total) => {
-              const elapsedSec = (Date.now() - fileStartTime) / 1000;
-              const speedBps = elapsedSec > 0 ? loaded / elapsedSec : 0;
-              markProgress(id, {
-                progressPercent: Math.min(100, (loaded / total) * 100),
-                loadedBytes: loaded,
-                totalBytes: total,
-                speedBps,
-                timeRemainingSec: speedBps > 0 ? (total - loaded) / speedBps : 0,
-                phaseLabel: 'Загружаем файл...',
-              });
-            });
+            throwIfCanceled(id);
+            const controller = new AbortController();
+            activeUploadControllersRef.current.set(id, controller);
+            try {
+              const uploadData = await uploadWithProgress('/api/upload', formData, (loaded, total) => {
+                if (isItemCanceled(id)) return;
+                const elapsedSec = (Date.now() - fileStartTime) / 1000;
+                const speedBps = elapsedSec > 0 ? loaded / elapsedSec : 0;
+                markProgress(id, {
+                  progressPercent: Math.min(100, (loaded / total) * 100),
+                  loadedBytes: loaded,
+                  totalBytes: total,
+                  speedBps,
+                  timeRemainingSec: speedBps > 0 ? (total - loaded) / speedBps : 0,
+                  phaseLabel: 'Загружаем файл...',
+                });
+              }, { signal: controller.signal });
+              uploadedItem = (uploadData as { item?: DriveItem } | undefined)?.item;
+            } finally {
+              if (activeUploadControllersRef.current.get(id) === controller) {
+                activeUploadControllersRef.current.delete(id);
+              }
+            }
+            throwIfCanceled(id);
           }
 
+          throwIfCanceled(id);
           updateQueueItem(id, {
             status: 'completed',
             progressPercent: 100,
@@ -377,23 +493,50 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             retryAttempt: undefined,
             isResuming: undefined,
           });
-          foldersToRefreshRef.current.add(targetPath);
+          const uploadedPath = uploadedItem?.path ?? targetPath;
+          foldersToRefreshRef.current.add(uploadedPath);
 
-          if (targetPath === currentPathRef.current) {
-            foldersToRefreshRef.current.delete(targetPath);
+          if (uploadedPath === currentPathRef.current) {
+            foldersToRefreshRef.current.delete(uploadedPath);
+            triggerRefresh(uploadedPath, uploadedItem);
+          } else if (targetPath !== uploadedPath && targetPath === currentPathRef.current) {
             triggerRefresh(targetPath);
           }
 
           const stillPending = uploadQueueRef.current.some(it => it.status === 'pending');
           if (stillPending) {
-            await new Promise(res => setTimeout(res, getDynamicDelay(file.size)));
+            await new Promise(res => setTimeout(res, Math.min(1500, INTER_CHUNK_DELAY_MS)));
           }
         } catch (err) {
-          updateQueueItem(id, {
-            status: 'failed',
-            error: err instanceof Error ? err.message : 'Upload failed',
-            phaseLabel: 'Загрузка остановлена из-за ошибки',
-          });
+          if (isCancelError(err) || isItemCanceled(id)) {
+            const cleanupError = cancelCleanupErrorsRef.current.get(id);
+            if (cleanupError) {
+              updateQueueItem(id, {
+                status: 'failed',
+                error: cleanupError,
+                phase: undefined,
+                phaseLabel: 'Не удалось удалить загруженные части',
+                retryAttempt: undefined,
+              });
+            } else {
+              updateQueueItem(id, {
+                status: 'canceled',
+                error: undefined,
+                phase: undefined,
+                phaseLabel: 'Загрузка отменена',
+                retryAttempt: undefined,
+              });
+            }
+          } else {
+            updateQueueItem(id, {
+              status: 'failed',
+              error: err instanceof Error ? err.message : 'Upload failed',
+              phaseLabel: 'Загрузка остановлена из-за ошибки',
+            });
+          }
+        } finally {
+          activeUploadControllersRef.current.delete(id);
+          activeChunkUploadsRef.current.delete(id);
         }
       }
     } finally {
@@ -403,7 +546,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         triggerRefresh(currentPathRef.current);
       }
     }
-  }, [getDynamicDelay, triggerRefresh, updateQueueItem]);
+  }, [triggerRefresh, updateQueueItem]);
 
   const enqueueFiles = useCallback(async (files: File[], targetPath: string, groupId?: string) => {
     if (files.length === 0) return;
@@ -448,12 +591,77 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     runUploadWorker();
   }, [runUploadWorker]);
 
+  const cancelUpload = useCallback(async (id: string) => {
+    const item = uploadQueueRef.current.find(it => it.id === id);
+    if (!item || item.status === 'completed' || item.status === 'failed' || item.status === 'canceled') return;
+
+    canceledItemIdsRef.current.add(id);
+    cancelCleanupErrorsRef.current.delete(id);
+    activeUploadControllersRef.current.get(id)?.abort();
+
+    updateQueueItem(id, {
+      status: 'canceled',
+      error: undefined,
+      phase: undefined,
+      phaseLabel: 'Отменяем загрузку...',
+      retryAttempt: undefined,
+    });
+
+    const chunkUpload = activeChunkUploadsRef.current.get(id);
+    if (chunkUpload?.sessionKey) sessionStorage.removeItem(chunkUpload.sessionKey);
+    if (chunkUpload?.legacySessionKey) sessionStorage.removeItem(chunkUpload.legacySessionKey);
+
+    if (!chunkUpload?.uploadId) {
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/upload/cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uploadId: chunkUpload.uploadId,
+          groupId: chunkUpload.groupId,
+        }),
+      });
+
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || `Cancel failed (${res.status})`);
+      }
+
+      cancelCleanupErrorsRef.current.delete(id);
+      activeChunkUploadsRef.current.delete(id);
+      updateQueueItem(id, {
+        status: 'canceled',
+        error: undefined,
+        phase: undefined,
+        phaseLabel: 'Загрузка отменена, части удалены',
+        retryAttempt: undefined,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to cancel upload';
+      cancelCleanupErrorsRef.current.set(id, message);
+      updateQueueItem(id, {
+        status: 'failed',
+        error: message,
+        phase: undefined,
+        phaseLabel: 'Не удалось удалить загруженные части',
+        retryAttempt: undefined,
+      });
+    }
+  }, [updateQueueItem]);
+
   const hasActiveUploads = uploadQueue.some(it => it.status === 'pending' || it.status === 'uploading');
 
   const closeUploadPanel = useCallback(() => {
     if (hasActiveUploads) return;
     setUploadQueue([]);
     uploadQueueRef.current = [];
+    activeUploadControllersRef.current.clear();
+    activeChunkUploadsRef.current.clear();
+    canceledItemIdsRef.current.clear();
+    cancelCleanupErrorsRef.current.clear();
     setUploadPanelHidden(true);
     setUploadPanelMinimized(false);
   }, [hasActiveUploads]);
@@ -462,6 +670,13 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     setUploadQueue(prev => {
       const next = prev.filter(it => it.status === 'pending' || it.status === 'uploading');
       uploadQueueRef.current = next;
+      const activeIds = new Set(next.map(it => it.id));
+      for (const canceledId of canceledItemIdsRef.current) {
+        if (!activeIds.has(canceledId)) canceledItemIdsRef.current.delete(canceledId);
+      }
+      for (const cleanupErrorId of cancelCleanupErrorsRef.current.keys()) {
+        if (!activeIds.has(cleanupErrorId)) cancelCleanupErrorsRef.current.delete(cleanupErrorId);
+      }
       return next;
     });
   }, []);
@@ -473,6 +688,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       uploadPanelMinimized,
       setUploadPanelMinimized,
       enqueueFiles,
+      cancelUpload,
       closeUploadPanel,
       clearCompletedUploads,
       setCurrentPath,

@@ -4,12 +4,13 @@ import path from "path";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { CustomFile } from "telegram/client/uploads";
 import { Api } from "telegram";
-import { addCachedMessages } from "@/lib/telegram/messageCache";
+import { addCachedMessages, invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
 import { addItem } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
+import { isUploadCancellationRequested, requestUploadCancellation } from "@/lib/upload/cancelRegistry";
 import {
   getSession,
   upsertSession,
@@ -29,6 +30,35 @@ const STATE_FILE = path.join(process.cwd(), "data", "backup-state.json");
 const MAX_RETRIES = 4;
 const RETRY_DELAYS_MS = [3000, 10000, 30000, 60000];
 const UPLOAD_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_TELEGRAM_UPLOAD_WORKERS = 4;
+const MAX_TELEGRAM_UPLOAD_WORKERS = 8;
+const DEFAULT_CHUNK_RATE_LIMIT_COST = 2;
+const MAX_CHUNK_RATE_LIMIT_COST = 8;
+
+function getClampedIntegerEnv(name: string, defaultValue: number, min: number, max: number): number {
+  const rawValue = process.env[name];
+  const parsed = rawValue ? Number(rawValue) : defaultValue;
+  if (!Number.isFinite(parsed)) return defaultValue;
+  return Math.max(min, Math.min(max, Math.floor(parsed)));
+}
+
+function getTelegramUploadWorkers(): number {
+  return getClampedIntegerEnv(
+    'TELEGRAM_UPLOAD_WORKERS',
+    DEFAULT_TELEGRAM_UPLOAD_WORKERS,
+    1,
+    MAX_TELEGRAM_UPLOAD_WORKERS,
+  );
+}
+
+function getChunkRateLimitCost(): number {
+  return getClampedIntegerEnv(
+    'TELEGRAM_UPLOAD_CHUNK_RATE_LIMIT_COST',
+    DEFAULT_CHUNK_RATE_LIMIT_COST,
+    1,
+    MAX_CHUNK_RATE_LIMIT_COST,
+  );
+}
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
@@ -68,6 +98,32 @@ async function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isCanceledRequest(req: Request, uploadId: string, session?: { status?: string } | null): boolean {
+  return req.signal.aborted || isUploadCancellationRequested(uploadId) || session?.status === 'canceled';
+}
+
+function noteExplicitCancellation(uploadId: string, session?: { status?: string } | null): void {
+  if (isUploadCancellationRequested(uploadId) || session?.status === 'canceled') {
+    requestUploadCancellation(uploadId);
+  }
+}
+
+function canceledUploadResponse() {
+  return NextResponse.json({ error: "Upload canceled", canceled: true }, { status: 409 });
+}
+
+async function deleteUploadedMessage(client: Awaited<ReturnType<typeof getTelegramClient>>, groupId: string, msgId: number): Promise<void> {
+  try {
+    await client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: [msgId] }));
+    invalidateMessageCache();
+  } catch (error) {
+    logUploadEvent('error', 'Failed to delete upload message during cancellation', {
+      messageId: msgId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const formData = await req.formData();
@@ -91,6 +147,9 @@ export async function POST(req: Request) {
     }
 
     const chunkMetadataStr = formData.get('chunkMetadata') as string | null;
+    const uploadToken = typeof formData.get('uploadId') === 'string'
+      ? String(formData.get('uploadId')).trim()
+      : '';
     let finalPath = uploadPath;
     let finalFilename: string;
 
@@ -115,6 +174,7 @@ export async function POST(req: Request) {
       const normalizedChunkIndex = Number(chunkIndex);
       const normalizedTotalChunks = Number(totalChunks);
       const normalizedOriginalSize = Number(originalSize || 0);
+      const normalizedChunkSize = Number(chunkMeta.chunkSize || 0);
 
       if (
         !uploadId ||
@@ -122,18 +182,32 @@ export async function POST(req: Request) {
         normalizedChunkIndex < 0 ||
         !Number.isInteger(normalizedTotalChunks) ||
         normalizedTotalChunks <= 0 ||
-        normalizedChunkIndex >= normalizedTotalChunks
+        normalizedChunkIndex >= normalizedTotalChunks ||
+        (
+          chunkMeta.chunkSize !== undefined &&
+          (!Number.isInteger(normalizedChunkSize) || normalizedChunkSize <= 0)
+        )
       ) {
         return NextResponse.json({ error: "Invalid chunkMetadata" }, { status: 400 });
       }
 
+      if (isCanceledRequest(req, uploadId)) {
+        noteExplicitCancellation(uploadId);
+        return canceledUploadResponse();
+      }
+
       // Idempotency: if this chunk was already uploaded, return its message id
       let session = getSession(uploadId);
+      if (session?.status === 'canceled') {
+        noteExplicitCancellation(uploadId, session);
+        return canceledUploadResponse();
+      }
       if (session && !isSessionCompatible(session, {
         filename: realFilename,
         path: realPath,
         originalSize: normalizedOriginalSize,
         totalChunks: normalizedTotalChunks,
+        ...(normalizedChunkSize > 0 ? { chunkSize: normalizedChunkSize } : {}),
       })) {
         logUploadEvent('warn', 'Rejected incompatible chunk upload session', {
           filename: realFilename,
@@ -144,6 +218,8 @@ export async function POST(req: Request) {
           requestedTotalChunks: normalizedTotalChunks,
           sessionOriginalSize: session.originalSize,
           requestedOriginalSize: normalizedOriginalSize,
+          sessionChunkSize: session.chunkSize,
+          requestedChunkSize: normalizedChunkSize || undefined,
         });
         return NextResponse.json(
           { error: "Upload session uses a different chunk layout. Restart this file upload." },
@@ -151,6 +227,10 @@ export async function POST(req: Request) {
         );
       }
       if (session?.chunkMessageIds[normalizedChunkIndex] !== undefined) {
+        if (isCanceledRequest(req, uploadId, session)) {
+          noteExplicitCancellation(uploadId, session);
+          return canceledUploadResponse();
+        }
         return NextResponse.json({
           success: true,
           chunkIndex: normalizedChunkIndex,
@@ -170,12 +250,18 @@ export async function POST(req: Request) {
           mimeType: chunkMimeType || 'application/octet-stream',
           originalSize: normalizedOriginalSize,
           totalChunks: normalizedTotalChunks,
+          ...(normalizedChunkSize > 0 ? { chunkSize: normalizedChunkSize } : {}),
           chunkMessageIds: {},
           status: 'uploading',
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
         upsertSession(session);
+      }
+
+      if (isCanceledRequest(req, uploadId, session)) {
+        noteExplicitCancellation(uploadId, session);
+        return canceledUploadResponse();
       }
 
       // Enforce size limit early via Content-Length header when available
@@ -195,6 +281,12 @@ export async function POST(req: Request) {
 
       const { tmpPath: chunkTmpPath, size: chunkSize, cleanup: cleanupChunk } = tempResult;
 
+      if (isCanceledRequest(req, uploadId, session)) {
+        cleanupChunk();
+        noteExplicitCancellation(uploadId, session);
+        return canceledUploadResponse();
+      }
+
       if (chunkSize === 0) {
         cleanupChunk();
         logUploadEvent('error', 'Rejected empty chunk', { filename: realFilename, path: realPath, chunkIndex: normalizedChunkIndex });
@@ -209,23 +301,41 @@ export async function POST(req: Request) {
         totalChunks: normalizedTotalChunks,
         originalSize: normalizedOriginalSize,
         mimeType: chunkMimeType || 'application/octet-stream',
+        ...(normalizedChunkSize > 0 ? { chunkSize: normalizedChunkSize } : {}),
       });
 
       // Use filePath so the telegram library slices the file from disk in parts
       const customFile = new CustomFile(file.name, chunkSize, chunkTmpPath);
       const rateLimiter = getRateLimiter();
-      await rateLimiter.waitForToken(chunkSize / (1024 * 1024));
+      const uploadWorkers = getTelegramUploadWorkers();
 
       let lastError: any;
       try {
+        await rateLimiter.waitForToken(chunkSize / (1024 * 1024), { maxCost: getChunkRateLimitCost() });
+
+        if (isCanceledRequest(req, uploadId, session)) {
+          noteExplicitCancellation(uploadId, session);
+          return canceledUploadResponse();
+        }
+
         for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+          if (isCanceledRequest(req, uploadId, session)) {
+            noteExplicitCancellation(uploadId, session);
+            return canceledUploadResponse();
+          }
           try {
             const client = await getTelegramClient();
             const fileHandle = await withTimeout(
-              client.uploadFile({ file: customFile, workers: 1 }),
+              client.uploadFile({ file: customFile, workers: uploadWorkers }),
               UPLOAD_ATTEMPT_TIMEOUT_MS,
               'File upload'
             );
+
+            if (isCanceledRequest(req, uploadId, session)) {
+              noteExplicitCancellation(uploadId, session);
+              return canceledUploadResponse();
+            }
+
             const sentMessage = await withTimeout(
               client.sendFile(groupId, {
                 file: fileHandle,
@@ -238,9 +348,20 @@ export async function POST(req: Request) {
             );
 
             if (sentMessage) {
-              addCachedMessages([sentMessage as any]);
               const msgId = (sentMessage as any).id as number;
+              if (isCanceledRequest(req, uploadId, session)) {
+                noteExplicitCancellation(uploadId, session);
+                await deleteUploadedMessage(client, groupId, msgId);
+                return canceledUploadResponse();
+              }
+
               const updated = recordChunk(uploadId, normalizedChunkIndex, msgId);
+              if (!updated || isCanceledRequest(req, uploadId, updated)) {
+                noteExplicitCancellation(uploadId, updated);
+                await deleteUploadedMessage(client, groupId, msgId);
+                return canceledUploadResponse();
+              }
+              addCachedMessages([sentMessage as any]);
               const receivedChunks = updated ? Object.keys(updated.chunkMessageIds).length : normalizedChunkIndex + 1;
               return NextResponse.json({ success: true, chunkIndex: normalizedChunkIndex, messageId: msgId, receivedChunks, totalChunks: normalizedTotalChunks });
             }
@@ -252,6 +373,10 @@ export async function POST(req: Request) {
               filename: realFilename, path: realPath, chunkIndex: normalizedChunkIndex, attempt,
               message: err instanceof Error ? err.message : String(err),
             });
+            if (isCanceledRequest(req, uploadId, session)) {
+              noteExplicitCancellation(uploadId, session);
+              return canceledUploadResponse();
+            }
             if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
               const waitSeconds = err.seconds || 60;
               rateLimiter.applyBackoff(waitSeconds);
@@ -274,6 +399,12 @@ export async function POST(req: Request) {
 
     // --- Regular (non-chunked) upload path ---
     let metadataStr = JSON.stringify({ filename: finalFilename, path: finalPath });
+    const directUploadId = uploadToken || undefined;
+
+    if (directUploadId && isCanceledRequest(req, directUploadId)) {
+      noteExplicitCancellation(directUploadId);
+      return canceledUploadResponse();
+    }
 
     // Enforce size limit early via Content-Length header when available
     const contentLength = req.headers.get('content-length');
@@ -292,6 +423,12 @@ export async function POST(req: Request) {
 
     const { tmpPath: fileTmpPath, size: fileSize, cleanup: cleanupFile } = tempResult;
 
+    if (directUploadId && isCanceledRequest(req, directUploadId)) {
+      cleanupFile();
+      noteExplicitCancellation(directUploadId);
+      return canceledUploadResponse();
+    }
+
     if (fileSize === 0) {
       cleanupFile();
       logUploadEvent('error', 'Rejected empty upload', { filename: finalFilename, path: finalPath });
@@ -301,18 +438,35 @@ export async function POST(req: Request) {
     // Use filePath so the telegram library slices the file from disk in parts
     const customFile = new CustomFile(file.name, fileSize, fileTmpPath);
     const rateLimiter = getRateLimiter();
-    await rateLimiter.waitForToken(fileSize / (1024 * 1024));
+    const uploadWorkers = getTelegramUploadWorkers();
 
     let lastError: any;
     try {
+      await rateLimiter.waitForToken(fileSize / (1024 * 1024));
+
+      if (directUploadId && isCanceledRequest(req, directUploadId)) {
+        noteExplicitCancellation(directUploadId);
+        return canceledUploadResponse();
+      }
+
       for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+        if (directUploadId && isCanceledRequest(req, directUploadId)) {
+          noteExplicitCancellation(directUploadId);
+          return canceledUploadResponse();
+        }
         try {
           const client = await getTelegramClient();
           const fileHandle = await withTimeout(
-            client.uploadFile({ file: customFile, workers: 1 }),
+            client.uploadFile({ file: customFile, workers: uploadWorkers }),
             UPLOAD_ATTEMPT_TIMEOUT_MS,
             'File upload'
           );
+
+          if (directUploadId && isCanceledRequest(req, directUploadId)) {
+            noteExplicitCancellation(directUploadId);
+            return canceledUploadResponse();
+          }
+
           const sentMessage = await withTimeout(
             client.sendFile(groupId, {
               file: fileHandle,
@@ -325,27 +479,39 @@ export async function POST(req: Request) {
           );
 
           if (sentMessage) {
+            const msgId = (sentMessage as any).id as number;
+            if ((directUploadId && isCanceledRequest(req, directUploadId)) || req.signal.aborted) {
+              if (directUploadId) noteExplicitCancellation(directUploadId);
+              await deleteUploadedMessage(client, groupId, msgId);
+              return canceledUploadResponse();
+            }
+
             addCachedMessages([sentMessage as any]);
             notifyUploadCreated(finalFilename, finalPath, 'upload').catch(() => {});
             const doc = (sentMessage as any).media?.document;
             const size = parseInt(doc?.size || '0');
             const mimeType = doc?.mimeType || 'application/octet-stream';
+            const item = {
+              id: msgId,
+              type: 'file' as const,
+              filename: finalFilename,
+              path: finalPath,
+              size,
+              mimeType,
+              date: (sentMessage as any).date,
+            };
+            let indexedItem: typeof item | undefined;
             try {
-              addItem(groupId, {
-                id: (sentMessage as any).id,
-                type: 'file',
-                filename: finalFilename,
-                path: finalPath,
-                size,
-                mimeType,
-                date: (sentMessage as any).date,
-              });
+              addItem(groupId, item);
+              indexedItem = item;
             } catch (indexErr: any) {
               logUploadEvent('error', 'Failed to index uploaded file', {
                 filename: finalFilename,
                 message: indexErr?.message || String(indexErr),
               });
             }
+
+            return NextResponse.json({ success: true, item: indexedItem });
           }
 
           return NextResponse.json({ success: true });
@@ -355,6 +521,10 @@ export async function POST(req: Request) {
             filename: finalFilename, path: finalPath, attempt,
             message: err instanceof Error ? err.message : String(err),
           });
+          if (directUploadId && isCanceledRequest(req, directUploadId)) {
+            noteExplicitCancellation(directUploadId);
+            return canceledUploadResponse();
+          }
           if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
             const waitSeconds = err.seconds || 60;
             logUploadEvent('warn', 'Upload flood wait', { filename: finalFilename, path: finalPath, attempt, waitSeconds });
