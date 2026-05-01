@@ -30,6 +30,7 @@ import { useDriveDragDrop } from "@/hooks/useDriveDragDrop";
 import MoveModal from "@/components/drive/MoveModal";
 import TextEditorModal from "@/components/drive/TextEditorModal";
 import ShareFolderModal from "@/components/drive/ShareFolderModal";
+import CreateFolderModal, { parseFolderInput } from "@/components/drive/CreateFolderModal";
 import AudioPlayer from "@/components/drive/AudioPlayer";
 import MetadataModal from "@/components/drive/MetadataModal";
 
@@ -91,6 +92,7 @@ export default function Dashboard() {
   const [shareFolderCopied, setShareFolderCopied] = useState(false);
   const [shareFolderError, setShareFolderError] = useState<string | null>(null);
 
+  const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
 
@@ -273,23 +275,40 @@ export default function Dashboard() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleCreateFolder = async () => {
-    const folderName = prompt("Введите название папки:");
-    if (!folderName) return;
-    try {
-      const res = await fetch("/api/create-folder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: folderName, path: currentPath }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Не удалось создать папку');
+  const handleCreateFolder = () => setCreateFolderOpen(true);
+
+  const handleCreateFolderConfirm = async (input: string) => {
+    setCreateFolderOpen(false);
+    const folders = parseFolderInput(input);
+    if (folders.length === 0) return;
+
+    const errors: string[] = [];
+    for (const { name, parent } of folders) {
+      const folderPath = parent
+        ? (currentPath === '/' ? `/${parent}` : `${currentPath}/${parent}`)
+        : currentPath;
+      try {
+        const res = await fetch("/api/create-folder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, path: folderPath }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          errors.push(data.error || `Не удалось создать папку "${name}"`);
+        }
+      } catch (e) {
+        errors.push(e instanceof Error ? e.message : `Не удалось создать папку "${name}"`);
       }
-      await fetchItems(currentPath, '', true);
-      pushNotice(`Папка "${folderName}" создана`, 'success');
-    } catch (e) {
-      pushNotice(e instanceof Error ? e.message : 'Не удалось создать папку', 'error');
+    }
+
+    await fetchItems(currentPath, '', true);
+
+    if (errors.length === 0) {
+      const count = folders.length;
+      pushNotice(count === 1 ? `Папка "${folders[0]?.name}" создана` : `Создано папок: ${count}`, 'success');
+    } else {
+      errors.forEach(msg => pushNotice(msg, 'error'));
     }
   };
 
@@ -820,6 +839,13 @@ export default function Dashboard() {
           items={items}
           onExecute={executeMove}
           onClose={() => setMoveContext(null)}
+        />
+      )}
+
+      {createFolderOpen && (
+        <CreateFolderModal
+          onConfirm={handleCreateFolderConfirm}
+          onClose={() => setCreateFolderOpen(false)}
         />
       )}
 

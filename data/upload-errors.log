@@ -1497,3 +1497,8 @@
 {"ts":"2026-05-01T13:41:24.802Z","level":"info","message":"Chunked upload finalized","meta":{"filename":"562754.epub","path":"/Book/My  book/Интернет бизнес","uploadId":"84acb241-24aa-4967-bc84-cbeed4c97e02","chunks":1}}
 {"ts":"2026-05-01T13:42:15.046Z","level":"info","message":"Chunked upload finalized","meta":{"filename":"576771.epub","path":"/Book/My  book/Интернет бизнес","uploadId":"6c8b4077-79da-4b38-997a-9cdcffb33ebf","chunks":1}}
 {"ts":"2026-05-01T13:42:31.155Z","level":"info","message":"Chunked upload finalized","meta":{"filename":"576851.epub","path":"/Book/My  book/Интернет бизнес","uploadId":"955eea1d-d1ec-45bc-99af-58c10d2f7d57","chunks":1}}
+{"ts":"2026-05-01T14:42:20.536Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-05-01T14:42:47.681Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-05-01T14:42:52.505Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-05-01T14:49:20.437Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-05-01T14:49:24.062Z","level":"info","message":"Bot receiver started"}
