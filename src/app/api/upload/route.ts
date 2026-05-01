@@ -8,6 +8,7 @@ import { addCachedMessages, invalidateMessageCache } from "@/lib/telegram/messag
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
 import { addItem } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { assertGroupCanAcceptUpload } from "@/lib/groups/limits";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { isUploadCancellationRequested, requestUploadCancellation } from "@/lib/upload/cancelRegistry";
@@ -112,6 +113,19 @@ function canceledUploadResponse() {
   return NextResponse.json({ error: "Upload canceled", canceled: true }, { status: 409 });
 }
 
+function isGroupStorageLimitError(error: unknown): boolean {
+  return error instanceof Error && (error as Error & { code?: string }).code === 'GROUP_STORAGE_LIMIT';
+}
+
+function groupStorageLimitResponse(error: unknown) {
+  const usage = error instanceof Error ? (error as Error & { usage?: unknown }).usage : undefined;
+  return NextResponse.json({
+    error: "В этой группе осталось меньше 20 ГБ свободного лимита. Выберите другую группу для загрузки.",
+    code: 'GROUP_STORAGE_LIMIT',
+    usage,
+  }, { status: 409 });
+}
+
 async function deleteUploadedMessage(client: Awaited<ReturnType<typeof getTelegramClient>>, groupId: string, msgId: number): Promise<void> {
   try {
     await client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: [msgId] }));
@@ -189,6 +203,13 @@ export async function POST(req: Request) {
         )
       ) {
         return NextResponse.json({ error: "Invalid chunkMetadata" }, { status: 400 });
+      }
+
+      try {
+        assertGroupCanAcceptUpload(groupId, normalizedOriginalSize);
+      } catch (error) {
+        if (isGroupStorageLimitError(error)) return groupStorageLimitResponse(error);
+        throw error;
       }
 
       if (isCanceledRequest(req, uploadId)) {
@@ -404,6 +425,13 @@ export async function POST(req: Request) {
     if (directUploadId && isCanceledRequest(req, directUploadId)) {
       noteExplicitCancellation(directUploadId);
       return canceledUploadResponse();
+    }
+
+    try {
+      assertGroupCanAcceptUpload(groupId, file.size);
+    } catch (error) {
+      if (isGroupStorageLimitError(error)) return groupStorageLimitResponse(error);
+      throw error;
     }
 
     // Enforce size limit early via Content-Length header when available

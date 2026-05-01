@@ -124,10 +124,15 @@ export default function Sidebar({
                   {groups.map(g => (
                     <button
                       key={g.id}
-                      className={`${styles['groupDropdownItem']} ${g.id === activeGroupId || (!activeGroupId && g.role === "active") ? styles['groupDropdownActive'] : ""}`}
+                      className={`${styles['groupDropdownItem']} ${g.id === activeGroupId || (!activeGroupId && g.role === "active") ? styles['groupDropdownActive'] : ""} ${g.isUploadBlocked ? styles['groupDropdownBlocked'] : g.isNearLimit ? styles['groupDropdownWarn'] : ""}`}
                       onClick={() => g.id !== activeGroupId && onSwitchGroup(g.id)}
+                      title={g.isUploadBlocked ? "Группа заполнена: загрузка запрещена" : g.isNearLimit ? "Осталось меньше 20 ГБ до лимита" : undefined}
                     >
-                      <span>{g.name}</span>
+                      <span className={styles['groupDropdownName']}>
+                        {g.name}
+                        {g.isUploadBlocked && <small>Заполнена</small>}
+                        {!g.isUploadBlocked && g.isNearLimit && <small>Меньше 20 ГБ</small>}
+                      </span>
                       {(g.id === activeGroupId || (!activeGroupId && g.role === "active")) && <CheckCircle2 size={14} />}
                       {g.role === "backup" && g.id !== activeGroupId && <Shield size={14} />}
                     </button>

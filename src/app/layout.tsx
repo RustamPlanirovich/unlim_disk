@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { UploadProvider } from "@/contexts/UploadContext";
@@ -7,16 +6,6 @@ import { DownloadProvider } from "@/contexts/DownloadContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
 import UploadPanelOverlay from "@/components/upload/UploadPanelOverlay";
 import DownloadPanelOverlay from "@/components/download/DownloadPanelOverlay";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 export const metadata: Metadata = {
   title: "Unlimited Drive | Telegram Cloud",
@@ -36,7 +25,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
+    <html lang="en">
       <body>
         <ThemeProvider>
           <NotificationProvider>
@@ -53,4 +42,3 @@ export default function RootLayout({
     </html>
   );
 }
-

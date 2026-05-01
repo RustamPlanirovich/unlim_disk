@@ -1,0 +1,12 @@
+{"timestamp":1777296473220,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777296473399,"level":"error","event":"backup_failed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"failed","error":"Account is not a member of group -1005199758915. Please join the group first."}}
+{"timestamp":1777297275254,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777297275911,"level":"error","event":"backup_failed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"failed","error":"Account is not a member of group -1005199758915. Please join the group first."}}
+{"timestamp":1777297697880,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777297713622,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":1,"skipped":0,"failed":0}}
+{"timestamp":1777298479722,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777298500771,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":1,"skipped":1,"failed":0}}
+{"timestamp":1777299176094,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777299178128,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":1,"skipped":2,"failed":0}}
+{"timestamp":1777302407648,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777302409737,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":1,"skipped":3,"failed":0}}

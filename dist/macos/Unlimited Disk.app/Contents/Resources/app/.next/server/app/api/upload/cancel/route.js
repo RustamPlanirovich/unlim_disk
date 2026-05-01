@@ -1,0 +1,10 @@
+var R=require("../../../../chunks/[turbopack]_runtime.js")("server/app/api/upload/cancel/route.js")
+R.c("server/chunks/[root-of-the-server]__0t3e9~t._.js")
+R.c("server/chunks/node_modules_next_11synfn._.js")
+R.c("server/chunks/[root-of-the-server]__0ss00d0._.js")
+R.c("server/chunks/[root-of-the-server]__0weth4~._.js")
+R.c("server/chunks/node_modules_next_dist_0npcise._.js")
+R.c("server/chunks/[root-of-the-server]__0op9af~._.js")
+R.c("server/chunks/_next-internal_server_app_api_upload_cancel_route_actions_0.ianve.js")
+R.m(71937)
+module.exports=R.m(71937).exports

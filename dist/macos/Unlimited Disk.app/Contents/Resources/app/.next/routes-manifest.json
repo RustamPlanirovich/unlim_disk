@@ -1,0 +1,393 @@
+{
+  "version": 3,
+  "pages404": true,
+  "appType": "app",
+  "caseSensitive": false,
+  "basePath": "",
+  "redirects": [
+    {
+      "source": "/:path+/",
+      "destination": "/:path+",
+      "internal": true,
+      "priority": true,
+      "statusCode": 308,
+      "regex": "^(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))/$"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/stream",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
+      ],
+      "regex": "^/api/stream(?:/)?$"
+    },
+    {
+      "source": "/:path*",
+      "headers": [
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ],
+      "regex": "^(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$"
+    }
+  ],
+  "onMatchHeaders": [],
+  "rewrites": {
+    "beforeFiles": [],
+    "afterFiles": [],
+    "fallback": []
+  },
+  "dynamicRoutes": [
+    {
+      "page": "/api/groups/[id]/members",
+      "regex": "^/api/groups/([^/]+?)/members(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/groups/(?<nxtPid>[^/]+?)/members(?:/)?$"
+    },
+    {
+      "page": "/api/groups/[id]/reset",
+      "regex": "^/api/groups/([^/]+?)/reset(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/groups/(?<nxtPid>[^/]+?)/reset(?:/)?$"
+    },
+    {
+      "page": "/api/share/file/[id]",
+      "regex": "^/api/share/file/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/share/file/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/share/folder/[...path]",
+      "regex": "^/api/share/folder/(.+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPpath": "nxtPpath"
+      },
+      "namedRegex": "^/api/share/folder/(?<nxtPpath>.+?)(?:/)?$"
+    },
+    {
+      "page": "/api/share/text/[id]",
+      "regex": "^/api/share/text/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/share/text/(?<nxtPid>[^/]+?)(?:/)?$"
+    }
+  ],
+  "staticRoutes": [
+    {
+      "page": "/",
+      "regex": "^/(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/(?:/)?$"
+    },
+    {
+      "page": "/_global-error",
+      "regex": "^/_global\\-error(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_global\\-error(?:/)?$"
+    },
+    {
+      "page": "/_not-found",
+      "regex": "^/_not\\-found(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_not\\-found(?:/)?$"
+    },
+    {
+      "page": "/api/auth",
+      "regex": "^/api/auth(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/auth(?:/)?$"
+    },
+    {
+      "page": "/api/backup/events",
+      "regex": "^/api/backup/events(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/backup/events(?:/)?$"
+    },
+    {
+      "page": "/api/backup/pause",
+      "regex": "^/api/backup/pause(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/backup/pause(?:/)?$"
+    },
+    {
+      "page": "/api/backup/start",
+      "regex": "^/api/backup/start(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/backup/start(?:/)?$"
+    },
+    {
+      "page": "/api/backup/status",
+      "regex": "^/api/backup/status(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/backup/status(?:/)?$"
+    },
+    {
+      "page": "/api/bulk-upload",
+      "regex": "^/api/bulk\\-upload(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/bulk\\-upload(?:/)?$"
+    },
+    {
+      "page": "/api/create-folder",
+      "regex": "^/api/create\\-folder(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/create\\-folder(?:/)?$"
+    },
+    {
+      "page": "/api/create-text",
+      "regex": "^/api/create\\-text(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/create\\-text(?:/)?$"
+    },
+    {
+      "page": "/api/delete",
+      "regex": "^/api/delete(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/delete(?:/)?$"
+    },
+    {
+      "page": "/api/disk-index",
+      "regex": "^/api/disk\\-index(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/disk\\-index(?:/)?$"
+    },
+    {
+      "page": "/api/download/control",
+      "regex": "^/api/download/control(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/download/control(?:/)?$"
+    },
+    {
+      "page": "/api/download/start",
+      "regex": "^/api/download/start(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/download/start(?:/)?$"
+    },
+    {
+      "page": "/api/download/status",
+      "regex": "^/api/download/status(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/download/status(?:/)?$"
+    },
+    {
+      "page": "/api/extract-cover",
+      "regex": "^/api/extract\\-cover(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/extract\\-cover(?:/)?$"
+    },
+    {
+      "page": "/api/favorites",
+      "regex": "^/api/favorites(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/favorites(?:/)?$"
+    },
+    {
+      "page": "/api/files",
+      "regex": "^/api/files(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/files(?:/)?$"
+    },
+    {
+      "page": "/api/groups",
+      "regex": "^/api/groups(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/groups(?:/)?$"
+    },
+    {
+      "page": "/api/health",
+      "regex": "^/api/health(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/health(?:/)?$"
+    },
+    {
+      "page": "/api/logout",
+      "regex": "^/api/logout(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/logout(?:/)?$"
+    },
+    {
+      "page": "/api/metadata",
+      "regex": "^/api/metadata(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/metadata(?:/)?$"
+    },
+    {
+      "page": "/api/move",
+      "regex": "^/api/move(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/move(?:/)?$"
+    },
+    {
+      "page": "/api/read-text",
+      "regex": "^/api/read\\-text(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/read\\-text(?:/)?$"
+    },
+    {
+      "page": "/api/rename",
+      "regex": "^/api/rename(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/rename(?:/)?$"
+    },
+    {
+      "page": "/api/settings",
+      "regex": "^/api/settings(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/settings(?:/)?$"
+    },
+    {
+      "page": "/api/share/file",
+      "regex": "^/api/share/file(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/share/file(?:/)?$"
+    },
+    {
+      "page": "/api/share/folder",
+      "regex": "^/api/share/folder(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/share/folder(?:/)?$"
+    },
+    {
+      "page": "/api/stream",
+      "regex": "^/api/stream(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/stream(?:/)?$"
+    },
+    {
+      "page": "/api/trash",
+      "regex": "^/api/trash(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/trash(?:/)?$"
+    },
+    {
+      "page": "/api/update-text",
+      "regex": "^/api/update\\-text(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/update\\-text(?:/)?$"
+    },
+    {
+      "page": "/api/upload",
+      "regex": "^/api/upload(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/upload(?:/)?$"
+    },
+    {
+      "page": "/api/upload/cancel",
+      "regex": "^/api/upload/cancel(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/upload/cancel(?:/)?$"
+    },
+    {
+      "page": "/api/upload/finalize",
+      "regex": "^/api/upload/finalize(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/upload/finalize(?:/)?$"
+    },
+    {
+      "page": "/api/upload/session",
+      "regex": "^/api/upload/session(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/upload/session(?:/)?$"
+    },
+    {
+      "page": "/api/upload-log",
+      "regex": "^/api/upload\\-log(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/upload\\-log(?:/)?$"
+    },
+    {
+      "page": "/api/upload-status",
+      "regex": "^/api/upload\\-status(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/upload\\-status(?:/)?$"
+    },
+    {
+      "page": "/backup",
+      "regex": "^/backup(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/backup(?:/)?$"
+    },
+    {
+      "page": "/books",
+      "regex": "^/books(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/books(?:/)?$"
+    },
+    {
+      "page": "/favicon.ico",
+      "regex": "^/favicon\\.ico(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/favicon\\.ico(?:/)?$"
+    },
+    {
+      "page": "/favorites",
+      "regex": "^/favorites(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/favorites(?:/)?$"
+    },
+    {
+      "page": "/settings",
+      "regex": "^/settings(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/settings(?:/)?$"
+    },
+    {
+      "page": "/setup",
+      "regex": "^/setup(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/setup(?:/)?$"
+    },
+    {
+      "page": "/trash",
+      "regex": "^/trash(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/trash(?:/)?$"
+    }
+  ],
+  "dataRoutes": [],
+  "rsc": {
+    "header": "rsc",
+    "varyHeader": "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+    "prefetchHeader": "next-router-prefetch",
+    "didPostponeHeader": "x-nextjs-postponed",
+    "contentTypeHeader": "text/x-component",
+    "suffix": ".rsc",
+    "prefetchSegmentHeader": "next-router-segment-prefetch",
+    "prefetchSegmentSuffix": ".segment.rsc",
+    "prefetchSegmentDirSuffix": ".segments",
+    "clientParamParsing": false,
+    "dynamicRSCPrerender": false
+  },
+  "rewriteHeaders": {
+    "pathHeader": "x-nextjs-rewritten-path",
+    "queryHeader": "x-nextjs-rewritten-query"
+  }
+}

@@ -1,6 +1,7 @@
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
 import { addItem } from '@/lib/diskIndex/operations';
+import { assertGroupCanAcceptUpload } from '@/lib/groups/limits';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
 import { readState, writeState, isPaused } from './state';
 
@@ -84,6 +85,15 @@ export async function uploadFileToTarget(
 ): Promise<'copied' | 'skipped' | 'failed' | 'paused' | { error: string }> {
   const key = getBackupKey(file);
   if (targetKeys.has(key)) return 'skipped';
+
+  try {
+    assertGroupCanAcceptUpload(targetGroupId, file.size || 0);
+  } catch (error) {
+    if (error instanceof Error && (error as Error & { code?: string }).code === 'GROUP_STORAGE_LIMIT') {
+      return { error: 'Target group storage limit is reached. Select another backup group.' };
+    }
+    throw error;
+  }
 
   const MAX_RETRIES = 3;
   let lastErr: any;

@@ -31,9 +31,13 @@ interface UploadContextValue {
   uploadQueue: UploadQueueItem[];
   uploadPanelHidden: boolean;
   uploadPanelMinimized: boolean;
+  uploadQueuePaused: boolean;
   setUploadPanelMinimized: (v: boolean) => void;
   enqueueFiles: (files: File[], targetPath: string, groupId?: string) => Promise<void>;
   cancelUpload: (id: string) => Promise<void>;
+  cancelAllUploads: () => Promise<void>;
+  pauseUploads: () => void;
+  resumeUploads: () => void;
   closeUploadPanel: () => void;
   clearCompletedUploads: () => void;
   // notify context when current path changes so it can refresh
@@ -90,9 +94,11 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
   const [uploadPanelHidden, setUploadPanelHidden] = useState(true);
   const [uploadPanelMinimized, setUploadPanelMinimized] = useState(false);
+  const [uploadQueuePaused, setUploadQueuePaused] = useState(false);
 
   const uploadQueueRef = useRef<UploadQueueItem[]>([]);
   const uploadWorkerRunningRef = useRef(false);
+  const uploadQueuePausedRef = useRef(false);
   const currentPathRef = useRef('/');
   const groupIdRef = useRef('');
   const foldersToRefreshRef = useRef<Set<string>>(new Set());
@@ -103,6 +109,18 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const cancelCleanupErrorsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => { uploadQueueRef.current = uploadQueue; }, [uploadQueue]);
+
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      const hasActiveUploads = uploadQueueRef.current.some(item => item.status === 'pending' || item.status === 'uploading');
+      if (!hasActiveUploads) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
 
   const registerRefresh = useCallback((cb: (path: string, item?: DriveItem) => void) => {
     refreshCallbacksRef.current.add(cb);
@@ -146,14 +164,22 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     const STALLED_PROGRESS_THRESHOLD_MS = 15000;
 
     const createCancelError = () => new DOMException('Upload canceled', 'AbortError');
+    const createPauseError = () => new DOMException('Upload paused', 'AbortError');
     const isCancelError = (err: unknown) => (
       err instanceof DOMException && err.name === 'AbortError'
     ) || (
       err instanceof Error && (err.name === 'AbortError' || err.message === 'Upload canceled')
     );
+    const isPauseError = (err: unknown) => (
+      err instanceof Error && err.message === 'Upload paused'
+    );
     const isItemCanceled = (id: string) => canceledItemIdsRef.current.has(id);
+    const isQueuePaused = () => uploadQueuePausedRef.current;
     const throwIfCanceled = (id: string) => {
       if (isItemCanceled(id)) throw createCancelError();
+    };
+    const throwIfPaused = () => {
+      if (isQueuePaused()) throw createPauseError();
     };
     const setActiveChunkUpload = (
       id: string,
@@ -194,6 +220,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     ): Promise<void> => {
       let lastErr: unknown;
       for (let attempt = 0; attempt < CHUNK_MAX_RETRIES; attempt++) {
+        throwIfPaused();
         throwIfCanceled(id);
         try {
           setUploadPhase(id, {
@@ -234,6 +261,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           });
           console.warn(`Chunk ${chunkIndex} of "${filename}" failed (attempt ${attempt + 1}), retrying in ${delay / 1000}s:`, err);
           await new Promise(res => setTimeout(res, delay));
+          throwIfPaused();
         }
       }
       throw lastErr;
@@ -241,6 +269,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
     try {
       while (true) {
+        if (isQueuePaused()) break;
         const next = uploadQueueRef.current.find(it => it.status === 'pending' && !isItemCanceled(it.id));
         if (!next) break;
 
@@ -262,6 +291,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         };
 
         try {
+          throwIfPaused();
           if (file.size > DIRECT_UPLOAD_MAX_SIZE) {
             // Persist uploadId in sessionStorage so resume survives page refresh
             const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
@@ -347,6 +377,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             }
 
             for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+              throwIfPaused();
               throwIfCanceled(id);
               const start = chunkIndex * CHUNK_SIZE;
               const end = Math.min(start + CHUNK_SIZE, file.size);
@@ -407,6 +438,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                   lastProgressAt: Date.now(),
                 });
                 await new Promise(res => setTimeout(res, INTER_CHUNK_DELAY_MS));
+                throwIfPaused();
                 throwIfCanceled(id);
                 applyStalledState();
               }
@@ -504,11 +536,18 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           }
 
           const stillPending = uploadQueueRef.current.some(it => it.status === 'pending');
-          if (stillPending) {
+          if (stillPending && !isQueuePaused()) {
             await new Promise(res => setTimeout(res, Math.min(1500, INTER_CHUNK_DELAY_MS)));
           }
         } catch (err) {
-          if (isCancelError(err) || isItemCanceled(id)) {
+          if (isPauseError(err) || (isQueuePaused() && isCancelError(err) && !isItemCanceled(id))) {
+            updateQueueItem(id, {
+              status: 'pending',
+              phase: undefined,
+              phaseLabel: 'Пауза',
+              retryAttempt: undefined,
+            });
+          } else if (isCancelError(err) || isItemCanceled(id)) {
             const cleanupError = cancelCleanupErrorsRef.current.get(id);
             if (cleanupError) {
               updateQueueItem(id, {
@@ -554,7 +593,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
     let filesToUpload = files;
     try {
-      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}`);
+      const groupParam = groupIdRef.current ? `&groupId=${encodeURIComponent(groupIdRef.current)}` : '';
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}${groupParam}`);
       const data = await res.json();
       const existingNames = new Set<string>(
         (data.items || [])
@@ -652,6 +692,55 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     }
   }, [updateQueueItem]);
 
+  const pauseUploads = useCallback(() => {
+    uploadQueuePausedRef.current = true;
+    setUploadQueuePaused(true);
+    for (const controller of activeUploadControllersRef.current.values()) {
+      controller.abort();
+    }
+    setUploadQueue(prev => {
+      const next = prev.map(item => (
+        item.status === 'pending' || item.status === 'uploading'
+          ? {
+              ...item,
+              status: 'pending' as const,
+              phase: undefined,
+              phaseLabel: 'Пауза',
+              retryAttempt: undefined,
+            }
+          : item
+      ));
+      uploadQueueRef.current = next;
+      return next;
+    });
+    setUploadPanelHidden(false);
+  }, []);
+
+  const resumeUploads = useCallback(() => {
+    uploadQueuePausedRef.current = false;
+    setUploadQueuePaused(false);
+    setUploadPanelHidden(false);
+    setUploadQueue(prev => {
+      const next = prev.map(item => (
+        item.status === 'pending' && item.phaseLabel === 'Пауза'
+          ? { ...item, phaseLabel: 'Ожидает возобновления' }
+          : item
+      ));
+      uploadQueueRef.current = next;
+      return next;
+    });
+    runUploadWorker();
+  }, [runUploadWorker]);
+
+  const cancelAllUploads = useCallback(async () => {
+    uploadQueuePausedRef.current = false;
+    setUploadQueuePaused(false);
+    const ids = uploadQueueRef.current
+      .filter(item => item.status === 'pending' || item.status === 'uploading')
+      .map(item => item.id);
+    await Promise.all(ids.map(id => cancelUpload(id)));
+  }, [cancelUpload]);
+
   const hasActiveUploads = uploadQueue.some(it => it.status === 'pending' || it.status === 'uploading');
 
   const closeUploadPanel = useCallback(() => {
@@ -686,9 +775,13 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       uploadQueue,
       uploadPanelHidden,
       uploadPanelMinimized,
+      uploadQueuePaused,
       setUploadPanelMinimized,
       enqueueFiles,
       cancelUpload,
+      cancelAllUploads,
+      pauseUploads,
+      resumeUploads,
       closeUploadPanel,
       clearCompletedUploads,
       setCurrentPath,

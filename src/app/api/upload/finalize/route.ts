@@ -10,6 +10,7 @@ import {
 import { isUploadCancellationRequested, requestUploadCancellation } from "@/lib/upload/cancelRegistry";
 import { addItem } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { assertGroupCanAcceptUpload } from "@/lib/groups/limits";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { handleApiError } from "@/lib/api-error";
@@ -89,9 +90,17 @@ export async function POST(req: Request) {
 
     let indexedItem: typeof item | undefined;
     try {
+      assertGroupCanAcceptUpload(groupId, item.size);
       addItem(groupId, item);
       indexedItem = item;
     } catch (indexErr) {
+      if (indexErr instanceof Error && (indexErr as Error & { code?: string }).code === 'GROUP_STORAGE_LIMIT') {
+        return NextResponse.json({
+          error: "В этой группе осталось меньше 20 ГБ свободного лимита. Выберите другую группу для загрузки.",
+          code: 'GROUP_STORAGE_LIMIT',
+          usage: (indexErr as Error & { usage?: unknown }).usage,
+        }, { status: 409 });
+      }
       logUploadEvent("error", "Failed to index chunked upload", {
         uploadId,
         message: indexErr instanceof Error ? indexErr.message : String(indexErr),

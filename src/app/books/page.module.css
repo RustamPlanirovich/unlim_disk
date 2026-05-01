@@ -889,6 +889,7 @@
 /* Actions - Redesigned for grid view */
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 8px;
   margin-top: 8px;
@@ -900,11 +901,19 @@
   transition: all 0.3s ease;
 }
 
+.bookGrid .actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: calc(100% - 16px);
+  box-sizing: border-box;
+}
+
 /* Small size - compact actions */
 .bookGrid[data-size="small"] .actions {
   padding: 4px;
   gap: 2px;
   margin-top: 6px;
+  width: 100%;
 }
 
 /* Medium size - overlay actions on hover */
@@ -917,6 +926,7 @@
   top: 8px;
   right: 8px;
   left: 8px;
+  width: auto;
   margin-top: 0;
   background: color-mix(in srgb, var(--md-sys-color-surface) 84%, transparent);
   backdrop-filter: blur(14px);
@@ -938,6 +948,7 @@
   padding: 10px;
   gap: 6px;
   margin-top: 12px;
+  width: 100%;
 }
 
 .actionBtn {
@@ -989,6 +1000,42 @@
 
 .actionBtn:active {
   transform: translateY(0);
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px 0 4px;
+  flex-wrap: wrap;
+}
+
+.paginationBtn {
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 45%, transparent);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.paginationBtn:hover:not(:disabled) {
+  background: var(--md-sys-color-surface-variant);
+  border-color: var(--md-sys-color-outline);
+}
+
+.paginationBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.paginationInfo {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Color-coded action buttons */

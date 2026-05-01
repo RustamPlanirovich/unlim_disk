@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "functions": {
+    "/api/download/control": {},
+    "/api/download/start": {},
+    "/api/download/status": {}
+  }
+}

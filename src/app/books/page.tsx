@@ -13,8 +13,8 @@ import PdfCover from "@/components/viewers/PdfCover";
 import EpubCover from "@/components/viewers/EpubCover";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import Sidebar from "@/components/Sidebar";
-import { BookItem, UploadProgressState, BOOK_MIME_TYPES, BOOK_EXTENSIONS, CATEGORIES } from "@/lib/books/types";
-import { formatSize, formatSpeed } from "@/lib/files/formatters";
+import { BookItem, BOOK_MIME_TYPES, BOOK_EXTENSIONS, CATEGORIES } from "@/lib/books/types";
+import { formatSize } from "@/lib/files/formatters";
 import { useBookFiltering } from "@/hooks/useBookFiltering";
 import { useBookUpload } from "@/hooks/useBookUpload";
 import CategorySidebar from "@/components/books/CategorySidebar";
@@ -23,6 +23,7 @@ import BookDetailModal from "@/components/books/BookDetailModal";
 
 const EpubViewer = dynamic(() => import("@/components/viewers/EpubViewer"), { ssr: false });
 const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), { ssr: false });
+const BOOKS_PER_PAGE = 50;
 
 export default function LibraryPage() {
   const router = useRouter();
@@ -40,6 +41,7 @@ export default function LibraryPage() {
   const [bookDetail, setBookDetail] = useState<BookItem | null>(null);
   const [readerContext, setReaderContext] = useState<BookItem | null>(null);
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
+  const [currentPage, setCurrentPage] = useState(1);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isBook = useCallback((item: { mimeType?: string; filename?: string }): boolean => {
@@ -74,11 +76,23 @@ export default function LibraryPage() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [readerContext, bookDetail, mobileMenuOpen]);
 
-  const { uploading, uploadProgress, isDragging, handleFileUpload } = useBookUpload({
+  const { isDragging, handleFileUpload } = useBookUpload({
     onUploadComplete: fetchBooks,
   });
 
   const filteredBooks = useBookFiltering({ books, searchQuery, selectedCategory, sortBy, sortOrder });
+  const totalPages = Math.max(1, Math.ceil(filteredBooks.length / BOOKS_PER_PAGE));
+  const pageStart = (currentPage - 1) * BOOKS_PER_PAGE;
+  const pageEnd = pageStart + BOOKS_PER_PAGE;
+  const paginatedBooks = filteredBooks.slice(pageStart, pageEnd);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, selectedCategory, sortBy, sortOrder]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
 
   const assignCategory = async (bookId: number, category: string) => {
     const book = books.find(b => b.id === bookId);
@@ -247,8 +261,8 @@ export default function LibraryPage() {
                 </select>
               </div>
               <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} />
-              <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-                <Upload size={18} /> {uploading ? 'Загрузка...' : 'Добавить книги'}
+              <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()}>
+                <Upload size={18} /> Добавить книги
               </button>
             </div>
           </div>
@@ -279,7 +293,7 @@ export default function LibraryPage() {
               </div>
             ) : (
               <div className={viewMode === 'grid' ? styles['bookGrid'] : styles['bookList']} data-size={coverSize}>
-                {filteredBooks.map(book => (
+                {paginatedBooks.map(book => (
                   <BookCard
                     key={book.id}
                     book={book}
@@ -294,37 +308,35 @@ export default function LibraryPage() {
                 ))}
               </div>
             )}
+            {!loading && filteredBooks.length > BOOKS_PER_PAGE && (
+              <div className={styles['pagination']}>
+                <button
+                  className={styles['paginationBtn']}
+                  onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                  disabled={currentPage === 1}
+                >
+                  Назад
+                </button>
+                <span className={styles['paginationInfo']}>
+                  {pageStart + 1}-{Math.min(pageEnd, filteredBooks.length)} из {filteredBooks.length} · страница {currentPage} / {totalPages}
+                </span>
+                <button
+                  className={styles['paginationBtn']}
+                  onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                  disabled={currentPage === totalPages}
+                >
+                  Вперёд
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
 
-      {isDragging && !uploading && (
+      {isDragging && (
         <div className={styles['dropZoneOverlay']} onClick={() => {}}>
           <div className={styles['dropZoneContent']}>
             <Upload size={64} /><h2>Перетащите книги для загрузки</h2><p>Книги будут добавлены в библиотеку</p>
-          </div>
-        </div>
-      )}
-
-      {uploading && (
-        <div className={styles['uploadOverlay']}>
-          <div className={styles['uploadModal']}>
-            <h2>Загрузка книг...</h2>
-            {uploadProgress ? (
-              <div style={{ marginTop: '16px' }}>
-                <p style={{ color: 'var(--md-sys-color-on-surface-variant)', marginBottom: '8px' }}>Загрузка книги {uploadProgress.current} из {uploadProgress.total}</p>
-                <p style={{ fontWeight: 500, marginBottom: '16px' }}>{uploadProgress.filename}</p>
-                {uploadProgress.progressPercent !== undefined && (
-                  <div>
-                    <div className={styles['progressBarBg']}><div className={styles['progressBarFill']} style={{ width: `${uploadProgress.progressPercent}%` }} /></div>
-                    <div className={styles['progressStats']}>
-                      <span>{formatSize(uploadProgress.loadedBytes || 0)} / {formatSize(uploadProgress.totalBytes || 0)}</span>
-                      <span>{formatSpeed(uploadProgress.speedBps || 0)}</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : <p>Начало загрузки...</p>}
           </div>
         </div>
       )}

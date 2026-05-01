@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckCircle2, XCircle, Clock, Loader2, Minimize2, X } from 'lucide-react';
+import { CheckCircle2, XCircle, Clock, Loader2, Minimize2, X, Pause, Play, Square } from 'lucide-react';
 import { useUpload } from '@/contexts/UploadContext';
 import styles from '@/app/page.module.css';
 
@@ -39,8 +39,12 @@ export default function UploadPanelOverlay() {
     uploadQueue,
     uploadPanelHidden,
     uploadPanelMinimized,
+    uploadQueuePaused,
     setUploadPanelMinimized,
     cancelUpload,
+    cancelAllUploads,
+    pauseUploads,
+    resumeUploads,
     closeUploadPanel,
     clearCompletedUploads,
   } = useUpload();
@@ -78,7 +82,7 @@ export default function UploadPanelOverlay() {
         title="Показать очередь загрузки"
       >
         {hasActiveUploads ? (
-          <Loader2 size={18} className={styles['uploadIndicatorSpin']} />
+          uploadQueuePaused ? <Pause size={18} /> : <Loader2 size={18} className={styles['uploadIndicatorSpin']} />
         ) : uploadStats.failed > 0 ? (
           <XCircle size={18} />
         ) : (
@@ -86,7 +90,7 @@ export default function UploadPanelOverlay() {
         )}
         <span className={styles['uploadIndicatorText']}>
           {hasActiveUploads
-            ? `${uploadStats.completed + uploadStats.failed}/${uploadStats.total}`
+            ? uploadQueuePaused ? 'Пауза' : `${uploadStats.completed + uploadStats.failed}/${uploadStats.total}`
             : `${uploadStats.total}`}
         </span>
         {hasActiveUploads && (
@@ -101,7 +105,7 @@ export default function UploadPanelOverlay() {
       <div className={styles['uploadPanelHeader']}>
         <div className={styles['uploadPanelTitle']}>
           {hasActiveUploads ? (
-            <Loader2 size={18} className={styles['uploadIndicatorSpin']} />
+            uploadQueuePaused ? <Pause size={18} /> : <Loader2 size={18} className={styles['uploadIndicatorSpin']} />
           ) : uploadStats.failed > 0 ? (
             <XCircle size={18} />
           ) : (
@@ -109,11 +113,33 @@ export default function UploadPanelOverlay() {
           )}
           <span>
             {hasActiveUploads
-              ? `Загрузка: ${uploadStats.completed + uploadStats.failed}/${uploadStats.total}`
+              ? uploadQueuePaused
+                ? `Загрузка на паузе · ${uploadStats.completed + uploadStats.failed}/${uploadStats.total}`
+                : `Загрузка: ${uploadStats.completed + uploadStats.failed}/${uploadStats.total}`
               : `Загрузка завершена · ${uploadStats.completed} из ${uploadStats.total}`}
           </span>
         </div>
         <div className={styles['uploadPanelControls']}>
+          {hasActiveUploads && (
+            <button
+              className={styles['uploadPanelIconBtn']}
+              onClick={uploadQueuePaused ? resumeUploads : pauseUploads}
+              title={uploadQueuePaused ? 'Продолжить всю загрузку' : 'Поставить всю загрузку на паузу'}
+              aria-label={uploadQueuePaused ? 'Продолжить всю загрузку' : 'Поставить всю загрузку на паузу'}
+            >
+              {uploadQueuePaused ? <Play size={16} /> : <Pause size={16} />}
+            </button>
+          )}
+          {hasActiveUploads && (
+            <button
+              className={styles['uploadPanelIconBtn']}
+              onClick={() => { void cancelAllUploads(); }}
+              title="Отменить всю загрузку"
+              aria-label="Отменить всю загрузку"
+            >
+              <Square size={15} />
+            </button>
+          )}
           <button
             className={styles['uploadPanelIconBtn']}
             onClick={() => setUploadPanelMinimized(true)}

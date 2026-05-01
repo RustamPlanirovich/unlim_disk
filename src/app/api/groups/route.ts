@@ -2,9 +2,16 @@ import { NextResponse } from 'next/server';
 import { loadGroups, saveGroups } from '@/lib/groups/storage';
 import type { GroupsConfig } from '@/lib/groups/types';
 import { handleApiError } from '@/lib/api-error';
+import { getGroupUsage } from '@/lib/groups/limits';
 
 export async function GET() {
-  return NextResponse.json(loadGroups());
+  const config = loadGroups();
+  return NextResponse.json({
+    groups: config.groups.map(group => ({
+      ...group,
+      ...getGroupUsage(group.id),
+    })),
+  });
 }
 
 export async function POST(req: Request) {

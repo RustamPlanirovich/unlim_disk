@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2, Plus, Check, X, Edit2, Trash2, AlertCircle, ExternalLink, Users } from 'lucide-react';
 import type { GroupConfig } from '@/lib/groups/types';
+import { formatSize } from '@/lib/files/formatters';
 import styles from '@/app/backup/page.module.css';
 
 interface GroupsSectionProps {
@@ -34,6 +35,11 @@ export default function GroupsSection({
   error, onAdd, onDelete, onStartEdit, onSaveEdit, roleLabel, roleBadgeClass,
   onOpenMembers, memberCounts,
 }: GroupsSectionProps) {
+  const usagePercent = (group: GroupConfig) => {
+    if (!group.limitBytes) return 0;
+    return Math.min(100, Math.max(0, ((group.usageBytes || 0) / group.limitBytes) * 100));
+  };
+
   return (
     <section className={styles['section']}>
       <div className={styles['sectionHeader']}>
@@ -72,7 +78,7 @@ export default function GroupsSection({
 
       <div className={styles['groupList']}>
         {groups.map(g => (
-          <div key={g.id} className={styles['groupRow']}>
+          <div key={g.id} className={`${styles['groupRow']} ${g.isUploadBlocked ? styles['groupRowBlocked'] : g.isNearLimit ? styles['groupRowWarn'] : ''}`}>
             {editingGroup === g.id ? (
               <>
                 <input className={styles['inputInline']} value={editName} onChange={e => setEditName(e.target.value)} />
@@ -89,6 +95,13 @@ export default function GroupsSection({
                 <span className={styles['groupName']}>{g.name}</span>
                 <span className={styles['groupId']}>{g.id}</span>
                 <span className={`${styles['badge']} ${roleBadgeClass(g.role)}`}>{roleLabel(g.role)}</span>
+                {g.limitBytes !== undefined && (
+                  <span className={`${styles['usageBadge']} ${g.isUploadBlocked ? styles['usageBlocked'] : g.isNearLimit ? styles['usageWarn'] : ''}`}>
+                    {formatSize(g.usageBytes || 0)} / {formatSize(g.limitBytes)}
+                    {g.isUploadBlocked && ' · заполнена'}
+                    {!g.isUploadBlocked && g.isNearLimit && ' · осталось < 20 ГБ'}
+                  </span>
+                )}
                 {memberCounts[g.id] !== undefined && (
                   <button
                     className={styles['memberCount']}
@@ -110,6 +123,16 @@ export default function GroupsSection({
                 <button className={styles['iconBtn']} onClick={() => onStartEdit(g)} title="Редактировать"><Edit2 size={15} /></button>
                 <button className={styles['iconBtn']} onClick={() => onDelete(g.id)} title="Удалить"><Trash2 size={15} /></button>
               </>
+            )}
+            {editingGroup !== g.id && g.limitBytes !== undefined && (
+              <div className={styles['groupUsage']}>
+                <div className={styles['groupUsageBar']}>
+                  <div className={styles['groupUsageFill']} style={{ width: `${usagePercent(g)}%` }} />
+                </div>
+                <span>
+                  Доступно для загрузки: {formatSize(g.uploadAllowedBytes || 0)}
+                </span>
+              </div>
             )}
           </div>
         ))}

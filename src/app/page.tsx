@@ -83,6 +83,7 @@ export default function Dashboard() {
   // Backup status
   const backupStatus = useBackupStatus(5000);
   const backupRunning = backupStatus.status === 'running';
+  const selectedGroup = groups.find(g => g.id === selectedGroupId);
 
   // Share modal
   const [shareFolderContext, setShareFolderContext] = useState<DriveItem | null>(null);
@@ -265,13 +266,23 @@ export default function Dashboard() {
 
   // Drag-drop
   const onDroppedFiles = useCallback((files: File[]) => {
+    const group = groups.find(g => g.id === selectedGroupIdRef.current);
+    if (group?.isUploadBlocked) {
+      pushNotice('Эта группа заполнена. Выберите другую группу для загрузки.', 'error');
+      return;
+    }
     enqueueFiles(files, currentPathRef.current, selectedGroupIdRef.current);
-  }, [enqueueFiles]);
+  }, [enqueueFiles, groups, pushNotice]);
   const { isDragging, setIsDragging } = useDriveDragDrop({ onFiles: onDroppedFiles, itemsRef });
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+    if (selectedGroup?.isUploadBlocked) {
+      pushNotice('Эта группа заполнена. Выберите другую группу для загрузки.', 'error');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     enqueueFiles(Array.from(files), currentPath, selectedGroupId);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };

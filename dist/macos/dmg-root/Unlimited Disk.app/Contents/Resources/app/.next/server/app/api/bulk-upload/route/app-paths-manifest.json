@@ -1,0 +1,3 @@
+{
+  "/api/bulk-upload/route": "app/api/bulk-upload/route.js"
+}
