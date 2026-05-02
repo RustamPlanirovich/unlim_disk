@@ -12,7 +12,7 @@
 }
 
 .collapsed {
-  width: 70px;
+  width: 72px;
 }
 
 .brand {
@@ -30,9 +30,10 @@
 }
 
 .collapsed .brand {
-  padding: 24px 0;
+  min-height: 72px;
+  padding: 14px 0 10px;
   flex-direction: column;
-  gap: 16px;
+  gap: 0;
 }
 
 .brandIcon {
@@ -48,7 +49,8 @@
 }
 
 .collapsed .nav {
-  padding: 16px 4px;
+  padding: 10px 8px 16px;
+  gap: 10px;
 }
 
 .navItem {
@@ -66,7 +68,10 @@
 }
 
 .collapsed .navItem {
-  padding: 12px;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  padding: 0;
   justify-content: center;
   gap: 0;
 }
@@ -91,8 +96,8 @@
 
 .collapsed .backupBadge {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 5px;
+  right: 5px;
   margin-left: 0;
 }
 
@@ -274,5 +279,192 @@
 
   .collapseBtn {
     display: none;
+  }
+}
+
+/* Neumorphism skin */
+.sidebar {
+  background: var(--neu-surface);
+  border-right: 1px solid var(--neu-border);
+  box-shadow: 12px 0 28px rgba(148, 163, 184, 0.18);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.brand {
+  color: var(--md-sys-color-on-surface);
+  border-bottom: 1px solid transparent;
+}
+
+.brandIcon {
+  color: var(--neu-accent);
+  filter: none;
+}
+
+.collapsed .brandIcon {
+  display: none;
+}
+
+.nav {
+  gap: 8px;
+}
+
+.navItem,
+.groupSwitcherBtn,
+.collapseBtn,
+.mobileCloseBtn {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.navItem {
+  border-radius: var(--neu-radius-md);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.collapsed .navItem {
+  border-radius: 18px;
+  box-sizing: border-box;
+}
+
+.collapsed .navItem svg {
+  width: 19px;
+  height: 19px;
+}
+
+.navItem:hover,
+.groupSwitcherBtn:hover,
+.collapseBtn:hover,
+.mobileCloseBtn:hover {
+  background: var(--neu-surface-raised);
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--neu-shadow-soft);
+}
+
+.navItem:active,
+.groupSwitcherBtn:active,
+.collapseBtn:active,
+.mobileCloseBtn:active {
+  box-shadow: var(--neu-inset-soft);
+  transform: translateY(1px);
+}
+
+.collapsed .navItem:active,
+.collapsed .collapseBtn:active {
+  transform: scale(0.96);
+}
+
+.navItem.active {
+  background: var(--neu-surface);
+  color: var(--neu-accent);
+  border-color: color-mix(in srgb, var(--neu-accent) 18%, var(--neu-border));
+  box-shadow: var(--neu-inset);
+}
+
+.backupBadge {
+  color: var(--neu-success);
+}
+
+.collapsed .collapseBtn {
+  position: static;
+  width: 38px;
+  height: 38px;
+  margin: 0 auto;
+  border-radius: 14px;
+  transform: none;
+  color: var(--neu-accent);
+}
+
+.collapsed .collapseBtn:hover {
+  transform: none;
+}
+
+.groupSwitcherBtn {
+  border-radius: var(--neu-radius-sm);
+  color: var(--md-sys-color-on-surface);
+  transition: box-shadow 0.2s ease, color 0.2s ease, background 0.2s ease;
+}
+
+.groupDropdown {
+  background: var(--neu-surface-raised);
+  border: 1px solid var(--neu-border);
+  border-radius: var(--neu-radius-md);
+  box-shadow: var(--neu-shadow);
+  padding: 6px;
+}
+
+.groupDropdownItem {
+  border-radius: var(--neu-radius-sm);
+}
+
+.groupDropdownItem:hover {
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.groupDropdownActive {
+  color: var(--neu-accent);
+}
+
+.groupDropdownWarn {
+  color: var(--neu-warning);
+}
+
+.groupDropdownBlocked {
+  color: var(--neu-danger);
+}
+
+.mobileOverlay {
+  background: rgba(15, 23, 42, 0.38);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+@media (max-width: 768px) {
+  .sidebar {
+    left: -320px;
+    width: min(86vw, 300px) !important;
+    padding: 12px;
+    border-radius: 0 28px 28px 0;
+    box-shadow: 18px 0 42px rgba(15, 23, 42, 0.24);
+  }
+
+  .mobileOpen {
+    left: 0;
+  }
+
+  .brand {
+    justify-content: flex-start;
+    padding: 18px 52px 18px 14px;
+  }
+
+  .nav {
+    padding: 8px 4px 16px;
+    gap: 10px;
+  }
+
+  .navItem {
+    min-height: 48px;
+    padding: 14px 16px;
+    border-radius: 18px;
+  }
+
+  .groupSwitcher {
+    padding: 4px;
+  }
+
+  .groupSwitcherBtn {
+    min-height: 48px;
+    padding: 12px 14px;
+  }
+
+  .mobileCloseBtn {
+    top: 18px;
+    right: 18px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    color: var(--md-sys-color-on-surface);
   }
 }

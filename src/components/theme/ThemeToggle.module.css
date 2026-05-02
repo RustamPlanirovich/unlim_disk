@@ -4,24 +4,27 @@
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 12px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid var(--glass-border);
+  border-radius: 15px;
+  background: var(--neu-surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--neu-border);
   color: var(--text-main);
   transition: all 0.2s ease;
   cursor: pointer;
+  box-shadow: var(--neu-shadow-tight);
 }
 
 .toggleButton:hover {
-  background: var(--surface-dark);
-  border-color: var(--primary-accent);
-  transform: scale(1.05);
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 24%, var(--neu-border));
+  box-shadow: var(--neu-shadow-soft);
+  transform: translateY(-1px);
 }
 
 .toggleButton:active {
-  transform: scale(0.95);
+  transform: scale(0.96);
+  box-shadow: var(--neu-inset-soft);
 }
 
 .toggleButton svg {

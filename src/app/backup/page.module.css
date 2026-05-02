@@ -862,3 +862,251 @@
   text-decoration: underline dotted;
   margin-left: 4px;
 }
+
+/* Neumorphism skin */
+.container {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--neu-bg) 88%, white), var(--neu-bg) 48%, color-mix(in srgb, var(--neu-bg) 94%, #94a3b8));
+}
+
+.header,
+.section,
+.modal,
+.groupRow,
+.addGroupForm,
+.recoveryStep,
+.healthCard,
+.logRow,
+.fileRow,
+.groupResetRow {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow);
+}
+
+.header {
+  margin: 16px 16px 0;
+  padding: 20px 24px;
+  border-bottom: 0;
+  border-radius: var(--neu-radius-lg);
+}
+
+.content {
+  padding: 24px 32px 32px;
+}
+
+.section {
+  border-radius: var(--neu-radius-lg);
+}
+
+.sectionHint,
+.input,
+.inputInline,
+.select,
+.selectInline,
+.checkboxLabel,
+.groupUsageBar,
+.progressBarBg {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.sectionHint {
+  border-left: 0;
+  border-radius: var(--neu-radius-md);
+}
+
+.sectionHint code {
+  background: transparent;
+  box-shadow: var(--neu-inset-soft);
+}
+
+.input,
+.inputInline,
+.select,
+.selectInline {
+  border-radius: 14px;
+}
+
+.input:focus,
+.inputInline:focus,
+.select:focus,
+.selectInline:focus {
+  border-color: color-mix(in srgb, var(--neu-accent) 36%, var(--neu-border));
+  box-shadow: var(--neu-inset), 0 0 0 3px color-mix(in srgb, var(--neu-accent) 12%, transparent);
+}
+
+.addBtn,
+.iconBtn,
+.healthRefreshBtn,
+.btnSecondary,
+.btnWarning,
+.btnDanger {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+  color: var(--md-sys-color-on-surface);
+}
+
+.addBtn:hover,
+.iconBtn:hover,
+.healthRefreshBtn:hover,
+.btnSecondary:hover,
+.btnWarning:hover:not(:disabled),
+.btnDanger:hover:not(:disabled) {
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.btnPrimary {
+  background: var(--neu-accent);
+  color: var(--md-sys-color-on-primary);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-soft);
+}
+
+.btnPrimary:hover:not(:disabled) {
+  box-shadow: var(--neu-shadow);
+}
+
+.btnWarning {
+  color: var(--neu-warning);
+}
+
+.btnDanger {
+  color: var(--md-sys-color-error);
+}
+
+.groupRow,
+.recoveryStep,
+.healthCard,
+.logRow,
+.fileRow,
+.groupResetRow {
+  border-radius: var(--neu-radius-md);
+}
+
+.groupRowWarn {
+  border-color: color-mix(in srgb, var(--neu-warning) 34%, var(--neu-border));
+}
+
+.groupRowBlocked {
+  border-color: color-mix(in srgb, var(--neu-danger) 34%, var(--neu-border));
+  background: var(--neu-surface);
+}
+
+.badge,
+.usageBadge,
+.groupResetRole,
+.recoveryStepBadge,
+.logBadge {
+  box-shadow: var(--neu-inset-soft);
+}
+
+.recoveryStep {
+  opacity: 1;
+}
+
+.recoveryStepActive {
+  border-color: color-mix(in srgb, var(--neu-accent) 30%, var(--neu-border));
+  box-shadow: var(--neu-inset-soft);
+}
+
+.recoveryInfo,
+.rateLimitBanner,
+.errorBox,
+.errorItem {
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.progressBarFill,
+.groupUsageFill {
+  background: linear-gradient(90deg, var(--neu-accent), var(--neu-warning), var(--neu-danger));
+}
+
+.modalOverlay {
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.modal {
+  border-radius: var(--neu-radius-lg);
+}
+
+.modalHeader {
+  border-bottom-color: var(--neu-outline);
+}
+
+@media (max-width: 768px) {
+  .header {
+    margin: 10px 10px 0;
+    padding: 14px;
+    border-radius: 22px;
+  }
+
+  .hamburgerBtn {
+    width: 42px;
+    height: 42px;
+    border-radius: 15px;
+    background: var(--neu-surface);
+    border: 1px solid var(--neu-border);
+    box-shadow: var(--neu-shadow-tight);
+  }
+
+  .content {
+    padding: 14px 12px 28px;
+    gap: 20px;
+  }
+
+  .section {
+    padding: 18px;
+    border-radius: 22px;
+  }
+
+  .sectionHeader {
+    align-items: flex-start;
+    gap: 12px;
+    flex-direction: column;
+  }
+
+  .addGroupForm,
+  .groupRow,
+  .backupActions,
+  .groupResetConfirm {
+    align-items: stretch;
+  }
+
+  .btnPrimary,
+  .btnSecondary,
+  .btnWarning,
+  .btnDanger,
+  .addBtn {
+    width: 100%;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  .groupRow {
+    padding: 14px;
+  }
+
+  .groupName,
+  .groupId {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .modalOverlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal {
+    max-height: 84vh;
+    border-radius: 28px 28px 0 0;
+    box-shadow: 0 -16px 36px rgba(15, 23, 42, 0.24);
+  }
+}

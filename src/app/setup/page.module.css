@@ -121,3 +121,86 @@
   overflow-y: auto;
   user-select: all;
 }
+
+/* Neumorphism skin */
+.container {
+  min-height: 100dvh;
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--neu-bg) 88%, white), var(--neu-bg) 48%, color-mix(in srgb, var(--neu-bg) 94%, #94a3b8));
+  padding: 20px;
+}
+
+.setupCard {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  border-radius: 28px;
+  box-shadow: var(--neu-shadow);
+}
+
+.brandIcon {
+  color: var(--neu-accent);
+}
+
+.input,
+.sessionStringBox {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  border-radius: 16px;
+  box-shadow: var(--neu-inset-soft);
+}
+
+.input:focus {
+  border-color: color-mix(in srgb, var(--neu-accent) 36%, var(--neu-border));
+  box-shadow: var(--neu-inset), 0 0 0 3px color-mix(in srgb, var(--neu-accent) 12%, transparent);
+}
+
+.button {
+  background: var(--neu-accent);
+  border: 1px solid var(--neu-border);
+  border-radius: 18px;
+  box-shadow: var(--neu-shadow-soft);
+}
+
+.button:hover:not(:disabled) {
+  background: var(--neu-accent);
+  box-shadow: var(--neu-shadow);
+  transform: translateY(-1px);
+}
+
+.button:active:not(:disabled) {
+  box-shadow: var(--neu-inset-soft);
+  transform: translateY(1px);
+}
+
+.errorBox,
+.successBox {
+  border-radius: 18px;
+  box-shadow: var(--neu-inset-soft);
+}
+
+@media (max-width: 560px) {
+  .container {
+    align-items: flex-start;
+    padding: 12px;
+  }
+
+  .setupCard {
+    width: 100%;
+    padding: 24px 18px;
+    border-radius: 24px;
+  }
+
+  .brand {
+    font-size: 1.22rem;
+    align-items: flex-start;
+  }
+
+  .title {
+    font-size: 1rem;
+  }
+
+  .button,
+  .input {
+    min-height: 46px;
+  }
+}

@@ -313,3 +313,140 @@
   color: var(--md-sys-color-error);
   font-weight: 500;
 }
+
+/* Neumorphism skin */
+.container {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--neu-bg) 88%, white), var(--neu-bg) 48%, color-mix(in srgb, var(--neu-bg) 94%, #94a3b8));
+}
+
+.header,
+.section,
+.groupResetRow {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow);
+}
+
+.header {
+  margin: 16px 16px 0;
+  padding: 20px 24px;
+  border-bottom: 0;
+  border-radius: var(--neu-radius-lg);
+}
+
+.content {
+  padding: 24px 32px 32px;
+}
+
+.section {
+  border-radius: var(--neu-radius-lg);
+}
+
+.input,
+.toggle,
+.groupResetRole {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.input {
+  border-radius: 14px;
+}
+
+.input:focus {
+  border-color: color-mix(in srgb, var(--neu-accent) 36%, var(--neu-border));
+  box-shadow: var(--neu-inset), 0 0 0 3px color-mix(in srgb, var(--neu-accent) 12%, transparent);
+}
+
+.toggleOn {
+  background: var(--neu-accent);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.toggleThumb {
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.btnPrimary,
+.btnSecondary,
+.btnDanger,
+.btnSuccess,
+.hamburgerBtn {
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.btnPrimary {
+  background: var(--neu-accent);
+}
+
+.btnSecondary,
+.hamburgerBtn {
+  background: var(--neu-surface);
+}
+
+.btnDanger {
+  background: var(--neu-surface);
+  color: var(--md-sys-color-error);
+}
+
+.btnPrimary:hover:not(:disabled),
+.btnSecondary:hover,
+.btnDanger:hover:not(:disabled) {
+  box-shadow: var(--neu-inset-soft);
+}
+
+.errorBox {
+  box-shadow: var(--neu-inset-soft);
+}
+
+.groupResetRow {
+  border-radius: var(--neu-radius-md);
+}
+
+@media (max-width: 768px) {
+  .header {
+    margin: 10px 10px 0;
+    padding: 14px;
+    border-radius: 22px;
+  }
+
+  .hamburgerBtn {
+    width: 42px;
+    height: 42px;
+    border-radius: 15px;
+    justify-content: center;
+  }
+
+  .content {
+    padding: 14px 12px 28px;
+    gap: 20px;
+  }
+
+  .section {
+    max-width: none;
+    padding: 18px;
+    border-radius: 22px;
+  }
+
+  .actions,
+  .groupResetConfirm {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .btnPrimary,
+  .btnSecondary,
+  .btnDanger,
+  .btnSuccess {
+    width: 100%;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  .groupResetRow {
+    align-items: stretch;
+  }
+}

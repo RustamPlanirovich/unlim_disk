@@ -2004,3 +2004,634 @@ textarea.inputField {
     -webkit-backdrop-filter: none;
   }
 }
+
+/* Neumorphism skin */
+.container {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--neu-bg) 88%, white), var(--neu-bg) 48%, color-mix(in srgb, var(--neu-bg) 94%, #94a3b8));
+}
+
+.categorySidebar,
+.header,
+.bookCard,
+.bookListRow,
+.actions,
+.uploadModal,
+.bookDetailModal,
+.readerModal,
+.mobileBottomNav,
+.mobileCategoryChips,
+.fabOptionLabel {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.categorySidebar {
+  border-top: 16px solid transparent;
+  border-bottom: 16px solid transparent;
+  border-left: 16px solid transparent;
+  border-right: 1px solid var(--neu-border);
+  border-radius: 0 28px 28px 0;
+}
+
+.categoryHeader {
+  border-bottom: 1px solid var(--neu-outline);
+}
+
+.categoryItem,
+.toggleCategoriesBtn,
+.viewToggle,
+.coverSizeToggle,
+.showCategoriesBtn,
+.sortSelect,
+.searchBar,
+.mobileCategoryChip {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.categoryItem {
+  border-radius: 16px;
+}
+
+.categoryItem:hover,
+.showCategoriesBtn:hover,
+.mobileCategoryChip:hover {
+  background: var(--neu-surface-raised);
+  box-shadow: var(--neu-shadow-soft);
+}
+
+.categoryItem.categoryActive,
+.viewBtn.active,
+.coverSizeBtn.active,
+.mobileCategoryChipActive {
+  background: var(--neu-surface);
+  color: var(--neu-accent);
+  border-color: color-mix(in srgb, var(--neu-accent) 24%, var(--neu-border));
+  box-shadow: var(--neu-inset);
+}
+
+.categoryActive .categoryName,
+.bookTitle:hover {
+  color: var(--neu-accent);
+}
+
+.categoryCount,
+.mobileCategoryChipCount,
+.stats {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+  color: var(--md-sys-color-on-surface);
+}
+
+.header {
+  height: 82px;
+  border-bottom: 0;
+  padding: 14px 28px;
+  margin: 16px 16px 0;
+  border-radius: var(--neu-radius-lg);
+  flex-shrink: 0;
+}
+
+.searchBar,
+.sortSelect {
+  border-radius: 20px;
+  box-shadow: var(--neu-inset-soft);
+}
+
+.searchBar:focus-within,
+.sortSelect:focus {
+  border-color: color-mix(in srgb, var(--neu-accent) 36%, var(--neu-border));
+  box-shadow: var(--neu-inset), 0 0 0 3px color-mix(in srgb, var(--neu-accent) 12%, transparent);
+}
+
+.viewBtn,
+.coverSizeBtn,
+.actionBtn,
+.modalBtnSecondary,
+.btnSecondary,
+.viewerCloseBtn {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.viewBtn:hover,
+.coverSizeBtn:hover,
+.actionBtn:hover,
+.modalBtnSecondary:hover,
+.btnSecondary:hover,
+.viewerCloseBtn:hover {
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+  color: var(--md-sys-color-on-surface);
+}
+
+.uploadBtn,
+.emptyUploadBtn,
+.btnPrimary,
+.modalBtn,
+.fabMain {
+  background: var(--neu-accent);
+  color: var(--md-sys-color-on-primary);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-soft);
+}
+
+.uploadBtn:hover,
+.emptyUploadBtn:hover,
+.btnPrimary:hover,
+.modalBtn:hover,
+.fabMain:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--neu-shadow);
+  filter: none;
+}
+
+.content {
+  padding: 24px 28px 32px;
+}
+
+.bookGrid {
+  gap: 24px;
+}
+
+.bookCard {
+  border-radius: var(--neu-radius-lg);
+  overflow: visible;
+}
+
+.bookCard::before {
+  display: none;
+}
+
+.bookCard:hover {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 20%, var(--neu-border));
+  box-shadow: var(--neu-shadow), 0 0 0 3px color-mix(in srgb, var(--neu-accent) 8%, transparent);
+  transform: translateY(-3px);
+}
+
+.bookCoverContainer,
+.bookListCover,
+.inputField,
+.progressBarBg {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.bookCoverContainer {
+  border-radius: 20px;
+}
+
+.bookCover {
+  border-radius: 14px;
+}
+
+.bookMeta {
+  border-top-color: var(--neu-outline);
+}
+
+.bookList {
+  gap: 14px;
+}
+
+.bookListRow {
+  border-radius: var(--neu-radius-lg);
+}
+
+.bookListRow:hover {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 20%, var(--neu-border));
+  box-shadow: var(--neu-shadow-soft);
+  transform: translateX(2px);
+}
+
+.actions {
+  border-radius: 18px;
+}
+
+.bookGrid[data-size="medium"] .actions {
+  background: var(--neu-surface);
+  box-shadow: var(--neu-shadow-soft);
+}
+
+.dropZoneOverlay,
+.uploadOverlay {
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.dropZoneContent {
+  background: var(--neu-surface);
+  border: 2px dashed color-mix(in srgb, var(--neu-accent) 42%, var(--neu-border));
+  box-shadow: var(--neu-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.progressBarFill {
+  background: linear-gradient(90deg, var(--neu-accent), color-mix(in srgb, var(--neu-accent) 58%, var(--md-sys-color-secondary)));
+  box-shadow: none;
+}
+
+.readerHeader,
+.bookDetailHeader,
+.bookDetailFooter {
+  background: transparent;
+  border-color: var(--neu-outline);
+}
+
+.fabMain {
+  border-radius: 50%;
+}
+
+@media (max-width: 768px) {
+  .header {
+    margin: 10px 10px 0;
+    padding: 12px;
+    padding-left: 60px;
+    border-radius: 22px;
+  }
+
+  .hamburgerBtn,
+  .mobileCloseBtn {
+    background: var(--neu-surface);
+    border: 1px solid var(--neu-border);
+    box-shadow: var(--neu-shadow-tight);
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .hamburgerBtn {
+    left: 12px;
+    width: 42px;
+    height: 42px;
+    border-radius: 15px;
+  }
+
+  .sidebar {
+    background: var(--neu-surface);
+    border-radius: 0 28px 28px 0;
+    box-shadow: 18px 0 42px rgba(15, 23, 42, 0.24);
+  }
+
+  .mobileCategoryChips {
+    margin: 10px 10px 0;
+    border-radius: 20px;
+    padding: 10px;
+  }
+
+  .mobileCategoryChip {
+    min-height: 36px;
+  }
+
+  .content {
+    padding: 14px 12px 96px;
+  }
+
+  .bookGrid {
+    gap: 14px;
+  }
+
+  .bookGrid[data-size="small"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .bookCard {
+    border-radius: 22px;
+    padding: 12px;
+  }
+
+  .bookCard:hover {
+    transform: none;
+  }
+
+  .bookCoverContainer {
+    border-radius: 18px;
+  }
+
+  .bookGrid[data-size="medium"] .actions {
+    box-shadow: var(--neu-inset-soft);
+  }
+
+  .bookListRow {
+    border-radius: 20px;
+    box-shadow: var(--neu-shadow-soft);
+  }
+
+  .mobileBottomNav {
+    left: 10px;
+    right: 10px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    height: 62px;
+    border-radius: 24px;
+    border-top: 1px solid var(--neu-border);
+    overflow: hidden;
+  }
+
+  .fab {
+    right: 18px;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .uploadModal,
+  .bookDetailModal {
+    border-radius: 28px 28px 0 0;
+    box-shadow: 0 -16px 36px rgba(15, 23, 42, 0.24);
+  }
+}
+
+@media (max-width: 390px) {
+  .bookGrid[data-size="medium"],
+  .bookGrid[data-size="small"] {
+    gap: 10px;
+  }
+
+  .bookCard {
+    padding: 10px;
+  }
+
+  .bookCoverContainerMedium {
+    height: 158px !important;
+  }
+}
+
+.closeBtn,
+.inputField {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.inputField {
+  box-shadow: var(--neu-inset-soft);
+}
+
+.inputField:focus {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 36%, var(--neu-border));
+  box-shadow: var(--neu-inset), 0 0 0 3px color-mix(in srgb, var(--neu-accent) 12%, transparent);
+}
+
+.closeBtn:hover {
+  background: var(--neu-surface);
+  color: var(--md-sys-color-error);
+  box-shadow: var(--neu-inset-soft);
+  transform: none;
+}
+
+.bookDetailCover {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+}
+
+@media (max-width: 768px) {
+  .header {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 42px;
+    align-items: center;
+    height: auto;
+    min-height: 64px;
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .hamburgerBtn {
+    position: static;
+    transform: none;
+    grid-column: 1;
+  }
+
+  .hamburgerBtn:active {
+    transform: scale(0.96);
+  }
+
+  .searchBar {
+    grid-column: 2;
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  .headerActions {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto minmax(126px, 1fr) auto;
+    align-items: center;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .headerActions > button:not(.showCategoriesBtn):not(.uploadBtn) {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 42px;
+    height: 42px;
+  }
+
+  .stats,
+  .coverSizeToggle,
+  .showCategoriesBtn,
+  .headerActions .uploadBtn {
+    display: none !important;
+  }
+
+  .viewToggle {
+    grid-column: 1;
+    width: 86px;
+    flex: 0 0 auto;
+  }
+
+  .sortControls {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  .sortSelect {
+    min-height: 42px;
+    width: 100%;
+    font-size: 0.84rem;
+    padding-left: 12px;
+    padding-right: 30px;
+    border-radius: 16px;
+  }
+
+  .mobileCategoryChips {
+    margin-top: 8px;
+    max-width: calc(100vw - 20px);
+  }
+
+  .mobileCategoryChip {
+    max-width: 190px;
+  }
+
+  .mobileCategoryChip span:nth-child(2) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .contentWrapper,
+  .content {
+    min-width: 0;
+    overflow-x: hidden;
+  }
+
+  .bookGrid,
+  .bookGrid[data-size="small"],
+  .bookGrid[data-size="medium"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 12px;
+  }
+
+  .bookGrid[data-size="large"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bookCard {
+    min-width: 0;
+    overflow: hidden;
+    padding: 10px;
+  }
+
+  .bookCoverContainer,
+  .bookCoverContainerSmall,
+  .bookCoverContainerMedium,
+  .bookCoverContainerLarge {
+    height: auto !important;
+    aspect-ratio: 3 / 4;
+    max-height: 158px;
+    margin-bottom: 10px !important;
+  }
+
+  .bookGrid[data-size="large"] .bookCoverContainer {
+    max-height: 210px;
+  }
+
+  .bookInfo {
+    min-width: 0;
+  }
+
+  .bookTitle {
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.25;
+    font-size: 0.86rem;
+  }
+
+  .bookAuthor,
+  .bookDescription {
+    display: none;
+  }
+
+  .bookMeta {
+    gap: 4px;
+    padding-top: 7px;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .bookDate {
+    display: none;
+  }
+
+  .bookGrid .actions,
+  .bookGrid[data-size="medium"] .actions,
+  .bookGrid[data-size="large"] .actions,
+  .bookGrid[data-size="small"] .actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    position: static;
+    width: 100%;
+    opacity: 1;
+    transform: none;
+    pointer-events: all;
+    padding: 6px;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .actionBtn,
+  .bookGrid[data-size="small"] .actionBtn,
+  .bookGrid[data-size="large"] .actionBtn {
+    min-width: 0;
+    width: 100%;
+    height: 34px;
+    padding: 7px;
+  }
+
+  .bookList {
+    gap: 12px;
+    overflow-x: hidden;
+  }
+
+  .bookListRow {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    align-items: start;
+    gap: 10px 12px;
+    min-width: 0;
+    overflow: hidden;
+    padding: 12px;
+  }
+
+  .bookListCover {
+    width: 56px;
+    height: 76px;
+    border-radius: 14px;
+  }
+
+  .bookListRow .bookInfo {
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .bookListRow .bookTitle {
+    font-size: 0.9rem;
+    -webkit-line-clamp: 2;
+  }
+
+  .bookListRow .bookMeta {
+    border-top: 0;
+    padding-top: 2px;
+  }
+
+  .bookListRow .actions {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+    padding: 6px;
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .bookGrid,
+  .bookGrid[data-size="small"],
+  .bookGrid[data-size="medium"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bookCoverContainer,
+  .bookCoverContainerSmall,
+  .bookCoverContainerMedium,
+  .bookCoverContainerLarge {
+    max-height: 180px;
+  }
+}

@@ -2729,3 +2729,688 @@
     padding-bottom: 80px;
   }
 }
+
+/* Neumorphism skin */
+.container {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--neu-bg) 88%, white), var(--neu-bg) 48%, color-mix(in srgb, var(--neu-bg) 94%, #94a3b8));
+}
+
+.glassPanel,
+.header,
+.contentHeader,
+.fileCard,
+.fileListRow,
+.uploadPanel,
+.uploadIndicator,
+.dropZoneContent,
+.uploadModal,
+.metadataModal,
+.moveModal,
+.textEditorModal,
+.viewerModal,
+.notice {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.header {
+  height: 82px;
+  border-bottom: 0;
+  padding: 14px 28px;
+  margin: 16px 16px 0;
+  border-radius: var(--neu-radius-lg);
+  flex-shrink: 0;
+}
+
+.backupBanner {
+  margin: 12px 16px 0;
+  border-radius: var(--neu-radius-md);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-tertiary) 24%, var(--neu-border));
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.searchBar,
+.viewToggle,
+.totalCount,
+.uploadPanelCurrent,
+.uploadPanelProgressBg,
+.uploadPanelItemBar,
+.inputField,
+.textEditorTextarea,
+.progressBarBg {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.searchBar {
+  border-radius: 20px;
+  color: var(--md-sys-color-on-surface);
+}
+
+.searchBar:focus-within,
+.inputField:focus,
+.textEditorTextarea:focus {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 36%, var(--neu-border));
+  box-shadow: var(--neu-inset), 0 0 0 3px color-mix(in srgb, var(--neu-accent) 12%, transparent);
+}
+
+.viewBtn,
+.actionBtn,
+.uploadPanelIconBtn,
+.uploadPanelItemActionBtn,
+.uploadPanelFooterBtn,
+.viewerCloseBtn,
+.modalBtnSecondary {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.viewBtn.active,
+.mobileNavItem.mobileNavActive {
+  color: var(--neu-accent);
+}
+
+.viewBtn.active,
+.actionBtn:hover,
+.uploadPanelIconBtn:hover:not(:disabled),
+.uploadPanelFooterBtn:hover,
+.modalBtnSecondary:hover,
+.viewerCloseBtn:hover {
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+  color: var(--md-sys-color-on-surface);
+}
+
+.uploadBtn,
+.newFolderBtn,
+.newTextBtn,
+.modalBtn,
+.fabMain,
+.fabOptionBtn {
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-soft);
+}
+
+.uploadBtn,
+.modalBtn,
+.fabMain,
+.fabOptionBtnUpload {
+  background: var(--neu-accent);
+  color: var(--md-sys-color-on-primary);
+}
+
+.newFolderBtn,
+.fabOptionBtnFolder {
+  background: var(--neu-surface);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.newTextBtn,
+.fabOptionBtnText {
+  background: var(--neu-surface);
+  color: var(--md-sys-color-on-primary-container);
+}
+
+.uploadBtn:hover,
+.newFolderBtn:hover,
+.newTextBtn:hover,
+.modalBtn:hover,
+.fabMain:hover,
+.fabOptionBtn:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--neu-shadow);
+  filter: none;
+}
+
+.uploadBtn:active,
+.newFolderBtn:active,
+.newTextBtn:active,
+.modalBtn:active,
+.fabMain:active,
+.fabOptionBtn:active {
+  transform: translateY(1px) scale(0.98);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.content {
+  padding: 24px 28px 32px;
+}
+
+.contentHeader {
+  border-radius: var(--neu-radius-lg);
+  background: var(--neu-surface);
+  padding: 18px 20px;
+}
+
+.breadcrumb {
+  text-shadow: none;
+}
+
+.fileGrid {
+  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+  gap: 20px;
+}
+
+.fileCard {
+  border-radius: var(--neu-radius-lg);
+  padding: 18px 14px;
+  overflow: visible;
+}
+
+.fileCard::before {
+  display: none;
+}
+
+.fileCard:hover {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 20%, var(--neu-border));
+  box-shadow: var(--neu-shadow), 0 0 0 3px color-mix(in srgb, var(--neu-accent) 8%, transparent);
+  transform: translateY(-3px);
+}
+
+.fileList {
+  gap: 12px;
+}
+
+.fileListRow {
+  border-radius: var(--neu-radius-md);
+  padding: 14px 18px;
+}
+
+.fileListRow:hover {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 18%, var(--neu-border));
+  box-shadow: var(--neu-shadow-soft);
+  transform: translateX(2px);
+}
+
+.fileCover {
+  border-radius: 16px;
+  box-shadow: var(--neu-inset-soft);
+}
+
+.fileIcon,
+.folderIcon {
+  color: var(--neu-accent);
+}
+
+.folderIcon {
+  color: var(--md-sys-color-tertiary);
+}
+
+.fileName {
+  text-shadow: none;
+}
+
+.actions {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  border-radius: 16px;
+  box-shadow: var(--neu-shadow-tight);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.uploadPanel {
+  border-radius: var(--neu-radius-lg);
+}
+
+.uploadPanelHeader,
+.uploadPanelFooter,
+.viewerHeader {
+  background: transparent;
+  border-color: var(--neu-outline);
+}
+
+.uploadPanelList {
+  gap: 8px;
+  padding: 10px;
+}
+
+.uploadPanelItem {
+  border-radius: 14px;
+}
+
+.uploadPanelItem:hover {
+  background: transparent;
+  box-shadow: var(--neu-inset-soft);
+}
+
+.uploadPanelProgressFill,
+.progressBarFill,
+.uploadPanelItemBarFill {
+  background: linear-gradient(90deg, var(--neu-accent), color-mix(in srgb, var(--neu-accent) 58%, var(--md-sys-color-secondary)));
+  box-shadow: none;
+}
+
+.dropZoneOverlay,
+.uploadOverlay {
+  background: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.dropZoneContent {
+  border-radius: 30px;
+  border-style: dashed;
+}
+
+.viewerBody {
+  background: var(--neu-surface-muted);
+}
+
+.mobileBottomNav,
+.fabOptionLabel {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-soft);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.mobileNavIndicator {
+  background: var(--neu-accent);
+}
+
+.fabOpen .fabMain {
+  background: var(--md-sys-color-error);
+  box-shadow: var(--neu-shadow-soft);
+}
+
+.fabBackdrop {
+  background: rgba(15, 23, 42, 0.26);
+}
+
+@media (max-width: 768px) {
+  .container {
+    min-height: 100dvh;
+  }
+
+  .header {
+    margin: 10px 10px 0;
+    padding: 12px;
+    padding-left: 60px;
+    border-radius: 22px;
+    gap: 10px;
+  }
+
+  .hamburgerBtn {
+    left: 12px;
+    width: 42px;
+    height: 42px;
+    border-radius: 15px;
+    background: var(--neu-surface);
+    border: 1px solid var(--neu-border);
+    box-shadow: var(--neu-shadow-tight);
+    color: var(--md-sys-color-on-surface);
+  }
+
+  .hamburgerBtn:active {
+    box-shadow: var(--neu-inset-soft);
+    transform: translateY(-50%) scale(0.96);
+  }
+
+  .searchBar {
+    min-height: 44px;
+    border-radius: 16px;
+    padding: 10px 12px;
+  }
+
+  .headerActions {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    gap: 10px;
+  }
+
+  .viewToggle {
+    border-radius: 15px;
+    padding: 4px;
+  }
+
+  .viewBtn {
+    min-width: 34px;
+    min-height: 34px;
+    border-radius: 12px;
+  }
+
+  .content {
+    padding: 14px 12px 96px;
+  }
+
+  .contentHeader {
+    padding: 14px;
+    border-radius: 20px;
+    margin-bottom: 14px;
+  }
+
+  .breadcrumb {
+    font-size: 0.96rem;
+  }
+
+  .fileGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .fileCard {
+    min-height: 172px;
+    padding: 14px 10px;
+    border-radius: 22px;
+  }
+
+  .fileCard:hover {
+    transform: none;
+  }
+
+  .fileIcon,
+  .folderIcon {
+    height: 48px;
+  }
+
+  .fileCard .actions {
+    margin-top: auto;
+    box-shadow: var(--neu-inset-soft);
+    border-radius: 14px;
+    background: var(--neu-surface);
+  }
+
+  .fileCard .actionBtn {
+    min-width: 32px;
+    min-height: 32px;
+    border-radius: 12px;
+  }
+
+  .fileList {
+    gap: 12px;
+  }
+
+  .fileListRow {
+    border-radius: 20px;
+    padding: 12px;
+    box-shadow: var(--neu-shadow-soft);
+  }
+
+  .fileListRow .actions {
+    box-shadow: none;
+  }
+
+  .mobileBottomNav {
+    left: 10px;
+    right: 10px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    height: 62px;
+    border-radius: 24px;
+    border-top: 1px solid var(--neu-border);
+    overflow: hidden;
+  }
+
+  .main {
+    padding-bottom: 78px;
+  }
+
+  .mobileNavItem {
+    min-height: 60px;
+  }
+
+  .mobileNavActive .mobileNavIndicator {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--neu-accent) 12%, transparent);
+  }
+
+  .fab {
+    right: 18px;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .fabMain,
+  .fabOptionBtn {
+    box-shadow: var(--neu-shadow);
+  }
+
+  .uploadPanel,
+  .uploadIndicator {
+    right: 12px;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 24px);
+  }
+
+  .uploadModal,
+  .metadataModal,
+  .moveModal,
+  .textEditorModal {
+    border-radius: 28px 28px 0 0;
+    box-shadow: 0 -16px 36px rgba(15, 23, 42, 0.24);
+  }
+}
+
+@media (max-width: 390px) {
+  .fileGrid {
+    gap: 10px;
+  }
+
+  .fileCard {
+    min-height: 164px;
+    padding: 12px 8px;
+  }
+
+  .fileCard .actionBtn {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 5px;
+  }
+}
+
+.audioPlayerModal,
+.bulkActionToolbar {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.audioPlayerModal {
+  border-radius: 30px;
+}
+
+.audioOrb::before {
+  display: none;
+}
+
+.audioOrbInner,
+.selectionCheckbox {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.audioOrbInner {
+  border-width: 1px;
+}
+
+.audioOrbPulse {
+  border-color: color-mix(in srgb, var(--neu-accent) 34%, var(--neu-border));
+  box-shadow: var(--neu-shadow-soft);
+}
+
+@keyframes audioOrbPulse {
+  0%, 100% { box-shadow: var(--neu-shadow-soft); }
+  50% { box-shadow: var(--neu-shadow), 0 0 0 8px color-mix(in srgb, var(--neu-accent) 8%, transparent); }
+}
+
+.audioMusicIcon {
+  color: var(--neu-accent);
+  filter: none;
+}
+
+.audioTrackTitle {
+  text-shadow: none;
+}
+
+.audioSeekBar,
+.audioVolumeBar {
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+  height: 8px;
+}
+
+.audioSeekBar:hover,
+.audioVolumeBar:hover {
+  height: 8px;
+}
+
+.audioSeekBar::-webkit-slider-thumb,
+.audioVolumeBar::-webkit-slider-thumb {
+  background: var(--neu-accent);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.audioSeekBar::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, var(--neu-accent) var(--seek-pct, 0%), transparent var(--seek-pct, 0%));
+  border-radius: 999px;
+}
+
+.audioPlayBtn,
+.audioSkipBtn,
+.audioMuteBtn,
+.audioDownloadLink {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.audioPlayBtn {
+  background: var(--neu-accent);
+  color: var(--md-sys-color-on-primary);
+}
+
+.audioPlayBtn:hover,
+.audioSkipBtn:hover,
+.audioMuteBtn:hover,
+.audioDownloadLink:hover {
+  box-shadow: var(--neu-shadow-soft);
+  transform: translateY(-1px);
+}
+
+.audioPlayBtn:active,
+.audioSkipBtn:active,
+.audioMuteBtn:active,
+.audioDownloadLink:active {
+  box-shadow: var(--neu-inset-soft);
+  transform: translateY(1px);
+}
+
+.checkbox {
+  accent-color: var(--neu-accent);
+}
+
+.fileCard[data-selected="true"],
+.fileListRow[data-selected="true"],
+.fileCard[data-drag-over],
+.fileListRow[data-drag-over] {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 34%, var(--neu-border));
+  box-shadow: var(--neu-inset-soft);
+}
+
+.dragPreview {
+  background: var(--neu-accent);
+  border-radius: 16px;
+  box-shadow: var(--neu-shadow-soft);
+}
+
+@media (max-width: 768px) {
+  .audioPlayerModal {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    border-radius: 28px 28px 0 0;
+  }
+
+  .audioPlayerBody {
+    padding: 26px 22px calc(26px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .audioOrb {
+    width: 118px;
+    height: 118px;
+  }
+
+  .audioOrbInner {
+    width: 104px;
+    height: 104px;
+  }
+}
+
+@media (max-width: 768px) {
+  .header {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    align-items: center;
+    height: auto;
+    min-height: 64px;
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .hamburgerBtn {
+    position: static;
+    transform: none;
+    grid-column: 1;
+  }
+
+  .hamburgerBtn:active {
+    transform: scale(0.96);
+  }
+
+  .searchBar {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  .headerActions {
+    grid-column: 3;
+    width: auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .headerActions .viewToggle {
+    display: flex;
+    flex: 0 0 auto;
+  }
+
+  .headerActions > button {
+    flex: 0 0 auto;
+  }
+
+  .headerActions .newFolderBtn,
+  .headerActions .newTextBtn,
+  .headerActions .uploadBtn,
+  .totalCount {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .header {
+    grid-template-columns: 42px minmax(0, 1fr) 76px;
+  }
+
+  .headerActions > button {
+    display: none;
+  }
+
+  .viewToggle {
+    width: 76px;
+  }
+}

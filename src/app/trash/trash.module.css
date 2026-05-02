@@ -269,3 +269,146 @@
 .btnIconDanger:hover {
   background: var(--md-sys-color-error-container);
 }
+
+/* Neumorphism skin */
+.container {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--neu-bg) 88%, white), var(--neu-bg) 48%, color-mix(in srgb, var(--neu-bg) 94%, #94a3b8));
+}
+
+.header,
+.row {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow);
+}
+
+.header {
+  margin: 16px 16px 0;
+  padding: 18px 24px;
+  border-bottom: 0;
+  border-radius: var(--neu-radius-lg);
+}
+
+.content {
+  padding: 24px 28px 32px;
+}
+
+.toolbar,
+.bulkActions {
+  gap: 10px;
+}
+
+.list {
+  gap: 12px;
+}
+
+.row {
+  border-radius: var(--neu-radius-md);
+  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+}
+
+.row:hover {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 18%, var(--neu-border));
+  box-shadow: var(--neu-shadow-soft);
+  transform: translateX(2px);
+}
+
+.rowSelected {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 30%, var(--neu-border));
+  box-shadow: var(--neu-inset-soft);
+}
+
+.hamburger,
+.btnSecondary,
+.btnDanger,
+.btnIcon,
+.btnIconDanger {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.hamburger:hover,
+.btnSecondary:hover,
+.btnDanger:hover,
+.btnIcon:hover,
+.btnIconDanger:hover {
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.btnDanger,
+.btnIconDanger {
+  color: var(--md-sys-color-error);
+}
+
+.checkbox {
+  accent-color: var(--neu-accent);
+}
+
+.overlay {
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+@media (max-width: 768px) {
+  .header {
+    margin: 10px 10px 0;
+    padding: 14px;
+    border-radius: 22px;
+  }
+
+  .hamburger {
+    width: 42px;
+    height: 42px;
+    border-radius: 15px;
+    justify-content: center;
+  }
+
+  .content {
+    padding: 14px 12px 28px;
+  }
+
+  .toolbar,
+  .bulkActions {
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .bulkActions {
+    margin-left: 0;
+    flex-wrap: wrap;
+  }
+
+  .btnSecondary,
+  .btnDanger {
+    min-height: 42px;
+    justify-content: center;
+  }
+
+  .row {
+    align-items: flex-start;
+    border-radius: 20px;
+    padding: 14px;
+  }
+
+  .daysLeft {
+    display: none;
+  }
+
+  .actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .btnIcon,
+  .btnIconDanger {
+    width: 38px;
+    height: 38px;
+    border-radius: 14px;
+  }
+}

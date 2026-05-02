@@ -194,9 +194,9 @@ export default function SetupPage() {
         {step === "success" && (
           <div className={styles['successBox']}>
             <CheckCircle size={48} color="#22c55e" style={{ margin: "0 auto" }} />
-            <h3 style={{ color: "white" }}>Авторизация завершена!</h3>
+            <h3 style={{ color: "var(--text-main)" }}>Авторизация завершена!</h3>
             <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-              Скопируйте строку сессии ниже и сохраните её в переменных окружения Vercel как <strong style={{color:"white"}}>TELEGRAM_SESSION</strong>, или вставьте в файл `.env.local` и перезапустите сервер.
+              Скопируйте строку сессии ниже и сохраните её в переменных окружения Vercel как <strong style={{color:"var(--text-main)"}}>TELEGRAM_SESSION</strong>, или вставьте в файл `.env.local` и перезапустите сервер.
             </p>
             <div className={styles['sessionStringBox']} onClick={(e) => {
               const selection = window.getSelection();
