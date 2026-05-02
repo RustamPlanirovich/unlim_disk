@@ -139,6 +139,7 @@ export function validateMetadata(metadata: {
   author?: string;
   year?: number | string;
   coverUrl?: string;
+  tags?: string[] | string;
 }): void {
   if (metadata.filename !== undefined) {
     validateFilename(metadata.filename);
@@ -173,6 +174,25 @@ export function validateMetadata(metadata: {
       throw new ValidationError('Invalid cover URL format');
     }
   }
+
+  if (metadata.tags !== undefined) {
+    const tags = Array.isArray(metadata.tags)
+      ? metadata.tags
+      : typeof metadata.tags === 'string'
+        ? metadata.tags.split(',')
+        : [];
+    if (tags.length > 50) {
+      throw new ValidationError('Too many tags; maximum is 50');
+    }
+    for (const tag of tags) {
+      if (typeof tag !== 'string') {
+        throw new ValidationError('Tags must be strings');
+      }
+      if (tag.trim().length > 64) {
+        throw new ValidationError('Tag exceeds maximum length of 64');
+      }
+    }
+  }
 }
 
 export function validateFileSize(size: number): void {
@@ -196,15 +216,36 @@ export function validateSearchQuery(query: string): string {
 }
 
 export function sanitizeMetadata(metadata: Record<string, any>): Record<string, any> {
-  const allowed = ['type', 'filename', 'name', 'path', 'description', 'author', 'year', 'coverUrl', 'category', 'uploadId', 'originalFilename', 'originalSize', 'mimeType', 'chunkIndex', 'totalChunks'];
+  const allowed = ['type', 'filename', 'name', 'path', 'description', 'author', 'year', 'coverUrl', 'category', 'tags', 'uploadId', 'originalFilename', 'originalSize', 'mimeType', 'chunkIndex', 'totalChunks'];
 
   const sanitized: Record<string, any> = {};
 
   for (const key of allowed) {
     if (key in metadata) {
-      sanitized[key] = metadata[key];
+      sanitized[key] = key === 'tags' ? normalizeTags(metadata[key]) : metadata[key];
     }
   }
 
   return sanitized;
+}
+
+export function normalizeTags(value: unknown): string[] {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === 'string'
+      ? value.split(',')
+      : [];
+
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const tag = item.trim().replace(/\s+/g, ' ');
+    if (!tag) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tags.push(tag);
+  }
+  return tags;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { X, BookOpen, Download, Edit2, BookMarked, User, Calendar, Tag } from 'lucide-react';
+import { X, BookOpen, Edit2, BookMarked, User, Calendar, Tag, Sparkles } from 'lucide-react';
 import type { BookItem } from '@/lib/books/types';
 import { CATEGORIES } from '@/lib/books/types';
 import PdfCover from '@/components/viewers/PdfCover';
@@ -13,6 +13,7 @@ interface MetaForm {
   author: string;
   year: string;
   coverUrl: string;
+  tags: string;
 }
 
 interface BookDetailModalProps {
@@ -23,18 +24,25 @@ interface BookDetailModalProps {
   onClose: () => void;
   onOpenReader: (book: BookItem) => void;
   onAssignCategory: (bookId: number, category: string) => void;
+  onAiFill: () => void;
+  aiLoading: boolean;
   cover: React.ReactNode;
 }
 
 export default function BookDetailModal({
-  book, metaForm, onMetaChange, onSave, onClose, onOpenReader, onAssignCategory, cover,
+  book, metaForm, onMetaChange, onSave, onClose, onOpenReader, onAssignCategory, onAiFill, aiLoading, cover,
 }: BookDetailModalProps) {
   return (
     <div className={styles['uploadOverlay']} onClick={onClose}>
       <div className={styles['bookDetailModal']} onClick={e => e.stopPropagation()}>
         <div className={styles['bookDetailHeader']}>
           <h2>Сведения о книге</h2>
-          <button className={styles['closeBtn']} onClick={onClose}><X size={24} /></button>
+          <div className={styles['bookDetailHeaderActions']}>
+            <button className={styles['btnSecondary']} onClick={onAiFill} disabled={aiLoading}>
+              <Sparkles size={16} /> {aiLoading ? 'AI...' : 'Заполнить AI'}
+            </button>
+            <button className={styles['closeBtn']} onClick={onClose}><X size={24} /></button>
+          </div>
         </div>
 
         <div className={styles['bookDetailContent']}>
@@ -64,6 +72,10 @@ export default function BookDetailModal({
             <div>
               <label className={styles['formLabel']}><Calendar size={14} /> Год</label>
               <input className={styles['inputField']} placeholder="например, 1951" value={metaForm.year} onChange={e => onMetaChange({ ...metaForm, year: e.target.value })} />
+            </div>
+            <div>
+              <label className={styles['formLabel']}><Tag size={14} /> Теги</label>
+              <input className={styles['inputField']} placeholder="маркетинг, переговоры, стратегия" value={metaForm.tags} onChange={e => onMetaChange({ ...metaForm, tags: e.target.value })} />
             </div>
             <div>
               <label className={styles['formLabel']}>URL обложки</label>

@@ -42,7 +42,8 @@ export default function LibraryPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [bookDetail, setBookDetail] = useState<BookItem | null>(null);
   const [readerContext, setReaderContext] = useState<BookItem | null>(null);
-  const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
+  const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '', tags: '' });
+  const [aiLoading, setAiLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -120,7 +121,7 @@ export default function LibraryPage() {
         await new Promise(res => setTimeout(res, 500));
       } catch {}
     }
-    const metaPayload = { ids: [bookId], path: targetPath, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '' };
+    const metaPayload = { ids: [bookId], path: targetPath, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '', tags: book.tags || [] };
     try {
       await Promise.all([
         fetch('/api/metadata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metaPayload) }),
@@ -141,20 +142,21 @@ export default function LibraryPage() {
 
   const saveMetadata = async () => {
     if (!bookDetail) return;
-    const payload = { ids: [bookDetail.id], path: bookDetail.path, ...metaForm };
+    const tags = metaForm.tags.split(',').map(tag => tag.trim()).filter(Boolean);
+    const payload = { ids: [bookDetail.id], path: bookDetail.path, ...metaForm, tags };
     try {
       await Promise.all([
         fetch('/api/metadata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
         fetch('/api/disk-index', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
       ]);
-      setBooks(prev => prev.map(b => b.id === bookDetail.id ? { ...b, ...metaForm } : b));
+      setBooks(prev => prev.map(b => b.id === bookDetail.id ? { ...b, ...metaForm, tags } : b));
       setBookDetail(null);
     } catch {}
   };
 
   const openBookDetail = (book: BookItem) => {
     setBookDetail(book);
-    setMetaForm({ filename: book.filename || '', description: book.description || '', author: book.author || '', year: book.year || '', coverUrl: book.coverUrl || '' });
+    setMetaForm({ filename: book.filename || '', description: book.description || '', author: book.author || '', year: book.year || '', coverUrl: book.coverUrl || '', tags: (book.tags || []).join(', ') });
   };
 
   const handleDownload = (book: BookItem) => {
@@ -165,6 +167,32 @@ export default function LibraryPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+  };
+
+  const fillMetadataWithAi = async () => {
+    if (!bookDetail || aiLoading) return;
+    setAiLoading(true);
+    try {
+      const res = await fetch('/api/books/ai-metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: bookDetail.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'AI helper failed');
+      setMetaForm(prev => ({
+        filename: data.filename || prev.filename,
+        author: data.author || prev.author,
+        year: data.year || prev.year,
+        coverUrl: prev.coverUrl,
+        description: data.description || prev.description,
+        tags: Array.isArray(data.tags) && data.tags.length ? data.tags.join(', ') : prev.tags,
+      }));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'AI helper failed');
+    } finally {
+      setAiLoading(false);
+    }
   };
 
   const getCoverSizeClass = (): string => {
@@ -352,6 +380,8 @@ export default function LibraryPage() {
           onClose={() => setBookDetail(null)}
           onOpenReader={b => { setReaderContext(b); setBookDetail(null); }}
           onAssignCategory={assignCategory}
+          onAiFill={fillMetadataWithAi}
+          aiLoading={aiLoading}
           cover={getBookCover(bookDetail)}
         />
       )}

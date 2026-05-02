@@ -11,6 +11,7 @@ export interface DiskIndexFileItem {
   year?: string;
   coverUrl?: string;
   category?: string;
+  tags?: string[];
   isChunked?: boolean;
   chunkIds?: number[];
   sourceGroupId?: string;

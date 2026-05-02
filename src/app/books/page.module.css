@@ -1223,6 +1223,12 @@
   border-bottom: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 18%, transparent);
 }
 
+.bookDetailHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .bookDetailHeader h2 {
   font-size: 1.5rem;
   font-weight: 700;

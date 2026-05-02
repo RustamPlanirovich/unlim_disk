@@ -11,6 +11,7 @@ export interface BookItem {
   year?: string;
   coverUrl?: string;
   category?: string;
+  tags?: string[];
   uploadId?: string;
   chunkIndex?: number;
   totalChunks?: number;

@@ -11,6 +11,7 @@ export interface DriveItem {
   author?: string;
   year?: string;
   coverUrl?: string;
+  tags?: string[];
   isChunked?: boolean;
   chunkIds?: number[];
   fileCount?: number;

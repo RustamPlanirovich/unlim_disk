@@ -9,6 +9,7 @@ interface MetaForm {
   year: string;
   coverUrl: string;
   filename: string;
+  tags: string;
 }
 
 interface MetadataModalProps {
@@ -58,6 +59,13 @@ export default function MetadataModal({ context, metaForm, onMetaChange, onSave,
                 <input
                   className={styles['inputField']} placeholder="https://..."
                   value={metaForm.coverUrl} onChange={e => onMetaChange({ ...metaForm, coverUrl: e.target.value })}
+                />
+              </div>
+              <div style={{ gridColumn: 'span 2' }}>
+                <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Теги</label>
+                <input
+                  className={styles['inputField']} placeholder="маркетинг, переговоры, стратегия"
+                  value={metaForm.tags} onChange={e => onMetaChange({ ...metaForm, tags: e.target.value })}
                 />
               </div>
               <div style={{ gridColumn: 'span 2' }}>

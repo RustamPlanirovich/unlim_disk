@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { loadDiskIndex, rebuildDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
+import { backupCurrentDiskDb, invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex } from '@/lib/diskIndex/storage';
+import { updateFileMetadata } from '@/lib/diskIndex/db';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 
@@ -35,13 +36,15 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: 'ids required' }, { status: 400 });
     }
 
-    const ALLOWED = ['filename', 'author', 'year', 'description', 'coverUrl', 'category', 'path'];
+    const ALLOWED = ['filename', 'author', 'year', 'description', 'coverUrl', 'category', 'path', 'tags'];
     const update: Record<string, any> = {};
     for (const key of ALLOWED) {
       if (key in fields) update[key] = fields[key];
     }
 
     const groupId = getActiveGroupId();
+    updateFileMetadata(groupId, ids, update);
+    invalidateDiskIndexCache(groupId);
     const index = await loadDiskIndex(groupId);
     const idSet = new Set(ids);
 
@@ -68,7 +71,7 @@ export async function PATCH(req: Request) {
       }
     }
 
-    await saveDiskIndex(index, groupId);
+    await backupCurrentDiskDb(groupId);
     return NextResponse.json({ success: true });
   } catch (error) {
     return handleApiError(error, 'disk-index PATCH');

@@ -9,7 +9,7 @@ export function formatSearchSize(bytes: number): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
 }
 
-export function matchesDiskIndexSearch(item: { type: 'folder'; name: string } | { type: 'file'; filename?: string; description?: string; author?: string; year?: string; size?: number }, query: string): boolean {
+export function matchesDiskIndexSearch(item: { type: 'folder'; name: string } | { type: 'file'; filename?: string; description?: string; author?: string; year?: string; size?: number; tags?: string[] }, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
 
@@ -22,6 +22,7 @@ export function matchesDiskIndexSearch(item: { type: 'folder'; name: string } | 
     item.description?.toLowerCase().includes(q) ||
     item.author?.toLowerCase().includes(q) ||
     item.year?.toString().toLowerCase().includes(q) ||
+    item.tags?.some(tag => tag.toLowerCase().includes(q)) ||
     formatSearchSize(item.size || 0).toLowerCase().includes(q)
   );
 }

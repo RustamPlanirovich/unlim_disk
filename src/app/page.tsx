@@ -141,7 +141,7 @@ export default function Dashboard() {
   const [dragOverFolderId, setDragOverFolderId] = useState<number | null>(null);
 
   // Metadata form
-  const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '' });
+  const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '', tags: '' });
 
   useEffect(() => {
     fetch('/api/favorites').then(r => r.json()).then(d => {
@@ -618,6 +618,7 @@ export default function Dashboard() {
       author: item.author || '',
       year: item.year || '',
       coverUrl: item.coverUrl || '',
+      tags: (item.tags || []).join(', '),
     });
   };
 
@@ -628,7 +629,7 @@ export default function Dashboard() {
       const res = await fetch("/api/metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: idsToUpdate, path: metadataContext.path, ...metaForm }),
+        body: JSON.stringify({ ids: idsToUpdate, path: metadataContext.path, ...metaForm, tags: metaForm.tags.split(',').map(tag => tag.trim()).filter(Boolean) }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

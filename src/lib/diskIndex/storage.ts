@@ -204,6 +204,10 @@ async function backupDbToTelegram(groupId: string): Promise<void> {
   writeMeta(groupId, { indexMessageId });
 }
 
+export async function backupCurrentDiskDb(groupId: string): Promise<void> {
+  await backupDbToTelegram(groupId);
+}
+
 export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<void> {
   const rows = diskIndexToRows(groupId, index);
   replaceGroupItems(groupId, rows);
@@ -289,6 +293,7 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
             year: metadata.year,
             coverUrl: metadata.coverUrl,
             category: metadata.category,
+            tags: metadata.tags,
             size: metadata.originalSize || size,
             date: msg.date,
             mimeType: metadata.mimeType || mimeType,
@@ -310,6 +315,7 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
           year: metadata.year,
           coverUrl: metadata.coverUrl,
           category: metadata.category,
+          tags: metadata.tags,
           size,
           date: msg.date,
           mimeType,

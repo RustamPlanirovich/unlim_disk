@@ -86,6 +86,13 @@ const MIGRATIONS: Array<{ description: string; up: string }> = [
       );
     `,
   },
+  {
+    description: 'add file tags column',
+    up: `
+      ALTER TABLE items ADD COLUMN tags TEXT;
+      CREATE INDEX IF NOT EXISTS idx_items_group_tags ON items(group_id, tags);
+    `,
+  },
 ];
 
 function initDb(_database: Database.Database): void {
@@ -148,11 +155,11 @@ export function upsertItems(groupId: string, items: DiskIndexItem[]): void {
     INSERT OR REPLACE INTO items (
       id, group_id, type, name, path, size, mime_type, date,
       description, author, year, cover_url, category, is_chunked, chunk_ids,
-      source_group_id, source_message_id
+      source_group_id, source_message_id, tags
     ) VALUES (
       @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
       @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds,
-      @source_group_id, @source_message_id
+      @source_group_id, @source_message_id, @tags
     )
   `);
 
@@ -172,11 +179,11 @@ export function replaceGroupItems(groupId: string, items: DiskIndexItem[]): void
     INSERT OR REPLACE INTO items (
       id, group_id, type, name, path, size, mime_type, date,
       description, author, year, cover_url, category, is_chunked, chunk_ids,
-      source_group_id, source_message_id
+      source_group_id, source_message_id, tags
     ) VALUES (
       @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
       @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds,
-      @source_group_id, @source_message_id
+      @source_group_id, @source_message_id, @tags
     )
   `);
 
@@ -291,6 +298,45 @@ export function moveItems(groupId: string, ids: number[], newPath: string, newFi
   transaction();
 }
 
+export function updateFileMetadata(groupId: string, ids: number[], fields: Record<string, any>): void {
+  if (ids.length === 0) return;
+
+  const columnMap: Record<string, string> = {
+    filename: 'name',
+    author: 'author',
+    year: 'year',
+    description: 'description',
+    coverUrl: 'cover_url',
+    category: 'category',
+    path: 'path',
+    tags: 'tags',
+  };
+
+  const assignments: string[] = [];
+  const values: any[] = [];
+  for (const [key, column] of Object.entries(columnMap)) {
+    if (!(key in fields)) continue;
+    assignments.push(`${column} = ?`);
+    values.push(key === 'tags' ? JSON.stringify(fields[key] ?? []) : fields[key]);
+  }
+
+  if (assignments.length === 0) return;
+
+  const database = getDatabase();
+  const placeholders = ids.map(() => '?').join(', ');
+  database.prepare(`
+    UPDATE items
+    SET ${assignments.join(', ')}
+    WHERE group_id = ? AND type = 'file' AND deleted_at IS NULL AND (
+      id IN (${placeholders})
+      OR EXISTS (
+        SELECT 1 FROM json_each(COALESCE(items.chunk_ids, '[]'))
+        WHERE CAST(json_each.value AS INTEGER) IN (${placeholders})
+      )
+    )
+  `).run(...values, groupId, ...ids, ...ids);
+}
+
 export function addFolderRecord(groupId: string, item: DiskIndexFolderItem): void {
   upsertItems(groupId, [item]);
 }
@@ -384,6 +430,7 @@ function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any
       chunkIds: null,
       source_group_id: null,
       source_message_id: null,
+      tags: null,
     };
   }
 
@@ -405,6 +452,7 @@ function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any
     chunkIds: item.chunkIds ? JSON.stringify(item.chunkIds) : null,
     source_group_id: item.sourceGroupId ?? null,
     source_message_id: item.sourceMessageId ?? null,
+    tags: item.tags?.length ? JSON.stringify(item.tags) : null,
   };
 }
 
@@ -419,7 +467,7 @@ function deserializeRow(row: any): DiskIndexItem {
     };
   }
 
-  return {
+  const fileItem: DiskIndexItem = {
     id: row.id,
     type: 'file',
     filename: row.name,
@@ -437,6 +485,22 @@ function deserializeRow(row: any): DiskIndexItem {
     sourceGroupId: row.source_group_id ?? undefined,
     sourceMessageId: row.source_message_id ?? undefined,
   };
+  const tags = parseTags(row.tags);
+  if (tags) fileItem.tags = tags;
+  return fileItem;
+}
+
+function parseTags(value: unknown): string[] | undefined {
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
+  try {
+    const parsed = JSON.parse(value);
+    if (Array.isArray(parsed)) {
+      const tags = parsed.filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '');
+      return tags.length ? tags : undefined;
+    }
+  } catch {}
+  const tags = value.split(',').map(tag => tag.trim()).filter(Boolean);
+  return tags.length ? tags : undefined;
 }
 
 function migrateSourceIdentityColumns(database: Database.Database): void {
@@ -447,6 +511,9 @@ function migrateSourceIdentityColumns(database: Database.Database): void {
   }
   if (!names.has('source_message_id')) {
     database.prepare(`ALTER TABLE items ADD COLUMN source_message_id INTEGER`).run();
+  }
+  if (!names.has('tags')) {
+    database.prepare(`ALTER TABLE items ADD COLUMN tags TEXT`).run();
   }
 }
 
