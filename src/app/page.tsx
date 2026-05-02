@@ -11,6 +11,7 @@ import {
   Info, Image as ImageIcon, BookOpen, X, HardDrive, LayoutGrid, List, Download,
   FileText, FileAudio, FileVideo, FileArchive, FileCode, FileSpreadsheet, FileJson,
   FileIcon as LucideFileIcon, Menu, Share2, Plus, Loader2, Shield, Star,
+  Columns3, ChevronLeft,
 } from "lucide-react";
 import type { GroupConfig } from "@/lib/groups/types";
 import Sidebar from "@/components/Sidebar";
@@ -39,6 +40,15 @@ const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), {
   loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Загрузка PDF...</div>
 });
 
+type ViewMode = 'grid' | 'list' | 'columns';
+type ColumnCount = 2 | 3;
+type ColumnPane = {
+  id: string;
+  path: string;
+  items: DriveItem[];
+  loading: boolean;
+};
+
 export default function Dashboard() {
   const router = useRouter();
   const [items, setItems] = useState<DriveItem[]>([]);
@@ -49,7 +59,15 @@ export default function Dashboard() {
   const [totalCount, setTotalCount] = useState(0);
   const [totalSize, setTotalSize] = useState(0);
   const [allPaths, setAllPaths] = useState<string[]>(['/']);
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [viewMode, setViewMode] = useState<ViewMode>('grid');
+  const [columnCount, setColumnCount] = useState<ColumnCount>(2);
+  const [columnPanes, setColumnPanes] = useState<ColumnPane[]>([
+    { id: 'left', path: '/', items: [], loading: false },
+    { id: 'right', path: '/', items: [], loading: false },
+    { id: 'extra', path: '/', items: [], loading: false },
+  ]);
+  const [activeColumnIndex, setActiveColumnIndex] = useState(0);
+  const [dragOverColumnIndex, setDragOverColumnIndex] = useState<number | null>(null);
 
   const { enqueueFiles, setCurrentPath: setUploadCurrentPath, registerRefresh } = useUpload();
   const { startDownload } = useDownload();
@@ -157,6 +175,30 @@ export default function Dashboard() {
     clearSelection();
   }, [router, pushNotice]);
 
+  const fetchColumnItems = useCallback(async (columnIndex: number, targetPath: string, bustCache: boolean = false, groupId?: string) => {
+    setColumnPanes(prev => prev.map((pane, idx) => idx === columnIndex ? { ...pane, loading: true } : pane));
+    try {
+      const bustParam = bustCache ? '&bust=true' : '';
+      const gid = groupId ?? selectedGroupIdRef.current;
+      const groupParam = gid ? `&groupId=${encodeURIComponent(gid)}` : '';
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent('')}${bustParam}${groupParam}`);
+      if (res.status === 401) { router.push('/setup'); return; }
+      const data = await res.json();
+      setColumnPanes(prev => prev.map((pane, idx) => idx === columnIndex ? {
+        ...pane,
+        path: targetPath,
+        items: data.items || [],
+        loading: false,
+      } : pane));
+      if (data.totalCount !== undefined) setTotalCount(data.totalCount);
+      if (data.totalSize !== undefined) setTotalSize(data.totalSize);
+      if (data.allPaths) setAllPaths(data.allPaths);
+    } catch {
+      setColumnPanes(prev => prev.map((pane, idx) => idx === columnIndex ? { ...pane, loading: false } : pane));
+      pushNotice(`Не удалось загрузить папку ${targetPath}`, 'error');
+    }
+  }, [router, pushNotice]);
+
   // Selection
   const { selectedIds, selectionMode, toggleSelection, handleItemClick, selectAll, clearSelection, handleLongPressStart, handleLongPressCancel } = useFileSelection(items);
 
@@ -174,6 +216,8 @@ export default function Dashboard() {
     setSelectedGroupId(groupId);
     setGroupsOpen(false);
     setCurrentPath('/');
+    setColumnPanes(prev => prev.map(pane => ({ ...pane, path: '/', items: [], loading: false })));
+    setActiveColumnIndex(0);
     fetchItems('/', '', true, groupId);
   };
 
@@ -204,17 +248,36 @@ export default function Dashboard() {
   }, [viewerContext, closeViewer, mobileMenuOpen, selectionMode, selectedIds, searchQuery, selectAll, clearSelection]);
 
   useEffect(() => {
+    if (viewMode === 'columns') return;
     const delayDebounceFn = setTimeout(() => {
       fetchItems(currentPath, searchQuery);
     }, 150);
     return () => clearTimeout(delayDebounceFn);
-  }, [currentPath, searchQuery, fetchItems]);
+  }, [currentPath, searchQuery, viewMode, fetchItems]);
 
   const currentPathRef = useRef(currentPath);
   useEffect(() => {
     currentPathRef.current = currentPath;
-    setUploadCurrentPath(currentPath);
-  }, [currentPath, setUploadCurrentPath]);
+    if (viewMode !== 'columns') setUploadCurrentPath(currentPath);
+  }, [currentPath, setUploadCurrentPath, viewMode]);
+
+  const viewModeRef = useRef<ViewMode>(viewMode);
+  useEffect(() => { viewModeRef.current = viewMode; }, [viewMode]);
+
+  const columnPanesRef = useRef(columnPanes);
+  useEffect(() => { columnPanesRef.current = columnPanes; }, [columnPanes]);
+
+  const columnCountRef = useRef(columnCount);
+  useEffect(() => { columnCountRef.current = columnCount; }, [columnCount]);
+
+  const activeColumnIndexRef = useRef(activeColumnIndex);
+  useEffect(() => { activeColumnIndexRef.current = activeColumnIndex; }, [activeColumnIndex]);
+
+  useEffect(() => {
+    if (viewMode !== 'columns') return;
+    const uploadPath = columnPanes[activeColumnIndex]?.path || '/';
+    setUploadCurrentPath(uploadPath);
+  }, [activeColumnIndex, columnPanes, setUploadCurrentPath, viewMode]);
 
   const searchQueryRef = useRef(searchQuery);
   useEffect(() => { searchQueryRef.current = searchQuery; }, [searchQuery]);
@@ -254,6 +317,27 @@ export default function Dashboard() {
 
   useEffect(() => {
     return registerRefresh((path, item) => {
+      if (viewModeRef.current === 'columns') {
+        columnPanesRef.current.slice(0, columnCountRef.current).forEach((pane, index) => {
+          if (pane.path === path) {
+            if (item) {
+              setColumnPanes(prev => prev.map((nextPane, paneIndex) => {
+                if (paneIndex !== index) return nextPane;
+                const alreadyVisible = nextPane.items.some(existing => existing.id === item.id);
+                return {
+                  ...nextPane,
+                  items: alreadyVisible
+                    ? nextPane.items.map(existing => existing.id === item.id ? item : existing)
+                    : [...nextPane.items, item],
+                  loading: false,
+                };
+              }));
+            } else {
+              fetchColumnItems(index, path, true);
+            }
+          }
+        });
+      }
       if (path === currentPathRef.current) {
         if (item) {
           appendUploadedItem(item);
@@ -262,7 +346,14 @@ export default function Dashboard() {
         }
       }
     });
-  }, [registerRefresh, fetchItems, appendUploadedItem]);
+  }, [registerRefresh, fetchItems, fetchColumnItems, appendUploadedItem]);
+
+  useEffect(() => {
+    if (viewMode !== 'columns') return;
+    columnPanes.slice(0, columnCount).forEach((pane, index) => {
+      fetchColumnItems(index, pane.path, true);
+    });
+  }, [selectedGroupId, viewMode, columnCount, fetchColumnItems]);
 
   // Drag-drop
   const onDroppedFiles = useCallback((files: File[]) => {
@@ -271,7 +362,10 @@ export default function Dashboard() {
       pushNotice('Эта группа заполнена. Выберите другую группу для загрузки.', 'error');
       return;
     }
-    enqueueFiles(files, currentPathRef.current, selectedGroupIdRef.current);
+    const targetPath = viewModeRef.current === 'columns'
+      ? (columnPanesRef.current[activeColumnIndexRef.current]?.path || '/')
+      : currentPathRef.current;
+    enqueueFiles(files, targetPath, selectedGroupIdRef.current);
   }, [enqueueFiles, groups, pushNotice]);
   const { isDragging, setIsDragging } = useDriveDragDrop({ onFiles: onDroppedFiles, itemsRef });
 
@@ -283,7 +377,10 @@ export default function Dashboard() {
       if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
-    enqueueFiles(Array.from(files), currentPath, selectedGroupId);
+    const uploadPath = viewMode === 'columns'
+      ? (columnPanes[activeColumnIndex]?.path || '/')
+      : currentPath;
+    enqueueFiles(Array.from(files), uploadPath, selectedGroupId);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -295,10 +392,13 @@ export default function Dashboard() {
     if (folders.length === 0) return;
 
     const errors: string[] = [];
+    const basePath = viewMode === 'columns'
+      ? (columnPanes[activeColumnIndex]?.path || '/')
+      : currentPath;
     for (const { name, parent } of folders) {
       const folderPath = parent
-        ? (currentPath === '/' ? `/${parent}` : `${currentPath}/${parent}`)
-        : currentPath;
+        ? (basePath === '/' ? `/${parent}` : `${basePath}/${parent}`)
+        : basePath;
       try {
         const res = await fetch("/api/create-folder", {
           method: "POST",
@@ -314,7 +414,11 @@ export default function Dashboard() {
       }
     }
 
-    await fetchItems(currentPath, '', true);
+    if (viewMode === 'columns') {
+      await refreshVisibleColumnsForPaths([basePath]);
+    } else {
+      await fetchItems(currentPath, '', true);
+    }
 
     if (errors.length === 0) {
       const count = folders.length;
@@ -357,59 +461,105 @@ export default function Dashboard() {
     return allPaths.some(p => p.startsWith(folderFullPath + '/'));
   };
 
-  const executeBulkMove = async (ids: number[], newPath: string) => {
+  const refreshVisibleColumnsForPaths = useCallback(async (paths: string[]) => {
+    const targetPaths = new Set(paths);
+    const panes = columnPanesRef.current.slice(0, columnCountRef.current);
+    await Promise.all(panes.map((pane, index) => (
+      targetPaths.has(pane.path) ? fetchColumnItems(index, pane.path, true) : Promise.resolve()
+    )));
+  }, [fetchColumnItems]);
+
+  const executeMoveItems = async (itemsToMove: DriveItem[], newPath: string): Promise<boolean> => {
     try {
-      const itemsToMove = items.filter(i => ids.includes(i.id));
+      if (itemsToMove.length === 0) return false;
       const nonEmptyFolder = itemsToMove.find(i => i.type === 'folder' && isFolderNonEmpty(i));
       if (nonEmptyFolder) {
         pushNotice(`Невозможно переместить папку "${nonEmptyFolder.name}", которая содержит файлы или другие папки`, 'error');
-        return;
+        return false;
+      }
+      const hasInvalidMove = itemsToMove.some(item => {
+        if (item.type !== 'folder') return false;
+        const folderPath = item.path === '/' ? `/${item.name}` : `${item.path}/${item.name}`;
+        return newPath === folderPath || newPath.startsWith(folderPath + '/');
+      });
+      if (hasInvalidMove) {
+        pushNotice("Невозможно переместить папку в саму себя или в подпапку", 'error');
+        return false;
+      }
+      const ids = itemsToMove.map(item => item.id);
+      const sourcePaths = [...new Set(itemsToMove.map(item => item.path))];
+      if (sourcePaths.length === 1 && sourcePaths[0] === newPath) {
+        pushNotice('Элементы уже находятся в этой папке', 'error');
+        return false;
       }
       for (const item of itemsToMove) {
         const filename = item.type === 'folder' ? item.name : item.filename;
         const itemIds = getItemIds(item);
-        await fetch("/api/move", {
+        const res = await fetch("/api/move", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ids: itemIds, filename, newPath }),
+          body: JSON.stringify({ ids: itemIds, filename, newPath, groupId: selectedGroupIdRef.current }),
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || 'Не удалось переместить');
+        }
       }
-      setItems(prev => prev.filter(i => !ids.includes(i.id)));
+      const movedIds = new Set(ids);
+      if (sourcePaths.includes(currentPathRef.current) || currentPathRef.current === newPath) {
+        await fetchItems(currentPathRef.current, searchQueryRef.current, true);
+      } else {
+        setItems(prev => prev.filter(i => !movedIds.has(i.id)));
+      }
+      await refreshVisibleColumnsForPaths([...sourcePaths, newPath]);
       pushNotice(`${itemsToMove.length} элемент${itemsToMove.length === 1 ? '' : 'ов'} перемещено в ${newPath}`, 'success');
+      return true;
+    } catch (e) {
+      pushNotice(e instanceof Error ? e.message : 'Не удалось переместить некоторые элементы. Попробуйте снова.', 'error');
+      return false;
+    }
+  };
+
+  const executeBulkMove = async (ids: number[], newPath: string) => {
+    const itemsToMove = items.filter(i => ids.includes(i.id));
+    return executeMoveItems(itemsToMove, newPath);
+  };
+
+  const findItemsForMovePayload = (ids: number[], sourcePath: string): DriveItem[] => {
+    const fromColumns = columnPanesRef.current
+      .filter(pane => pane.path === sourcePath)
+      .flatMap(pane => pane.items)
+      .filter(item => ids.includes(item.id));
+    if (fromColumns.length > 0) return fromColumns;
+    return itemsRef.current.filter(item => ids.includes(item.id));
+  };
+
+  const getFolderFullPath = (folder: DriveItem) => (
+    folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`
+  );
+
+  const parseInternalDragPayload = (e: React.DragEvent): { ids: number[]; type: string; sourcePath?: string } | null => {
+    const dataStr = e.dataTransfer.getData('application/x-unlimidrive-items');
+    if (!dataStr) return null;
+    try {
+      const payload = JSON.parse(dataStr);
+      if (!Array.isArray(payload.ids)) return null;
+      return payload;
     } catch {
-      pushNotice('Не удалось переместить некоторые элементы. Попробуйте снова.', 'error');
+      return null;
     }
   };
 
   const executeMove = async (newPath: string) => {
     if (!moveContext) return;
     if (isBulkMoveContext(moveContext)) {
-      await executeBulkMove(moveContext.ids, newPath);
-      setMoveContext(null);
+      const moved = await executeBulkMove(moveContext.ids, newPath);
+      if (moved !== false) setMoveContext(null);
       return;
     }
-    if (moveContext.type === 'folder' && isFolderNonEmpty(moveContext)) {
-      pushNotice("Невозможно переместить папку, которая содержит файлы или другие папки", 'error');
-      return;
-    }
-    const currentName = moveContext.type === 'folder' ? moveContext.name : moveContext.filename;
-    try {
-      const idsToMove = getItemIds(moveContext);
-      const res = await fetch("/api/move", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: idsToMove, filename: currentName, newPath }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Не удалось переместить');
-      }
-      const movedItemId = moveContext.id;
+    const moved = await executeMoveItems([moveContext], newPath);
+    if (moved) {
       setMoveContext(null);
-      setItems(prev => prev.filter(i => i.id !== movedItemId));
-      pushNotice(`"${currentName}" перемещён в ${newPath}`, 'success');
-    } catch (e) {
-      pushNotice(e instanceof Error ? e.message : 'Не удалось переместить', 'error');
     }
   };
 
@@ -482,7 +632,7 @@ export default function Dashboard() {
     const itemsToDrag = selectedIds.has(item.id) ? items.filter(i => selectedIds.has(i.id)) : [item];
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData('application/x-unlimidrive-items', JSON.stringify({
-      ids: itemsToDrag.map(i => i.id), type: 'internal-move',
+      ids: itemsToDrag.map(i => i.id), type: 'internal-move', sourcePath: currentPath,
     }));
     const dragImage = document.createElement('div');
     dragImage.className = styles['dragPreview'] ?? '';
@@ -518,26 +668,88 @@ export default function Dashboard() {
   };
 
   const handleFolderDrop = async (e: React.DragEvent, targetFolder: DriveItem) => {
-    const dataStr = e.dataTransfer.getData('application/x-unlimidrive-items');
-    if (!dataStr) return;
+    const payload = parseInternalDragPayload(e);
+    if (!payload) return;
     e.preventDefault();
     e.stopPropagation();
-    const { ids, type } = JSON.parse(dataStr);
+    const { ids, type, sourcePath = currentPath } = payload;
     if (type !== 'internal-move') return;
-    const targetPath = targetFolder.path === '/' ? `/${targetFolder.name}` : `${targetFolder.path}/${targetFolder.name}`;
-    const itemsToMove = items.filter(i => ids.includes(i.id));
-    const hasInvalidMove = itemsToMove.some(item => {
-      if (item.type === 'folder') {
-        const folderPath = item.path === '/' ? `/${item.name}` : `${item.path}/${item.name}`;
-        return targetPath.startsWith(folderPath);
-      }
-      return false;
-    });
-    if (hasInvalidMove) {
-      pushNotice("Невозможно переместить папку в саму себя или в подпапку", 'error');
-      return;
-    }
-    await executeBulkMove(ids, targetPath);
+    const targetPath = getFolderFullPath(targetFolder);
+    const itemsToMove = findItemsForMovePayload(ids, sourcePath);
+    await executeMoveItems(itemsToMove, targetPath);
+    clearSelection();
+  };
+
+  const handleColumnPathChange = (columnIndex: number, path: string) => {
+    setActiveColumnIndex(columnIndex);
+    fetchColumnItems(columnIndex, path, true);
+  };
+
+  const navigateColumnToFolder = (columnIndex: number, folder: DriveItem) => {
+    if (folder.type !== 'folder') return;
+    handleColumnPathChange(columnIndex, getFolderFullPath(folder));
+  };
+
+  const navigateColumnUp = (columnIndex: number) => {
+    const pane = columnPanesRef.current[columnIndex];
+    if (!pane || pane.path === '/') return;
+    const parts = pane.path.split('/').filter(Boolean);
+    const nextPath = parts.length <= 1 ? '/' : `/${parts.slice(0, -1).join('/')}`;
+    handleColumnPathChange(columnIndex, nextPath);
+  };
+
+  const handleColumnDragStart = (e: React.DragEvent, item: DriveItem, sourcePath: string) => {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('application/x-unlimidrive-items', JSON.stringify({
+      ids: [item.id], type: 'internal-move', sourcePath,
+    }));
+    const dragImage = document.createElement('div');
+    dragImage.className = styles['dragPreview'] ?? '';
+    dragImage.textContent = item.filename || item.name || 'Элемент';
+    document.body.appendChild(dragImage);
+    e.dataTransfer.setDragImage(dragImage, 0, 0);
+    setTimeout(() => document.body.removeChild(dragImage), 0);
+  };
+
+  const handleColumnDragOver = (e: React.DragEvent, columnIndex: number) => {
+    if (!e.dataTransfer.types.includes('application/x-unlimidrive-items')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    setDragOverColumnIndex(columnIndex);
+  };
+
+  const handleColumnDragLeave = (e: React.DragEvent, columnIndex: number) => {
+    if (!e.dataTransfer.types.includes('application/x-unlimidrive-items')) return;
+    const nextTarget = e.relatedTarget instanceof Node ? e.relatedTarget : null;
+    if (nextTarget && e.currentTarget.contains(nextTarget)) return;
+    setDragOverColumnIndex(current => current === columnIndex ? null : current);
+  };
+
+  const handleColumnDrop = async (e: React.DragEvent, targetPath: string, columnIndex: number) => {
+    const payload = parseInternalDragPayload(e);
+    if (!payload || payload.type !== 'internal-move') return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverColumnIndex(null);
+    const sourcePath = payload.sourcePath || currentPathRef.current;
+    const itemsToMove = findItemsForMovePayload(payload.ids, sourcePath);
+    const moved = await executeMoveItems(itemsToMove, targetPath);
+    if (moved) setActiveColumnIndex(columnIndex);
+    clearSelection();
+  };
+
+  const handleColumnFolderDrop = async (e: React.DragEvent, targetFolder: DriveItem, columnIndex: number) => {
+    const payload = parseInternalDragPayload(e);
+    if (!payload || payload.type !== 'internal-move') return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverFolderId(null);
+    setDragOverColumnIndex(null);
+    const sourcePath = payload.sourcePath || currentPathRef.current;
+    const itemsToMove = findItemsForMovePayload(payload.ids, sourcePath);
+    const moved = await executeMoveItems(itemsToMove, getFolderFullPath(targetFolder));
+    if (moved) setActiveColumnIndex(columnIndex);
     clearSelection();
   };
 
@@ -671,6 +883,87 @@ export default function Dashboard() {
   };
 
   const breadcrumbs = currentPath.split('/').filter(Boolean);
+  const visibleColumnPanes = columnPanes.slice(0, columnCount);
+  const sortedPaths = [...new Set(['/', ...allPaths, ...visibleColumnPanes.map(pane => pane.path)])].sort((a, b) => {
+    if (a === '/') return -1;
+    if (b === '/') return 1;
+    return a.localeCompare(b);
+  });
+
+  const renderColumnPane = (pane: ColumnPane, index: number) => (
+    <section
+      key={pane.id}
+      className={styles['columnPane']}
+      data-active={activeColumnIndex === index || undefined}
+      data-drop-active={dragOverColumnIndex === index || undefined}
+      onClick={() => setActiveColumnIndex(index)}
+      onDragOver={(e) => handleColumnDragOver(e, index)}
+      onDragLeave={(e) => handleColumnDragLeave(e, index)}
+      onDrop={(e) => handleColumnDrop(e, pane.path, index)}
+    >
+      <div className={styles['columnPaneHeader']}>
+        <button
+          className={styles['columnIconBtn']}
+          onClick={(e) => { e.stopPropagation(); navigateColumnUp(index); }}
+          disabled={pane.path === '/'}
+          title="На уровень выше"
+        >
+          <ChevronLeft size={16} />
+        </button>
+        <select
+          className={styles['columnPathSelect']}
+          value={pane.path}
+          onChange={(e) => handleColumnPathChange(index, e.target.value)}
+          onClick={(e) => e.stopPropagation()}
+          title="Папка колонки"
+        >
+          {sortedPaths.map(path => <option key={path} value={path}>{path}</option>)}
+        </select>
+      </div>
+      <div className={styles['columnList']}>
+        {pane.loading ? (
+          <div className={styles['columnState']}>Загрузка...</div>
+        ) : pane.items.length === 0 ? (
+          <div className={styles['columnState']}>Папка пуста</div>
+        ) : (
+          pane.items.map(item => (
+            <div
+              key={`${pane.id}-${item.id}`}
+              className={styles['columnRow']}
+              draggable
+              onDragStart={(e) => handleColumnDragStart(e, item, pane.path)}
+              onDragOver={(e) => handleFolderDragOver(e, item)}
+              onDragEnter={(e) => handleFolderDragEnter(e, item)}
+              onDragLeave={(e) => handleFolderDragLeave(e, item)}
+              onDrop={(e) => {
+                if (item.type === 'folder') handleColumnFolderDrop(e, item, index);
+              }}
+              data-drag-over={dragOverFolderId === item.id || undefined}
+              onClick={(e) => {
+                e.stopPropagation();
+                setActiveColumnIndex(index);
+                if (item.type === 'folder') navigateColumnToFolder(index, item);
+                else if (item.mimeType?.startsWith('text/')) textEditor.openTextFileEditor(item);
+                else setViewerContext(item);
+              }}
+            >
+              <div className={item.type === 'folder' ? styles['columnFolderIcon'] : styles['columnFileIcon']}>
+                {getFileIcon(item)}
+              </div>
+              <div className={styles['columnItemInfo']}>
+                <div className={styles['columnItemName']}>{item.type === 'folder' ? item.name : item.filename}</div>
+                <div className={styles['columnItemMeta']}>
+                  {item.type === 'folder'
+                    ? `${item.fileCount ?? 0} файл${(item.fileCount ?? 0) === 1 ? '' : 'ов'} · ${formatSize(item.folderSize ?? 0)}`
+                    : `${formatSize(item.size || 0)} · ${formatDate(item.date)}`}
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
 
   return (
     <div className={styles['container']}>
@@ -706,6 +999,17 @@ export default function Dashboard() {
             <div className={styles['viewToggle']}>
               <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')} title="Сетка"><LayoutGrid size={18} /></button>
               <button className={`${styles['viewBtn']} ${viewMode === 'list' ? styles['active'] : ''}`} onClick={() => setViewMode('list')} title="Список"><List size={18} /></button>
+              <button
+                className={`${styles['viewBtn']} ${viewMode === 'columns' ? styles['active'] : ''}`}
+                onClick={() => {
+                  setViewMode('columns');
+                  setColumnPanes(prev => prev.map((pane, idx) => idx === 0 ? { ...pane, path: currentPath } : pane));
+                  setActiveColumnIndex(0);
+                }}
+                title="Колонки"
+              >
+                <Columns3 size={18} />
+              </button>
             </div>
             <div className={styles['totalCount']}>Всего: {totalCount} файлов · {formatSize(totalSize)}</div>
             <ThemeToggle />
@@ -731,10 +1035,21 @@ export default function Dashboard() {
           )}
           <div className={styles['contentHeader']}>
             <div className={styles['breadcrumb']}>
-              <span onClick={() => { setCurrentPath('/'); setSearchQuery(''); }} className={currentPath === '/' && !searchQuery ? styles['active'] : ''}>
+              <span
+                onClick={() => {
+                  if (viewMode === 'columns') handleColumnPathChange(activeColumnIndex, '/');
+                  else { setCurrentPath('/'); setSearchQuery(''); }
+                }}
+                className={(viewMode !== 'columns' && currentPath === '/' && !searchQuery) ? styles['active'] : ''}
+              >
                 Мой диск
               </span>
-              {searchQuery ? (
+              {viewMode === 'columns' ? (
+                <div style={{ display: 'flex', alignItems: 'center' }}>
+                  <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} />
+                  <span className={styles['active']}>Колонки</span>
+                </div>
+              ) : searchQuery ? (
                 <div style={{ display: 'flex', alignItems: 'center' }}>
                   <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} />
                   <span className={styles['active']}>Результаты поиска</span>
@@ -750,9 +1065,31 @@ export default function Dashboard() {
                 ))
               )}
             </div>
+            {viewMode === 'columns' && (
+              <div className={styles['columnControls']}>
+                <button
+                  className={`${styles['columnCountBtn']} ${columnCount === 2 ? styles['active'] : ''}`}
+                  onClick={() => setColumnCount(2)}
+                  title="Две колонки"
+                >
+                  2
+                </button>
+                <button
+                  className={`${styles['columnCountBtn']} ${columnCount === 3 ? styles['active'] : ''}`}
+                  onClick={() => setColumnCount(3)}
+                  title="Три колонки"
+                >
+                  3
+                </button>
+              </div>
+            )}
           </div>
 
-          {loading ? (
+          {viewMode === 'columns' ? (
+            <div className={styles['columnsView']} data-columns={columnCount}>
+              {visibleColumnPanes.map(renderColumnPane)}
+            </div>
+          ) : loading ? (
             <div style={{ padding: '40px', color: 'var(--md-sys-color-on-surface-variant)' }}>Загрузка файлов...</div>
           ) : items.length === 0 ? (
             <div style={{ padding: '40px', color: 'var(--md-sys-color-on-surface-variant)' }}>

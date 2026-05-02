@@ -10,3 +10,5 @@
 {"timestamp":1777299178128,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":1,"skipped":2,"failed":0}}
 {"timestamp":1777302407648,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
 {"timestamp":1777302409737,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":1,"skipped":3,"failed":0}}
+{"timestamp":1777699204269,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777699936294,"level":"warn","event":"backup_paused","details":{"status":"paused"}}

@@ -8,8 +8,10 @@ import { getActiveGroupId } from "@/lib/groups/storage";
 
 export async function POST(req: Request) {
   try {
-    const { id, ids, filename, newPath } = await req.json();
-    const groupId = getActiveGroupId();
+    const { id, ids, filename, newPath, groupId: requestedGroupId } = await req.json();
+    const groupId = typeof requestedGroupId === 'string' && requestedGroupId.trim()
+      ? requestedGroupId.trim()
+      : getActiveGroupId();
     const idsToMove = ids || (id ? [id] : []);
 
     if (idsToMove.length === 0 || !filename || newPath === undefined) {
