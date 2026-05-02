@@ -1,9 +1,11 @@
-const BOOK_EXTENSIONS = ['.epub', '.pdf', '.mobi', '.azw', '.azw3', '.fb2', '.djvu'];
+const BOOK_EXTENSIONS = ['.epub', '.pdf', '.mobi', '.azw', '.azw3', '.fb2', '.djvu', '.djv'];
 const AUDIO_EXTENSIONS = ['.mp3', '.m4a', '.wav', '.flac', '.ogg', '.aac', '.wma', '.opus'];
 const VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v'];
 const IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg', '.ico'];
 const DOCUMENT_EXTENSIONS = ['.doc', '.docx', '.txt', '.rtf', '.odt'];
 const ARCHIVE_EXTENSIONS = ['.zip', '.rar', '.7z', '.tar', '.gz', '.bz2'];
+const DJVU_EXTENSIONS = ['.djvu', '.djv'];
+const DJVU_MIME_TYPES = ['image/vnd.djvu', 'image/vnd-djvu', 'application/x-djvu'];
 
 export function getFileExtension(filename: string): string {
   const lastDot = filename.lastIndexOf('.');
@@ -14,6 +16,14 @@ export function getFileExtension(filename: string): string {
 export function isBook(filename: string): boolean {
   const ext = getFileExtension(filename);
   return BOOK_EXTENSIONS.includes(ext);
+}
+
+export function isDjvuFile(filename?: string | null, mimeType?: string | null): boolean {
+  const normalizedMimeType = mimeType?.toLowerCase();
+  if (normalizedMimeType && DJVU_MIME_TYPES.includes(normalizedMimeType)) return true;
+
+  const ext = filename ? getFileExtension(filename) : '';
+  return DJVU_EXTENSIONS.includes(ext);
 }
 
 export function isAudioFile(filename: string): boolean {
@@ -64,6 +74,7 @@ export function getMimeType(filename: string): string {
     '.azw3': 'application/vnd.amazon.ebook',
     '.fb2': 'application/x-fictionbook+xml',
     '.djvu': 'image/vnd.djvu',
+    '.djv': 'image/vnd.djvu',
     '.mp3': 'audio/mpeg',
     '.m4a': 'audio/mp4',
     '.wav': 'audio/wav',

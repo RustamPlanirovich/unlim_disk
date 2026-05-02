@@ -32,9 +32,12 @@ export const BOOK_MIME_TYPES = [
   'application/pdf',
   'application/x-mobipocket-ebook',
   'application/x-fictionbuilder',
+  'application/x-djvu',
+  'image/vnd.djvu',
+  'image/vnd-djvu',
 ];
 
-export const BOOK_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'fb2', 'djvu', 'cbz', 'cbr'];
+export const BOOK_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'fb2', 'djvu', 'djv', 'cbz', 'cbr'];
 
 export interface BookCategory {
   id: string;

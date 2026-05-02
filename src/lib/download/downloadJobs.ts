@@ -6,6 +6,7 @@ import { getTelegramClient } from '@/lib/telegram/client';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { getItemById } from '@/lib/diskIndex/db';
 import { findLatestCompletedSessionChunkIds } from '@/lib/upload/chunkSessions';
+import { getFloodWaitMs } from '@/lib/telegram/floodWait';
 import { createLogger } from '@/lib/logger';
 
 export type ServerDownloadStatus =
@@ -193,23 +194,6 @@ async function waitForDownloadBackoff(job: InternalDownloadJob): Promise<void> {
     });
     await sleepWithControls(job, Math.min(remainingMs, 1000));
   }
-}
-
-function getFloodWaitMs(error: unknown): number | null {
-  const err = error as { seconds?: unknown; errorMessage?: unknown; message?: unknown } | null;
-  const seconds = Number(err?.seconds);
-  if (Number.isFinite(seconds) && seconds > 0) {
-    return seconds * 1000;
-  }
-
-  const text = `${String(err?.errorMessage ?? '')} ${String(err?.message ?? '')}`;
-  const match = /FLOOD(?:_PREMIUM)?_WAIT_?(\d+)?/i.exec(text);
-  if (!match) return null;
-
-  const matchedSeconds = Number(match[1]);
-  return Number.isFinite(matchedSeconds) && matchedSeconds > 0
-    ? matchedSeconds * 1000
-    : 60_000;
 }
 
 async function fetchOrderedMessages(groupId: string, targetIds: number[]): Promise<any[]> {

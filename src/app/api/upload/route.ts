@@ -11,6 +11,7 @@ import { getActiveGroupId } from "@/lib/groups/storage";
 import { assertGroupCanAcceptUpload } from "@/lib/groups/limits";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
+import { getFloodWaitSeconds } from "@/lib/telegram/floodWait";
 import { isUploadCancellationRequested, requestUploadCancellation } from "@/lib/upload/cancelRegistry";
 import {
   getSession,
@@ -398,8 +399,9 @@ export async function POST(req: Request) {
               noteExplicitCancellation(uploadId, session);
               return canceledUploadResponse();
             }
-            if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
-              const waitSeconds = err.seconds || 60;
+            const floodWaitSeconds = getFloodWaitSeconds(err);
+            if (floodWaitSeconds !== null) {
+              const waitSeconds = floodWaitSeconds;
               rateLimiter.applyBackoff(waitSeconds);
               await sleep(waitSeconds * 1000);
               continue;
@@ -553,8 +555,9 @@ export async function POST(req: Request) {
             noteExplicitCancellation(directUploadId);
             return canceledUploadResponse();
           }
-          if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
-            const waitSeconds = err.seconds || 60;
+          const floodWaitSeconds = getFloodWaitSeconds(err);
+          if (floodWaitSeconds !== null) {
+            const waitSeconds = floodWaitSeconds;
             logUploadEvent('warn', 'Upload flood wait', { filename: finalFilename, path: finalPath, attempt, waitSeconds });
             rateLimiter.applyBackoff(waitSeconds);
             await sleep(waitSeconds * 1000);

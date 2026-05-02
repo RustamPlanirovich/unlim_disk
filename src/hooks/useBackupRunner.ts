@@ -42,7 +42,7 @@ export function useBackupRunner(groups: { id: string }[]) {
 
 
   useEffect(() => {
-    if (backupState.status !== 'running') return;
+    if (backupState.status !== 'running' && backupState.status !== 'paused') return;
     const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
   }, [backupState.status]);

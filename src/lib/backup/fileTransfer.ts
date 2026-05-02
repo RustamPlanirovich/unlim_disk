@@ -2,6 +2,8 @@ import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
 import { addItem } from '@/lib/diskIndex/operations';
 import { assertGroupCanAcceptUpload } from '@/lib/groups/limits';
+import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
+import { getRateLimiter } from '@/lib/upload/rateLimiter';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
 import { readState, writeState, isPaused } from './state';
 
@@ -9,14 +11,42 @@ export async function sleep(ms: number) {
   return new Promise(r => setTimeout(r, ms));
 }
 
-function getBackupKey(
-  file: Pick<DiskIndexFileItem, 'sourceGroupId' | 'sourceMessageId' | 'size' | 'mimeType' | 'filename' | 'isChunked' | 'chunkIds'>,
-): string {
-  if (file.sourceGroupId && file.sourceMessageId !== undefined)
-    return `${file.sourceGroupId}::${file.sourceMessageId}`;
-  if (file.isChunked && file.chunkIds?.length)
-    return `chunked::${file.size}::${file.mimeType}::${file.filename}::${file.chunkIds.length}`;
-  return `fallback::${file.size}::${file.mimeType}::${file.filename}`;
+async function sleepUntilOrPaused(deadline: number): Promise<'paused' | 'elapsed'> {
+  while (Date.now() < deadline) {
+    if (isPaused()) return 'paused';
+    await sleep(Math.min(1000, deadline - Date.now()));
+  }
+  return isPaused() ? 'paused' : 'elapsed';
+}
+
+export function getBackupKeys(
+  file: Pick<DiskIndexFileItem, 'sourceGroupId' | 'sourceMessageId' | 'size' | 'mimeType' | 'filename' | 'path' | 'isChunked' | 'chunkIds'>,
+): string[] {
+  const keys = new Set<string>();
+  if (file.sourceGroupId && file.sourceMessageId !== undefined) {
+    keys.add(`source::${file.sourceGroupId}::${file.sourceMessageId}`);
+  }
+
+  keys.add(`path-size::${file.path}::${file.filename}::${file.size}::${file.mimeType}`);
+  keys.add(`path::${file.path}::${file.filename}`);
+
+  if (file.isChunked && file.chunkIds?.length) {
+    keys.add(`chunked::${file.size}::${file.mimeType}::${file.filename}::${file.chunkIds.length}`);
+  } else {
+    keys.add(`fallback::${file.size}::${file.mimeType}::${file.filename}`);
+  }
+
+  return [...keys];
+}
+
+export function getTargetBackupKeys(
+  file: Pick<DiskIndexFileItem, 'sourceGroupId' | 'sourceMessageId' | 'size' | 'mimeType' | 'filename' | 'path' | 'isChunked' | 'chunkIds'>,
+): string[] {
+  if (file.sourceGroupId && file.sourceMessageId !== undefined) {
+    return [`source::${file.sourceGroupId}::${file.sourceMessageId}`];
+  }
+
+  return getBackupKeys(file);
 }
 
 /**
@@ -83,8 +113,8 @@ export async function uploadFileToTarget(
   targetGroupId: string,
   targetKeys: Set<string>,
 ): Promise<'copied' | 'skipped' | 'failed' | 'paused' | { error: string }> {
-  const key = getBackupKey(file);
-  if (targetKeys.has(key)) return 'skipped';
+  const backupKeys = getBackupKeys(file);
+  if (backupKeys.some(key => targetKeys.has(key))) return 'skipped';
 
   try {
     assertGroupCanAcceptUpload(targetGroupId, file.size || 0);
@@ -97,6 +127,11 @@ export async function uploadFileToTarget(
 
   const MAX_RETRIES = 3;
   let lastErr: any;
+  const rateLimiter = getRateLimiter();
+  const fileSizeMB = (file.size || 0) / (1024 * 1024);
+  const perSendSizeMB = file.isChunked && file.chunkIds?.length
+    ? fileSizeMB / file.chunkIds.length
+    : fileSizeMB;
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     if (isPaused()) return 'paused';
@@ -108,6 +143,8 @@ export async function uploadFileToTarget(
         const uploadId = `backup-${file.id}-${Date.now()}`;
 
         for (let i = 0; i < file.chunkIds.length; i++) {
+          if (isPaused()) return 'paused';
+
           const chunkMsgId = file.chunkIds[i];
           if (chunkMsgId === undefined) throw new Error(`Missing chunk id at index ${i}`);
 
@@ -122,6 +159,9 @@ export async function uploadFileToTarget(
           });
 
           let newMsgId: number;
+          await rateLimiter.waitForToken(perSendSizeMB);
+          if (isPaused()) return 'paused';
+
           try {
             newMsgId = await forwardWithCaption(client, sourceGroupId, targetGroupId, chunkMsgId, chunkCaption);
           } catch {
@@ -133,7 +173,10 @@ export async function uploadFileToTarget(
           }
 
           newChunkIds.push(newMsgId);
-          if (i < file.chunkIds.length - 1) await sleep(300);
+          if (i < file.chunkIds.length - 1) {
+            const sleepResult = await sleepUntilOrPaused(Date.now() + 300);
+            if (sleepResult === 'paused') return 'paused';
+          }
         }
 
         const firstChunkId = newChunkIds[0];
@@ -157,7 +200,7 @@ export async function uploadFileToTarget(
           sourceGroupId,
           sourceMessageId: file.id,
         });
-        targetKeys.add(key);
+        for (const key of getTargetBackupKeys(file)) targetKeys.add(key);
         return 'copied';
       }
 
@@ -174,6 +217,9 @@ export async function uploadFileToTarget(
       });
 
       let newMsgId: number;
+      await rateLimiter.waitForToken(perSendSizeMB);
+      if (isPaused()) return 'paused';
+
       try {
         newMsgId = await forwardWithCaption(client, sourceGroupId, targetGroupId, file.id, metadata);
       } catch {
@@ -204,21 +250,24 @@ export async function uploadFileToTarget(
         sourceGroupId,
         sourceMessageId: file.id,
       });
-      targetKeys.add(key);
+      for (const key of getTargetBackupKeys(file)) targetKeys.add(key);
       return 'copied';
 
     } catch (err: any) {
       lastErr = err;
 
-      // Telegram flood-wait — honour the cooldown and retry
-      if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
-        const waitSec = (err.seconds || 30) + 2;
+      const floodWaitSeconds = getFloodWaitSeconds(err);
+      if (floodWaitSeconds !== null) {
+        const waitSec = floodWaitSeconds + 2;
         const state = readState();
         if (state) {
           state.nextAllowedAt = Date.now() + waitSec * 1000;
           writeState(state);
         }
-        await sleep(waitSec * 1000);
+        rateLimiter.applyBackoff(waitSec);
+        const sleepResult = await sleepUntilOrPaused(Date.now() + waitSec * 1000);
+        if (sleepResult === 'paused') return 'paused';
+        attempt = Math.max(0, attempt - 1);
         continue;
       }
 
@@ -229,12 +278,14 @@ export async function uploadFileToTarget(
         err.message?.includes('network') ||
         err.message?.includes('connect');
       if (isNetwork && attempt < MAX_RETRIES) {
-        await sleep(1000 * Math.pow(3, attempt - 1));
+        const sleepResult = await sleepUntilOrPaused(Date.now() + 1000 * Math.pow(3, attempt - 1));
+        if (sleepResult === 'paused') return 'paused';
         continue;
       }
 
       if (attempt < MAX_RETRIES) {
-        await sleep(1000 * attempt);
+        const sleepResult = await sleepUntilOrPaused(Date.now() + 1000 * attempt);
+        if (sleepResult === 'paused') return 'paused';
       }
     }
   }

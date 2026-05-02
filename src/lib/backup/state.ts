@@ -80,7 +80,10 @@ export function writeState(state: BackupState) {
       @lastProcessedIndex, @currentFile, @nextAllowedAt, @errors, @skippedFiles, @failedFiles, @targets, @updatedAt
     )
     ON CONFLICT(id) DO UPDATE SET
-      status = excluded.status,
+      status = CASE
+        WHEN backup_state.status = 'paused' AND excluded.status = 'running' THEN backup_state.status
+        ELSE excluded.status
+      END,
       source_group_id = excluded.source_group_id,
       target_group_ids = excluded.target_group_ids,
       started_at = excluded.started_at,

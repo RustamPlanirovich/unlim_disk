@@ -8,6 +8,7 @@ import { addItem } from '../diskIndex/operations';
 import { loadDiskIndex } from '../diskIndex/storage';
 import { logUploadEvent } from './uploadLog';
 import { getBotReceiver } from '../telegram/botReceiver';
+import { getFloodWaitSeconds } from '../telegram/floodWait';
 import { createLogger } from '../logger';
 import { WorkerLease } from '../state/lease';
 
@@ -275,8 +276,9 @@ class UploadWorker {
       await this.cleanupTempFile(item);
 
     } catch (err: any) {
-      if (err.errorMessage === 'FLOOD_WAIT' || err.message?.includes('FLOOD_WAIT')) {
-        const waitSeconds = err.seconds || 60;
+      const floodWaitSeconds = getFloodWaitSeconds(err);
+      if (floodWaitSeconds !== null) {
+        const waitSeconds = floodWaitSeconds;
         logger.warn(`FloodWaitError: waiting ${waitSeconds}s`, { filename: item.filename });
         logUploadEvent('warn', 'Upload worker flood wait', { filename: item.filename, path: item.path, waitSeconds });
         rateLimiter.applyBackoff(waitSeconds);

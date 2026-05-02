@@ -15,6 +15,7 @@ import ThemeToggle from "@/components/theme/ThemeToggle";
 import Sidebar from "@/components/Sidebar";
 import { BookItem, BOOK_MIME_TYPES, BOOK_EXTENSIONS, CATEGORIES } from "@/lib/books/types";
 import { formatSize } from "@/lib/files/formatters";
+import { isDjvuFile } from "@/lib/files/fileTypes";
 import { useBookFiltering } from "@/hooks/useBookFiltering";
 import { useBookUpload } from "@/hooks/useBookUpload";
 import CategorySidebar from "@/components/books/CategorySidebar";
@@ -23,6 +24,7 @@ import BookDetailModal from "@/components/books/BookDetailModal";
 
 const EpubViewer = dynamic(() => import("@/components/viewers/EpubViewer"), { ssr: false });
 const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), { ssr: false });
+const DjvuViewer = dynamic(() => import("@/components/viewers/DjvuViewer"), { ssr: false });
 const BOOKS_PER_PAGE = 50;
 
 export default function LibraryPage() {
@@ -260,7 +262,7 @@ export default function LibraryPage() {
                   <option value="size-asc">Сначала маленькие</option>
                 </select>
               </div>
-              <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} />
+              <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.djv,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} />
               <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()}>
                 <Upload size={18} /> Добавить книги
               </button>
@@ -368,7 +370,9 @@ export default function LibraryPage() {
               </div>
             </div>
             <div className={styles['readerBody']}>
-              {readerContext.mimeType?.startsWith('application/epub') ? (
+              {isDjvuFile(readerContext.filename, readerContext.mimeType) ? (
+                <DjvuViewer url={`/api/stream?id=${readerContext.id}`} filename={readerContext.filename} />
+              ) : readerContext.mimeType?.startsWith('application/epub') ? (
                 <div className={styles['epubContainer']}><EpubViewer url={`/api/stream?id=${readerContext.id}`} /></div>
               ) : readerContext.mimeType === 'application/pdf' ? (
                 <PdfViewer url={`/api/stream?id=${readerContext.id}`} />

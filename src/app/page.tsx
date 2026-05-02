@@ -24,6 +24,7 @@ import { useNotification } from "@/contexts/NotificationContext";
 import {
   DriveItem, MoveContext, getItemIds, getItemStreamUrl, isBulkMoveContext,
 } from "@/lib/drive/types";
+import { isDjvuFile } from "@/lib/files/fileTypes";
 import { useAudioPlayer, isAudioFile } from "@/hooks/useAudioPlayer";
 import { useTextEditor } from "@/hooks/useTextEditor";
 import { useFileSelection } from "@/hooks/useFileSelection";
@@ -38,6 +39,10 @@ import MetadataModal from "@/components/drive/MetadataModal";
 const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), {
   ssr: false,
   loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Загрузка PDF...</div>
+});
+const DjvuViewer = dynamic(() => import("@/components/viewers/DjvuViewer"), {
+  ssr: false,
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Загрузка DjVu...</div>
 });
 
 type ViewMode = 'grid' | 'list' | 'columns';
@@ -858,6 +863,7 @@ export default function Dashboard() {
     const iconSize = viewMode === 'grid' ? 64 : 24;
     if (item.type === 'folder') return <Folder size={iconSize} fill="currentColor" />;
     if (item.coverUrl) return <img src={item.coverUrl} className={styles['fileCover']} alt="Cover" />;
+    if (isDjvuFile(item.filename, item.mimeType)) return <BookOpen size={iconSize} />;
     if (item.mimeType?.startsWith('image/')) return <ImageIcon size={iconSize} />;
     if (item.mimeType?.startsWith('video/')) return <FileVideo size={iconSize} />;
     if (item.mimeType?.startsWith('audio/')) return <FileAudio size={iconSize} />;
@@ -872,7 +878,7 @@ export default function Dashboard() {
       const ext = item.filename.split('.').pop()?.toLowerCase();
       if (['pdf', 'doc', 'docx', 'txt'].includes(ext || '')) return <FileText size={iconSize} />;
       if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext || '')) return <ImageIcon size={iconSize} />;
-      if (['epub', 'mobi'].includes(ext || '')) return <BookOpen size={iconSize} />;
+      if (['epub', 'mobi', 'djvu', 'djv'].includes(ext || '')) return <BookOpen size={iconSize} />;
       if (['xls', 'xlsx', 'csv'].includes(ext || '')) return <FileSpreadsheet size={iconSize} />;
       if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext || '')) return <FileArchive size={iconSize} />;
       if (['mp4', 'mkv', 'avi', 'mov'].includes(ext || '')) return <FileVideo size={iconSize} />;
@@ -1278,7 +1284,9 @@ export default function Dashboard() {
               />
             ) : (
               <div className={styles['viewerBody']}>
-                {viewerContext.mimeType?.startsWith('image/') ? (
+                {isDjvuFile(viewerContext.filename, viewerContext.mimeType) ? (
+                  <DjvuViewer url={getItemStreamUrl(viewerContext)} filename={viewerContext.filename} />
+                ) : viewerContext.mimeType?.startsWith('image/') ? (
                   <img src={getItemStreamUrl(viewerContext)} alt={viewerContext.filename || ''} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                 ) : viewerContext.mimeType === 'application/epub+zip' ? (
                   <div style={{ width: '100%', height: '100%', background: 'white' }}>
