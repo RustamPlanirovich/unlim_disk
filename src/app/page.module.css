@@ -233,6 +233,30 @@
   font-weight: 500;
 }
 
+.backupBannerWarning {
+  background: color-mix(in srgb, var(--md-sys-color-tertiary) 18%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--md-sys-color-tertiary) 38%, transparent);
+}
+
+.backupBannerCritical {
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 54%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--md-sys-color-error) 34%, transparent);
+  color: var(--md-sys-color-on-error-container);
+}
+
+.backupBannerAction {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+  border-bottom: 1px solid currentColor;
+}
+
+.backupBannerAction:hover {
+  opacity: 0.78;
+}
+
 .spin {
   animation: spin 1s linear infinite;
 }
@@ -2974,6 +2998,15 @@
   border: 1px solid color-mix(in srgb, var(--md-sys-color-tertiary) 24%, var(--neu-border));
   background: var(--neu-surface);
   box-shadow: var(--neu-inset-soft);
+}
+
+.backupBannerWarning {
+  border-color: color-mix(in srgb, var(--md-sys-color-tertiary) 34%, var(--neu-border));
+}
+
+.backupBannerCritical {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 36%, var(--neu-border));
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 34%, var(--neu-surface));
 }
 
 .searchBar,

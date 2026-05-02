@@ -11,7 +11,7 @@ import {
   Info, Image as ImageIcon, BookOpen, X, HardDrive, LayoutGrid, List, Download,
   FileText, FileAudio, FileVideo, FileArchive, FileCode, FileSpreadsheet, FileJson,
   FileIcon as LucideFileIcon, Menu, Share2, Plus, Loader2, Shield, Star,
-  Columns3, ChevronLeft,
+  Columns3, ChevronLeft, AlertTriangle,
 } from "lucide-react";
 import type { GroupConfig } from "@/lib/groups/types";
 import Sidebar from "@/components/Sidebar";
@@ -54,6 +54,16 @@ type ColumnPane = {
   loading: boolean;
 };
 
+const BACKUP_WARN_FILE_COUNT = getPositiveIntegerEnv('NEXT_PUBLIC_BACKUP_WARN_FILE_COUNT', 5000);
+const BACKUP_FORCE_FILE_COUNT = getPositiveIntegerEnv('NEXT_PUBLIC_BACKUP_FORCE_FILE_COUNT', 8000);
+
+function getPositiveIntegerEnv(name: string, defaultValue: number): number {
+  const rawValue = process.env[name];
+  const parsed = rawValue ? Number(rawValue) : defaultValue;
+  if (!Number.isFinite(parsed) || parsed <= 0) return defaultValue;
+  return Math.floor(parsed);
+}
+
 export default function Dashboard() {
   const router = useRouter();
   const [items, setItems] = useState<DriveItem[]>([]);
@@ -62,6 +72,7 @@ export default function Dashboard() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [totalCount, setTotalCount] = useState(0);
+  const [totalFileCount, setTotalFileCount] = useState(0);
   const [totalSize, setTotalSize] = useState(0);
   const [allPaths, setAllPaths] = useState<string[]>(['/']);
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
@@ -107,6 +118,14 @@ export default function Dashboard() {
   const backupStatus = useBackupStatus(5000);
   const backupRunning = backupStatus.status === 'running';
   const selectedGroup = groups.find(g => g.id === selectedGroupId);
+  const backupForced = totalFileCount >= BACKUP_FORCE_FILE_COUNT;
+  const backupWarning = !backupForced && totalFileCount >= BACKUP_WARN_FILE_COUNT;
+  const uploadDisabled = backupRunning || backupForced;
+  const backupLimitTitle = backupRunning
+    ? 'Идёт резервное копирование — загрузка недоступна'
+    : backupForced
+      ? 'Сначала сделайте резервную копию — файлов уже слишком много'
+      : undefined;
 
   // Share modal
   const [shareFolderContext, setShareFolderContext] = useState<DriveItem | null>(null);
@@ -170,6 +189,7 @@ export default function Dashboard() {
       if (data.items) {
         setItems(data.items);
         if (data.totalCount !== undefined) setTotalCount(data.totalCount);
+        if (data.totalFileCount !== undefined) setTotalFileCount(data.totalFileCount);
         if (data.totalSize !== undefined) setTotalSize(data.totalSize);
         if (data.allPaths) setAllPaths(data.allPaths);
       }
@@ -196,6 +216,7 @@ export default function Dashboard() {
         loading: false,
       } : pane));
       if (data.totalCount !== undefined) setTotalCount(data.totalCount);
+      if (data.totalFileCount !== undefined) setTotalFileCount(data.totalFileCount);
       if (data.totalSize !== undefined) setTotalSize(data.totalSize);
       if (data.allPaths) setAllPaths(data.allPaths);
     } catch {
@@ -361,7 +382,24 @@ export default function Dashboard() {
   }, [selectedGroupId, viewMode, columnCount, fetchColumnItems]);
 
   // Drag-drop
+  const blockUploadForBackupIfNeeded = useCallback(() => {
+    if (backupRunning) {
+      pushNotice('Идёт резервное копирование — загрузка недоступна', 'error');
+      return true;
+    }
+    if (backupForced) {
+      pushNotice(`Сначала сделайте резервную копию: уже ${totalFileCount} файлов`, 'error');
+      router.push('/backup');
+      return true;
+    }
+    if (backupWarning) {
+      pushNotice(`Пора сделать резервную копию: уже ${totalFileCount} файлов`, 'info');
+    }
+    return false;
+  }, [backupForced, backupRunning, backupWarning, pushNotice, router, totalFileCount]);
+
   const onDroppedFiles = useCallback((files: File[]) => {
+    if (blockUploadForBackupIfNeeded()) return;
     const group = groups.find(g => g.id === selectedGroupIdRef.current);
     if (group?.isUploadBlocked) {
       pushNotice('Эта группа заполнена. Выберите другую группу для загрузки.', 'error');
@@ -371,12 +409,16 @@ export default function Dashboard() {
       ? (columnPanesRef.current[activeColumnIndexRef.current]?.path || '/')
       : currentPathRef.current;
     enqueueFiles(files, targetPath, selectedGroupIdRef.current);
-  }, [enqueueFiles, groups, pushNotice]);
+  }, [blockUploadForBackupIfNeeded, enqueueFiles, groups, pushNotice]);
   const { isDragging, setIsDragging } = useDriveDragDrop({ onFiles: onDroppedFiles, itemsRef });
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+    if (blockUploadForBackupIfNeeded()) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     if (selectedGroup?.isUploadBlocked) {
       pushNotice('Эта группа заполнена. Выберите другую группу для загрузки.', 'error');
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1017,16 +1059,16 @@ export default function Dashboard() {
                 <Columns3 size={18} />
               </button>
             </div>
-            <div className={styles['totalCount']}>Всего: {totalCount} файлов · {formatSize(totalSize)}</div>
+            <div className={styles['totalCount']}>Всего: {totalFileCount} файлов · {formatSize(totalSize)}</div>
             <ThemeToggle />
-            <button className={styles['newTextBtn']} onClick={textEditor.openTextEditor} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+            <button className={styles['newTextBtn']} onClick={textEditor.openTextEditor} disabled={uploadDisabled} title={backupLimitTitle}>
               <Plus size={18} /> Новый текст
             </button>
             <button className={styles['newFolderBtn']} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
               <FolderPlus size={18} /> Новая папка
             </button>
-            <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} disabled={backupRunning} />
-            <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+            <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} disabled={uploadDisabled} />
+            <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()} disabled={uploadDisabled} title={backupLimitTitle}>
               <Upload size={18} /> Загрузить файлы
             </button>
           </div>
@@ -1037,6 +1079,17 @@ export default function Dashboard() {
             <div className={styles['backupBanner']}>
               <Loader2 size={16} className={styles['spin']} />
               Идёт резервное копирование — загрузка файлов недоступна до его завершения
+            </div>
+          )}
+          {!backupRunning && (backupWarning || backupForced) && (
+            <div className={`${styles['backupBanner']} ${backupForced ? styles['backupBannerCritical'] : styles['backupBannerWarning']}`}>
+              <AlertTriangle size={16} />
+              <span>
+                {backupForced
+                  ? `Файлов уже ${totalFileCount}. Новые загрузки заблокированы, пока не сделаете резервную копию.`
+                  : `Файлов уже ${totalFileCount}. Сделайте резервную копию до ${BACKUP_FORCE_FILE_COUNT}, чтобы загрузки не остановились.`}
+              </span>
+              <Link href="/backup" className={styles['backupBannerAction']}>Открыть бекап</Link>
             </div>
           )}
           <div className={styles['contentHeader']}>
@@ -1328,7 +1381,7 @@ export default function Dashboard() {
         <div className={styles['fabOptions']}>
           <div className={styles['fabOption']}>
             <span className={styles['fabOptionLabel']}>Новый текст</span>
-            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnText']}`} onClick={() => { setFabOpen(false); textEditor.openTextEditor(); }}>
+            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnText']}`} onClick={() => { setFabOpen(false); textEditor.openTextEditor(); }} disabled={uploadDisabled} title={backupLimitTitle}>
               <FileText size={20} />
             </button>
           </div>
@@ -1340,7 +1393,7 @@ export default function Dashboard() {
           </div>
           <div className={styles['fabOption']}>
             <span className={styles['fabOptionLabel']}>Загрузить файлы</span>
-            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnUpload']}`} onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }} disabled={backupRunning}>
+            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnUpload']}`} onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }} disabled={uploadDisabled} title={backupLimitTitle}>
               <Upload size={20} />
             </button>
           </div>

@@ -67,10 +67,12 @@ export async function GET(req: Request) {
       '/',
     ])];
 
-    const totalSize = allItems.filter(item => item.type === 'file').reduce((sum, item) => sum + (item.size || 0), 0);
+    const fileItems = allItems.filter(item => item.type === 'file');
+    const totalSize = fileItems.reduce((sum, item) => sum + (item.size || 0), 0);
     const totalCount = allItems.length;
+    const totalFileCount = fileItems.length;
 
-    return NextResponse.json({ items: enrichedItems, totalCount, totalSize, allPaths });
+    return NextResponse.json({ items: enrichedItems, totalCount, totalFileCount, totalSize, allPaths });
   } catch (error) {
     if (error instanceof ValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
