@@ -506,18 +506,91 @@ export function findBackupTargetItem(
   return item.type === 'file' ? item : null;
 }
 
-export function rowsToDiskIndex(_groupId: string, rows: Array<any>, indexMessageId = 0): DiskIndex {
+function normalizeFolderPath(pathValue: string): string {
+  if (!pathValue || pathValue === '/') return '/';
+  const trimmed = pathValue.replace(/\/+$/, '');
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function getFolderFullPath(folder: DiskIndexFolderItem): string {
+  const parent = normalizeFolderPath(folder.path);
+  return parent === '/' ? `/${folder.name}` : `${parent}/${folder.name}`;
+}
+
+function makeVirtualFolderId(groupId: string, fullPath: string): number {
+  const key = `${groupId}:${normalizeFolderPath(fullPath)}`;
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (Math.imul(31, hash) + key.charCodeAt(i)) | 0;
+  }
+  return -Math.abs(hash || 1);
+}
+
+function ensureFolderPath(groupId: string, items: DiskIndex['items'], fullPath: string, existingFolders: Set<string>): void {
+  const parts = normalizeFolderPath(fullPath).split('/').filter(Boolean);
+  for (let i = 0; i < parts.length; i++) {
+    const folderName = parts[i];
+    if (!folderName) continue;
+
+    const parentPath = i === 0 ? '/' : `/${parts.slice(0, i).join('/')}`;
+    const folderPath = parentPath === '/' ? `/${folderName}` : `${parentPath}/${folderName}`;
+    if (!items[parentPath]) items[parentPath] = [];
+    if (!items[folderPath]) items[folderPath] = [];
+    if (existingFolders.has(folderPath)) continue;
+
+    const parentBucket = items[parentPath];
+    if (!parentBucket) continue;
+    parentBucket.push({
+      id: makeVirtualFolderId(groupId, folderPath),
+      type: 'folder',
+      name: folderName,
+      path: parentPath,
+      date: 0,
+    });
+    existingFolders.add(folderPath);
+  }
+}
+
+function synthesizeMissingFolders(groupId: string, items: DiskIndex['items']): void {
+  const existingFolders = new Set<string>();
+  const folderPathsToEnsure = new Set<string>();
+
+  for (const bucket of Object.values(items)) {
+    for (const item of bucket) {
+      if (item.type === 'folder') {
+        const fullPath = getFolderFullPath(item);
+        existingFolders.add(fullPath);
+        folderPathsToEnsure.add(fullPath);
+      } else if (item.path && item.path !== '/') {
+        folderPathsToEnsure.add(item.path);
+      }
+    }
+  }
+
+  for (const pathValue of Object.keys(items)) {
+    if (pathValue !== '/') folderPathsToEnsure.add(pathValue);
+  }
+
+  for (const folderPath of folderPathsToEnsure) {
+    ensureFolderPath(groupId, items, folderPath, existingFolders);
+  }
+}
+
+export function rowsToDiskIndex(groupId: string, rows: Array<any>, indexMessageId = 0): DiskIndex {
   const items: DiskIndex['items'] = { '/': [] };
 
   for (const row of rows) {
     if (row.deleted_at != null) continue;
     const item = deserializeRow(row);
-    if (!items[item.path]) items[item.path] = [];
-    const bucket = items[item.path];
+    const bucketPath = normalizeFolderPath(item.path);
+    if (!items[bucketPath]) items[bucketPath] = [];
+    const bucket = items[bucketPath];
     if (bucket) {
       bucket.push(item);
     }
   }
+
+  synthesizeMissingFolders(groupId, items);
 
   return {
     version: 1,
