@@ -28,6 +28,21 @@ const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), { ssr:
 const DjvuViewer = dynamic(() => import("@/components/viewers/DjvuViewer"), { ssr: false });
 const Fb2Viewer = dynamic(() => import("@/components/viewers/Fb2Viewer"), { ssr: false });
 const BOOKS_PER_PAGE = 50;
+type AiFillState = 'success' | 'error' | null;
+
+interface AiMetadataResponse {
+  filename?: unknown;
+  author?: unknown;
+  year?: unknown;
+  description?: unknown;
+  tags?: unknown;
+  error?: unknown;
+  details?: unknown;
+}
+
+function cleanAiString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
 
 export default function LibraryPage() {
   const router = useRouter();
@@ -50,6 +65,7 @@ export default function LibraryPage() {
   const [metadataSaving, setMetadataSaving] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
+  const [aiFillState, setAiFillState] = useState<AiFillState>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -233,6 +249,7 @@ export default function LibraryPage() {
     const nextMetaForm = { filename: book.filename || '', description: book.description || '', author: book.author || '', year: book.year || '', coverUrl: book.coverUrl || '', tags: (book.tags || []).join(', ') };
     setBookDetail(book);
     setAiError('');
+    setAiFillState(null);
     setShowUnsavedBookDialog(false);
     setMetaForm(nextMetaForm);
     setInitialMetaForm(nextMetaForm);
@@ -252,27 +269,53 @@ export default function LibraryPage() {
     if (!bookDetail || aiLoading) return;
     setAiLoading(true);
     setAiError('');
+    setAiFillState(null);
     try {
       const res = await fetch('/api/books/ai-metadata', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: bookDetail.id }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => ({})) as AiMetadataResponse;
       if (!res.ok) {
-        const details = typeof data.details === 'string' && data.details.trim() ? `: ${data.details.trim()}` : '';
-        throw new Error(`${data.error || 'AI helper failed'}${details}`);
+        const details = cleanAiString(data.details);
+        const rawMessage = cleanAiString(data.error);
+        const message = rawMessage.length > 0 ? rawMessage : 'AI helper failed';
+        throw new Error(`${message}${details.length > 0 ? `: ${details}` : ''}`);
       }
+      const aiValues = {
+        filename: cleanAiString(data.filename),
+        author: cleanAiString(data.author),
+        year: cleanAiString(data.year),
+        description: cleanAiString(data.description),
+        tags: Array.isArray(data.tags)
+          ? data.tags.map(cleanAiString).filter((tag): tag is string => tag.length > 0)
+          : [],
+      };
+      const hasAiData = Boolean(
+        aiValues.filename ||
+        aiValues.author ||
+        aiValues.year ||
+        aiValues.description ||
+        aiValues.tags.length
+      );
+
+      if (!hasAiData) {
+        throw new Error('AI не вернул данные для заполнения');
+      }
+
       setMetaForm(prev => ({
-        filename: data.filename || prev.filename,
-        author: data.author || prev.author,
-        year: data.year || prev.year,
+        filename: aiValues.filename || prev.filename,
+        author: aiValues.author || prev.author,
+        year: aiValues.year || prev.year,
         coverUrl: prev.coverUrl,
-        description: data.description || prev.description,
-        tags: Array.isArray(data.tags) && data.tags.length ? data.tags.join(', ') : prev.tags,
+        description: aiValues.description || prev.description,
+        tags: aiValues.tags.length ? aiValues.tags.join(', ') : prev.tags,
       }));
+      setAiFillState('success');
     } catch (error) {
       setAiError(error instanceof Error ? error.message : 'AI helper failed');
+      setAiFillState('error');
     } finally {
       setAiLoading(false);
     }
@@ -472,6 +515,7 @@ export default function LibraryPage() {
           onAiFill={fillMetadataWithAi}
           aiLoading={aiLoading}
           aiError={aiError}
+          aiFillState={aiFillState}
           cover={getBookCover(bookDetail)}
         />
       )}

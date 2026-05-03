@@ -2529,6 +2529,30 @@ textarea.inputField {
   border-color: var(--neu-outline);
 }
 
+.bookDetailModalAiSuccess {
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, #22c55e 28%, transparent) 0%, transparent 42%),
+    linear-gradient(145deg, color-mix(in srgb, #dcfce7 58%, transparent), color-mix(in srgb, var(--md-sys-color-surface) 70%, transparent));
+  border-color: color-mix(in srgb, #22c55e 46%, transparent);
+  box-shadow:
+    0 32px 72px color-mix(in srgb, #16a34a 24%, transparent),
+    inset 0 1px 0 color-mix(in srgb, white 34%, transparent);
+  backdrop-filter: blur(42px) saturate(1.24);
+  -webkit-backdrop-filter: blur(42px) saturate(1.24);
+}
+
+.bookDetailModalAiError {
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, #ef4444 28%, transparent) 0%, transparent 42%),
+    linear-gradient(145deg, color-mix(in srgb, #fee2e2 58%, transparent), color-mix(in srgb, var(--md-sys-color-surface) 70%, transparent));
+  border-color: color-mix(in srgb, #ef4444 48%, transparent);
+  box-shadow:
+    0 32px 72px color-mix(in srgb, #dc2626 24%, transparent),
+    inset 0 1px 0 color-mix(in srgb, white 34%, transparent);
+  backdrop-filter: blur(42px) saturate(1.24);
+  -webkit-backdrop-filter: blur(42px) saturate(1.24);
+}
+
 .fabMain {
   border-radius: 50%;
 }

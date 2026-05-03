@@ -33,15 +33,22 @@ interface BookDetailModalProps {
   saving: boolean;
   aiLoading: boolean;
   aiError: string;
+  aiFillState: 'success' | 'error' | null;
   cover: React.ReactNode;
 }
 
 export default function BookDetailModal({
-  book, metaForm, onMetaChange, onSave, onClose, hasChanges, confirmCloseOpen, onDismissCloseConfirm, onDiscardChanges, onOpenReader, onAssignCategory, onToggleBroken, onAiFill, saving, aiLoading, aiError, cover,
+  book, metaForm, onMetaChange, onSave, onClose, hasChanges, confirmCloseOpen, onDismissCloseConfirm, onDiscardChanges, onOpenReader, onAssignCategory, onToggleBroken, onAiFill, saving, aiLoading, aiError, aiFillState, cover,
 }: BookDetailModalProps) {
+  const modalClassName = [
+    styles['bookDetailModal'] ?? '',
+    aiFillState === 'success' ? styles['bookDetailModalAiSuccess'] ?? '' : '',
+    aiFillState === 'error' ? styles['bookDetailModalAiError'] ?? '' : '',
+  ].filter((className): className is string => className.length > 0).join(' ');
+
   return (
     <div className={styles['uploadOverlay']} onClick={onClose}>
-      <div className={styles['bookDetailModal']} onClick={e => e.stopPropagation()}>
+      <div className={modalClassName} onClick={e => e.stopPropagation()}>
         <div className={styles['bookDetailHeader']}>
           <h2>Сведения о книге</h2>
           <div className={styles['bookDetailHeaderActions']}>
