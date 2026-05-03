@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import {
   HardDrive, BookOpen, Shield, Settings, X, ChevronLeft,
   ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2, Trash2, Star,
+  Sparkles,
 } from "lucide-react";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
 import type { GroupConfig } from "@/lib/groups/types";
@@ -22,7 +23,7 @@ interface SidebarProps {
   onGroupsOpen?: (v: boolean) => void;
   onSwitchGroup?: (id: string) => void;
   // active page override (for pages that don't use router)
-  activePage?: "drive" | "books" | "backup" | "settings" | "favorites";
+  activePage?: "drive" | "books" | "aiAnalytics" | "backup" | "settings" | "favorites";
 }
 
 export default function Sidebar({
@@ -41,10 +42,11 @@ export default function Sidebar({
   const backup = useBackupStatus(5000, activePage !== "backup");
   const isRunning = backup.status === "running";
 
-  const isActive = (page: "drive" | "books" | "backup" | "settings" | "trash" | "favorites") => {
+  const isActive = (page: "drive" | "books" | "aiAnalytics" | "backup" | "settings" | "trash" | "favorites") => {
     if (activePage) return activePage === page;
     if (page === "drive") return pathname === "/";
     if (page === "books") return pathname === "/books";
+    if (page === "aiAnalytics") return pathname === "/books/analytics";
     if (page === "backup") return pathname === "/backup";
     if (page === "settings") return pathname === "/settings";
     if (page === "trash") return pathname === "/trash";
@@ -89,6 +91,10 @@ export default function Sidebar({
           <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`}>
             <BookOpen size={18} />
             {!collapsed && <span>Библиотека</span>}
+          </Link>
+          <Link href="/books/analytics" className={`${styles['navItem']} ${isActive("aiAnalytics") ? styles['active'] : ""}`}>
+            <Sparkles size={18} />
+            {!collapsed && <span>AI-аналитика</span>}
           </Link>
           <Link href="/backup" className={`${styles['navItem']} ${isActive("backup") ? styles['active'] : ""}`}>
             <Shield size={18} />

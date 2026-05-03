@@ -36,7 +36,7 @@ function getDatabase(): Database.Database {
  * user_version is kept in sync: after all migrations run it equals
  * MIGRATIONS.length, so SQLite itself tracks the schema version.
  */
-const MIGRATIONS: Array<{ description: string; up: string }> = [
+const MIGRATIONS: Array<{ description: string; up: string | ((database: Database.Database) => void) }> = [
   {
     description: 'initial schema',
     up: `
@@ -88,10 +88,17 @@ const MIGRATIONS: Array<{ description: string; up: string }> = [
   },
   {
     description: 'add file tags column',
-    up: `
-      ALTER TABLE items ADD COLUMN tags TEXT;
-      CREATE INDEX IF NOT EXISTS idx_items_group_tags ON items(group_id, tags);
-    `,
+    up: (database) => {
+      ensureColumn(database, 'items', 'tags', 'TEXT');
+      database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_tags ON items(group_id, tags)');
+    },
+  },
+  {
+    description: 'add broken file flag',
+    up: (database) => {
+      ensureColumn(database, 'items', 'is_broken', 'INTEGER DEFAULT 0');
+      database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_broken ON items(group_id, is_broken)');
+    },
   },
 ];
 
@@ -111,12 +118,22 @@ function runMigrations(database: Database.Database): void {
     if (!migration) continue;
 
     database.transaction(() => {
-      database.exec(migration.up);
+      if (typeof migration.up === 'string') {
+        database.exec(migration.up);
+      } else {
+        migration.up(database);
+      }
       // user_version cannot be set via a bound parameter — interpolation is safe
       // here because `version` is always a plain integer derived from array length.
       database.pragma(`user_version = ${version}`);
     })();
   }
+}
+
+function ensureColumn(database: Database.Database, table: string, column: string, definition: string): void {
+  const columns = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (columns.some(c => c.name === column)) return;
+  database.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
 }
 
 // ---------------------------------------------------------------------------
@@ -155,11 +172,11 @@ export function upsertItems(groupId: string, items: DiskIndexItem[]): void {
     INSERT OR REPLACE INTO items (
       id, group_id, type, name, path, size, mime_type, date,
       description, author, year, cover_url, category, is_chunked, chunk_ids,
-      source_group_id, source_message_id, tags
+      source_group_id, source_message_id, tags, is_broken
     ) VALUES (
       @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
       @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds,
-      @source_group_id, @source_message_id, @tags
+      @source_group_id, @source_message_id, @tags, @isBroken
     )
   `);
 
@@ -179,11 +196,11 @@ export function replaceGroupItems(groupId: string, items: DiskIndexItem[]): void
     INSERT OR REPLACE INTO items (
       id, group_id, type, name, path, size, mime_type, date,
       description, author, year, cover_url, category, is_chunked, chunk_ids,
-      source_group_id, source_message_id, tags
+      source_group_id, source_message_id, tags, is_broken
     ) VALUES (
       @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
       @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds,
-      @source_group_id, @source_message_id, @tags
+      @source_group_id, @source_message_id, @tags, @isBroken
     )
   `);
 
@@ -310,6 +327,7 @@ export function updateFileMetadata(groupId: string, ids: number[], fields: Recor
     category: 'category',
     path: 'path',
     tags: 'tags',
+    isBroken: 'is_broken',
   };
 
   const assignments: string[] = [];
@@ -317,7 +335,7 @@ export function updateFileMetadata(groupId: string, ids: number[], fields: Recor
   for (const [key, column] of Object.entries(columnMap)) {
     if (!(key in fields)) continue;
     assignments.push(`${column} = ?`);
-    values.push(key === 'tags' ? JSON.stringify(fields[key] ?? []) : fields[key]);
+    values.push(key === 'tags' ? JSON.stringify(fields[key] ?? []) : key === 'isBroken' ? (fields[key] ? 1 : 0) : fields[key]);
   }
 
   if (assignments.length === 0) return;
@@ -431,6 +449,7 @@ function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any
       source_group_id: null,
       source_message_id: null,
       tags: null,
+      isBroken: 0,
     };
   }
 
@@ -453,6 +472,7 @@ function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any
     source_group_id: item.sourceGroupId ?? null,
     source_message_id: item.sourceMessageId ?? null,
     tags: item.tags?.length ? JSON.stringify(item.tags) : null,
+    isBroken: item.isBroken ? 1 : 0,
   };
 }
 
@@ -480,6 +500,7 @@ function deserializeRow(row: any): DiskIndexItem {
     year: row.year ?? undefined,
     coverUrl: row.cover_url ?? undefined,
     category: row.category ?? undefined,
+    isBroken: Boolean(row.is_broken),
     isChunked: Boolean(row.is_chunked),
     chunkIds: row.chunk_ids ? JSON.parse(row.chunk_ids) : undefined,
     sourceGroupId: row.source_group_id ?? undefined,
@@ -504,17 +525,12 @@ function parseTags(value: unknown): string[] | undefined {
 }
 
 function migrateSourceIdentityColumns(database: Database.Database): void {
-  const columns = database.prepare(`PRAGMA table_info(items)`).all() as Array<{ name: string }>;
-  const names = new Set(columns.map(c => c.name));
-  if (!names.has('source_group_id')) {
-    database.prepare(`ALTER TABLE items ADD COLUMN source_group_id TEXT`).run();
-  }
-  if (!names.has('source_message_id')) {
-    database.prepare(`ALTER TABLE items ADD COLUMN source_message_id INTEGER`).run();
-  }
-  if (!names.has('tags')) {
-    database.prepare(`ALTER TABLE items ADD COLUMN tags TEXT`).run();
-  }
+  ensureColumn(database, 'items', 'source_group_id', 'TEXT');
+  ensureColumn(database, 'items', 'source_message_id', 'INTEGER');
+  ensureColumn(database, 'items', 'tags', 'TEXT');
+  ensureColumn(database, 'items', 'is_broken', 'INTEGER DEFAULT 0');
+  database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_tags ON items(group_id, tags)');
+  database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_broken ON items(group_id, is_broken)');
 }
 
 function ensureSourceIdentityColumns(database: Database.Database): void {

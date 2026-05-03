@@ -24,7 +24,7 @@ export default function PdfViewer({ url }: PdfViewerProps) {
         const pdfjsLib = await import('pdfjs-dist');
         pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
 
-        const loadingTask = pdfjsLib.getDocument(url);
+        const loadingTask = pdfjsLib.getDocument({ url, withCredentials: true });
         const pdf = await loadingTask.promise;
 
         if (!mounted) return;

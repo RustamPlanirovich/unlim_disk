@@ -1,6 +1,6 @@
 'use client';
 
-import { X, BookOpen, Edit2, BookMarked, User, Calendar, Tag, Sparkles } from 'lucide-react';
+import { X, BookOpen, Edit2, BookMarked, User, Calendar, Tag, Sparkles, AlertTriangle } from 'lucide-react';
 import type { BookItem } from '@/lib/books/types';
 import { CATEGORIES } from '@/lib/books/types';
 import PdfCover from '@/components/viewers/PdfCover';
@@ -20,17 +20,24 @@ interface BookDetailModalProps {
   book: BookItem;
   metaForm: MetaForm;
   onMetaChange: (form: MetaForm) => void;
-  onSave: () => void;
+  onSave: () => void | Promise<void>;
   onClose: () => void;
+  hasChanges: boolean;
+  confirmCloseOpen: boolean;
+  onDismissCloseConfirm: () => void;
+  onDiscardChanges: () => void;
   onOpenReader: (book: BookItem) => void;
   onAssignCategory: (bookId: number, category: string) => void;
+  onToggleBroken: (book: BookItem) => void | Promise<void>;
   onAiFill: () => void;
+  saving: boolean;
   aiLoading: boolean;
+  aiError: string;
   cover: React.ReactNode;
 }
 
 export default function BookDetailModal({
-  book, metaForm, onMetaChange, onSave, onClose, onOpenReader, onAssignCategory, onAiFill, aiLoading, cover,
+  book, metaForm, onMetaChange, onSave, onClose, hasChanges, confirmCloseOpen, onDismissCloseConfirm, onDiscardChanges, onOpenReader, onAssignCategory, onToggleBroken, onAiFill, saving, aiLoading, aiError, cover,
 }: BookDetailModalProps) {
   return (
     <div className={styles['uploadOverlay']} onClick={onClose}>
@@ -38,12 +45,28 @@ export default function BookDetailModal({
         <div className={styles['bookDetailHeader']}>
           <h2>Сведения о книге</h2>
           <div className={styles['bookDetailHeaderActions']}>
-            <button className={styles['btnSecondary']} onClick={onAiFill} disabled={aiLoading}>
-              <Sparkles size={16} /> {aiLoading ? 'AI...' : 'Заполнить AI'}
+            <button
+              className={styles['bookHeaderActionBtn']}
+              onClick={onAiFill}
+              disabled={aiLoading}
+              title="Заполнить AI"
+              aria-label="Заполнить AI"
+            >
+              <Sparkles size={18} />
+            </button>
+            <button
+              className={`${styles['bookHeaderActionBtn']} ${book.isBroken ? styles['brokenBookBtnActive'] : ''}`}
+              onClick={() => onToggleBroken(book)}
+              disabled={saving}
+              title={book.isBroken ? 'Снять отметку битого файла' : 'Отметить как битый файл'}
+              aria-label={book.isBroken ? 'Снять отметку битого файла' : 'Отметить как битый файл'}
+            >
+              <AlertTriangle size={16} fill={book.isBroken ? 'currentColor' : 'none'} />
             </button>
             <button className={styles['closeBtn']} onClick={onClose}><X size={24} /></button>
           </div>
         </div>
+        {aiError && <div className={styles['bookDetailError']}>{aiError}</div>}
 
         <div className={styles['bookDetailContent']}>
           <div className={styles['bookDetailCover']}>{cover}</div>
@@ -90,10 +113,28 @@ export default function BookDetailModal({
           <div className={styles['bookDetailActions']}>
             <button className={styles['btnSecondary']} onClick={onClose}>Отмена</button>
             <button className={styles['btnPrimary']} onClick={() => onOpenReader(book)}><BookOpen size={16} /> Читать</button>
-            <button className={styles['btnPrimary']} onClick={onSave}><Edit2 size={16} /> Сохранить</button>
+            <button className={styles['btnPrimary']} onClick={onSave} disabled={saving}>
+              <Edit2 size={16} /> {saving ? 'Сохранение...' : 'Сохранить'}
+            </button>
           </div>
         </div>
       </div>
+
+      {confirmCloseOpen && hasChanges && (
+        <div className={styles['confirmDialogOverlay']} onClick={onDismissCloseConfirm}>
+          <div className={styles['confirmDialog']} role="dialog" aria-modal="true" aria-labelledby="book-unsaved-title" onClick={e => e.stopPropagation()}>
+            <h3 id="book-unsaved-title">Сохранить изменения?</h3>
+            <p>В сведения о книге внесены изменения. Сохраните их перед закрытием или закройте без сохранения.</p>
+            <div className={styles['confirmDialogActions']}>
+              <button className={styles['btnSecondary']} onClick={onDismissCloseConfirm}>Продолжить редактирование</button>
+              <button className={styles['btnSecondary']} onClick={onDiscardChanges}>Не сохранять</button>
+              <button className={styles['btnPrimary']} onClick={onSave} disabled={saving}>
+                <Edit2 size={16} /> {saving ? 'Сохранение...' : 'Сохранить'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

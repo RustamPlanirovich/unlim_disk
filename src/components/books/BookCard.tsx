@@ -19,6 +19,11 @@ interface BookCardProps {
 export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onReader, onDownload, onDelete, cover }: BookCardProps) {
   return (
     <div className={viewMode === 'grid' ? styles['bookCard'] : styles['bookListRow']}>
+      {book.isBroken && (
+        <div className={styles['brokenBookBadge']} title="Битый файл" aria-label="Битый файл">
+          <span>!</span>
+        </div>
+      )}
       <div
         className={viewMode === 'grid' ? `${styles['bookCoverContainer']} ${coverSizeClass}` : styles['bookListCover']}
         onClick={() => onDetail(book)}

@@ -3,7 +3,7 @@ import bigInt from "big-integer";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
-import { verifyAppSessionCookie } from "@/lib/auth/session";
+import { hasLocalConfiguredTelegramSession, verifyAppSessionCookie } from "@/lib/auth/session";
 import { loadDiskIndex } from "@/lib/diskIndex/storage";
 import { getItemById } from "@/lib/diskIndex/db";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
@@ -16,6 +16,32 @@ export const dynamic = 'force-dynamic';
 
 const logger = createLogger('StreamAPI');
 const DOWNLOAD_REQUEST_SIZE = 1024 * 1024;
+
+function getCorsHeaders(req: NextRequest): Record<string, string> {
+  const origin = req.headers.get('origin');
+  const requestOrigin = new URL(req.url).origin;
+  let allowedOrigin = requestOrigin;
+
+  if (origin) {
+    try {
+      const originUrl = new URL(origin);
+      const requestUrl = new URL(req.url);
+      const isSameOrigin = originUrl.origin === requestUrl.origin;
+      const isLocalOrigin = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(originUrl.hostname);
+      allowedOrigin = isSameOrigin || isLocalOrigin ? origin : requestOrigin;
+    } catch {
+      allowedOrigin = requestOrigin;
+    }
+  }
+
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Range, Content-Type',
+    'Vary': 'Origin',
+  };
+}
 
 interface ParsedRange {
   start: number;
@@ -161,10 +187,11 @@ function buildMessageSegments(messages: any[]): MessageSegment[] {
 }
 
 async function authorizeStreamAccess(req: NextRequest, groupId: string, targetIds: number[]): Promise<boolean> {
+  const requestSession = req.cookies.get('ud_session')?.value;
   const cookieStore = await cookies();
-  const session = cookieStore.get('ud_session')?.value;
+  const session = requestSession || cookieStore.get('ud_session')?.value;
 
-  if (await verifyAppSessionCookie(session)) {
+  if (hasLocalConfiguredTelegramSession(req.url) || (await verifyAppSessionCookie(session))) {
     return true;
   }
 
@@ -181,14 +208,10 @@ async function authorizeStreamAccess(req: NextRequest, groupId: string, targetId
   return shareTokenAllowsTargets(shareToken, targetIds);
 }
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new Response(null, {
     status: 200,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Range, Content-Type',
-    }
+    headers: getCorsHeaders(req),
   });
 }
 
@@ -285,9 +308,7 @@ export async function GET(req: NextRequest) {
         headers: {
           'Content-Range': `bytes */${totalSize}`,
           'Accept-Ranges': 'bytes',
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, OPTIONS',
-          'Access-Control-Allow-Headers': 'Range',
+          ...getCorsHeaders(req),
         },
       });
     }
@@ -301,9 +322,7 @@ export async function GET(req: NextRequest) {
       'Content-Disposition': isDownload ? `attachment; filename*=UTF-8''${encodeURIComponent(filename)}` : 'inline',
       'Cache-Control': 'public, max-age=86400',
       'Accept-Ranges': 'bytes',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Range',
+      ...getCorsHeaders(req),
     };
 
     const segments = buildMessageSegments(orderedMessages);

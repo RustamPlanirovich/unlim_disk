@@ -140,6 +140,7 @@ export function validateMetadata(metadata: {
   year?: number | string;
   coverUrl?: string;
   tags?: string[] | string;
+  isBroken?: boolean;
 }): void {
   if (metadata.filename !== undefined) {
     validateFilename(metadata.filename);
@@ -193,6 +194,10 @@ export function validateMetadata(metadata: {
       }
     }
   }
+
+  if (metadata.isBroken !== undefined && typeof metadata.isBroken !== 'boolean') {
+    throw new ValidationError('Broken flag must be boolean');
+  }
 }
 
 export function validateFileSize(size: number): void {
@@ -216,7 +221,7 @@ export function validateSearchQuery(query: string): string {
 }
 
 export function sanitizeMetadata(metadata: Record<string, any>): Record<string, any> {
-  const allowed = ['type', 'filename', 'name', 'path', 'description', 'author', 'year', 'coverUrl', 'category', 'tags', 'uploadId', 'originalFilename', 'originalSize', 'mimeType', 'chunkIndex', 'totalChunks'];
+  const allowed = ['type', 'filename', 'name', 'path', 'description', 'author', 'year', 'coverUrl', 'category', 'tags', 'isBroken', 'uploadId', 'originalFilename', 'originalSize', 'mimeType', 'chunkIndex', 'totalChunks'];
 
   const sanitized: Record<string, any> = {};
 

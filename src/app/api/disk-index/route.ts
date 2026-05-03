@@ -3,6 +3,15 @@ import { backupCurrentDiskDb, invalidateDiskIndexCache, loadDiskIndex, rebuildDi
 import { updateFileMetadata } from '@/lib/diskIndex/db';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
+import { createLogger } from '@/lib/logger';
+
+const logger = createLogger('disk-index');
+
+function backupDiskDbInBackground(groupId: string): void {
+  backupCurrentDiskDb(groupId).catch(error => {
+    logger.error('Background disk DB backup failed', { message: error instanceof Error ? error.message : String(error) });
+  });
+}
 
 export async function GET() {
   try {
@@ -36,7 +45,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: 'ids required' }, { status: 400 });
     }
 
-    const ALLOWED = ['filename', 'author', 'year', 'description', 'coverUrl', 'category', 'path', 'tags'];
+    const ALLOWED = ['filename', 'author', 'year', 'description', 'coverUrl', 'category', 'path', 'tags', 'isBroken'];
     const update: Record<string, any> = {};
     for (const key of ALLOWED) {
       if (key in fields) update[key] = fields[key];
@@ -71,7 +80,7 @@ export async function PATCH(req: Request) {
       }
     }
 
-    await backupCurrentDiskDb(groupId);
+    backupDiskDbInBackground(groupId);
     return NextResponse.json({ success: true });
   } catch (error) {
     return handleApiError(error, 'disk-index PATCH');

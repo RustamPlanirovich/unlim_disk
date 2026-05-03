@@ -6,6 +6,8 @@ const DOCUMENT_EXTENSIONS = ['.doc', '.docx', '.txt', '.rtf', '.odt'];
 const ARCHIVE_EXTENSIONS = ['.zip', '.rar', '.7z', '.tar', '.gz', '.bz2'];
 const DJVU_EXTENSIONS = ['.djvu', '.djv'];
 const DJVU_MIME_TYPES = ['image/vnd.djvu', 'image/vnd-djvu', 'application/x-djvu'];
+const FB2_EXTENSIONS = ['.fb2'];
+const FB2_MIME_TYPES = ['application/x-fictionbook+xml', 'application/x-fictionbuilder'];
 
 export function getFileExtension(filename: string): string {
   const lastDot = filename.lastIndexOf('.');
@@ -24,6 +26,14 @@ export function isDjvuFile(filename?: string | null, mimeType?: string | null): 
 
   const ext = filename ? getFileExtension(filename) : '';
   return DJVU_EXTENSIONS.includes(ext);
+}
+
+export function isFb2File(filename?: string | null, mimeType?: string | null): boolean {
+  const normalizedMimeType = mimeType?.toLowerCase();
+  if (normalizedMimeType && FB2_MIME_TYPES.includes(normalizedMimeType)) return true;
+
+  const ext = filename ? getFileExtension(filename) : '';
+  return FB2_EXTENSIONS.includes(ext);
 }
 
 export function isAudioFile(filename: string): boolean {

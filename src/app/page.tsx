@@ -24,7 +24,7 @@ import { useNotification } from "@/contexts/NotificationContext";
 import {
   DriveItem, MoveContext, getItemIds, getItemStreamUrl, isBulkMoveContext,
 } from "@/lib/drive/types";
-import { isDjvuFile } from "@/lib/files/fileTypes";
+import { isDjvuFile, isFb2File } from "@/lib/files/fileTypes";
 import { useAudioPlayer, isAudioFile } from "@/hooks/useAudioPlayer";
 import { useTextEditor } from "@/hooks/useTextEditor";
 import { useFileSelection } from "@/hooks/useFileSelection";
@@ -44,6 +44,10 @@ const DjvuViewer = dynamic(() => import("@/components/viewers/DjvuViewer"), {
   ssr: false,
   loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Загрузка DjVu...</div>
 });
+const Fb2Viewer = dynamic(() => import("@/components/viewers/Fb2Viewer"), {
+  ssr: false,
+  loading: () => <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--md-sys-color-on-surface)' }}>Загрузка FB2...</div>
+});
 
 type ViewMode = 'grid' | 'list' | 'columns';
 type ColumnCount = 2 | 3;
@@ -62,6 +66,12 @@ function getPositiveIntegerEnv(name: string, defaultValue: number): number {
   const parsed = rawValue ? Number(rawValue) : defaultValue;
   if (!Number.isFinite(parsed) || parsed <= 0) return defaultValue;
   return Math.floor(parsed);
+}
+
+function normalizeBackupGroupId(groupId?: string): string {
+  if (!groupId) return '';
+  const numericId = groupId.replace(/^-100/, '');
+  return /^\d+$/.test(numericId) ? `-100${numericId}` : groupId;
 }
 
 export default function Dashboard() {
@@ -118,8 +128,14 @@ export default function Dashboard() {
   const backupStatus = useBackupStatus(5000);
   const backupRunning = backupStatus.status === 'running';
   const selectedGroup = groups.find(g => g.id === selectedGroupId);
-  const backupForced = totalFileCount >= BACKUP_FORCE_FILE_COUNT;
-  const backupWarning = !backupForced && totalFileCount >= BACKUP_WARN_FILE_COUNT;
+  const lastBackupFileCount = backupStatus.status === 'completed' &&
+    normalizeBackupGroupId(backupStatus.sourceGroupId) === normalizeBackupGroupId(selectedGroupId) &&
+    backupStatus.failed === 0
+      ? backupStatus.total ?? 0
+      : 0;
+  const filesSinceLastBackup = Math.max(0, totalFileCount - lastBackupFileCount);
+  const backupForced = filesSinceLastBackup >= BACKUP_FORCE_FILE_COUNT;
+  const backupWarning = !backupForced && filesSinceLastBackup >= BACKUP_WARN_FILE_COUNT;
   const uploadDisabled = backupRunning || backupForced;
   const backupLimitTitle = backupRunning
     ? 'Идёт резервное копирование — загрузка недоступна'
@@ -169,6 +185,28 @@ export default function Dashboard() {
         isFav ? next.add(item.id) : next.delete(item.id);
         return next;
       });
+    }
+  };
+
+  const toggleBroken = async (item: DriveItem) => {
+    if (item.type !== 'file') return;
+    const nextValue = !item.isBroken;
+    setItems(prev => prev.map(current => current.id === item.id ? { ...current, isBroken: nextValue } : current));
+    try {
+      const idsToUpdate = getItemIds(item);
+      const res = await fetch('/api/metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: idsToUpdate, path: item.path, isBroken: nextValue }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Не удалось обновить отметку');
+      }
+      pushNotice(nextValue ? 'Файл отмечен как битый' : 'Отметка снята', 'success');
+    } catch (e) {
+      setItems(prev => prev.map(current => current.id === item.id ? { ...current, isBroken: Boolean(item.isBroken) } : current));
+      pushNotice(e instanceof Error ? e.message : 'Не удалось обновить отметку', 'error');
     }
   };
 
@@ -388,15 +426,15 @@ export default function Dashboard() {
       return true;
     }
     if (backupForced) {
-      pushNotice(`Сначала сделайте резервную копию: уже ${totalFileCount} файлов`, 'error');
+      pushNotice(`Сначала сделайте резервную копию: после прошлого бекапа добавлено ${filesSinceLastBackup} файлов`, 'error');
       router.push('/backup');
       return true;
     }
     if (backupWarning) {
-      pushNotice(`Пора сделать резервную копию: уже ${totalFileCount} файлов`, 'info');
+      pushNotice(`Пора сделать резервную копию: после прошлого бекапа добавлено ${filesSinceLastBackup} файлов`, 'info');
     }
     return false;
-  }, [backupForced, backupRunning, backupWarning, pushNotice, router, totalFileCount]);
+  }, [backupForced, backupRunning, backupWarning, filesSinceLastBackup, pushNotice, router, totalFileCount]);
 
   const onDroppedFiles = useCallback((files: File[]) => {
     if (blockUploadForBackupIfNeeded()) return;
@@ -921,7 +959,7 @@ export default function Dashboard() {
       const ext = item.filename.split('.').pop()?.toLowerCase();
       if (['pdf', 'doc', 'docx', 'txt'].includes(ext || '')) return <FileText size={iconSize} />;
       if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext || '')) return <ImageIcon size={iconSize} />;
-      if (['epub', 'mobi', 'djvu', 'djv'].includes(ext || '')) return <BookOpen size={iconSize} />;
+      if (['epub', 'mobi', 'fb2', 'djvu', 'djv'].includes(ext || '')) return <BookOpen size={iconSize} />;
       if (['xls', 'xlsx', 'csv'].includes(ext || '')) return <FileSpreadsheet size={iconSize} />;
       if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext || '')) return <FileArchive size={iconSize} />;
       if (['mp4', 'mkv', 'avi', 'mov'].includes(ext || '')) return <FileVideo size={iconSize} />;
@@ -1087,8 +1125,8 @@ export default function Dashboard() {
               <AlertTriangle size={16} />
               <span>
                 {backupForced
-                  ? `Файлов уже ${totalFileCount}. Новые загрузки заблокированы, пока не сделаете резервную копию.`
-                  : `Файлов уже ${totalFileCount}. Сделайте резервную копию до ${BACKUP_FORCE_FILE_COUNT}, чтобы загрузки не остановились.`}
+                  ? `После прошлого бекапа добавлено ${filesSinceLastBackup} файлов. Новые загрузки заблокированы, пока не сделаете резервную копию.`
+                  : `После прошлого бекапа добавлено ${filesSinceLastBackup} файлов. Сделайте резервную копию до ${BACKUP_FORCE_FILE_COUNT}, чтобы загрузки не остановились.`}
               </span>
               <Link href="/backup" className={styles['backupBannerAction']}>Открыть бекап</Link>
             </div>
@@ -1189,6 +1227,11 @@ export default function Dashboard() {
                       <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => {}} className={styles['checkbox']} />
                     </div>
                   )}
+                  {item.type === 'file' && item.isBroken && (
+                    <div className={styles['brokenBadge']} title="Битый файл" aria-label="Битый файл">
+                      <span>!</span>
+                    </div>
+                  )}
                   <div className={item.type === 'folder' ? styles['folderIcon'] : styles['fileIcon']}>
                     {getFileIcon(item)}
                   </div>
@@ -1217,6 +1260,16 @@ export default function Dashboard() {
                       >
                         <Star size={16} fill={favoriteIds.has(item.id) ? 'currentColor' : 'none'} />
                       </button>
+                      {item.type === 'file' && (
+                        <button
+                          className={styles['actionBtn']}
+                          onClick={() => toggleBroken(item)}
+                          title={item.isBroken ? 'Снять отметку битого файла' : 'Отметить как битый файл'}
+                          style={item.isBroken ? { color: 'var(--md-sys-color-error)' } : undefined}
+                        >
+                          <AlertTriangle size={16} fill={item.isBroken ? 'currentColor' : 'none'} />
+                        </button>
+                      )}
                       <button className={styles['actionBtn']} onClick={() => openMetadataModal(item)} title="Редактировать"><Info size={16} /></button>
                       <button className={styles['actionBtn']} onClick={() => setMoveContext(item)} title="Переместить"><CornerUpRight size={16} /></button>
                       <button className={styles['actionBtn']} onClick={() => handleDelete(item)} title="Удалить"><Trash2 size={16} /></button>
@@ -1340,6 +1393,8 @@ export default function Dashboard() {
               <div className={styles['viewerBody']}>
                 {isDjvuFile(viewerContext.filename, viewerContext.mimeType) ? (
                   <DjvuViewer url={getItemStreamUrl(viewerContext)} filename={viewerContext.filename} />
+                ) : isFb2File(viewerContext.filename, viewerContext.mimeType) ? (
+                  <Fb2Viewer url={getItemStreamUrl(viewerContext)} />
                 ) : viewerContext.mimeType?.startsWith('image/') ? (
                   <img src={getItemStreamUrl(viewerContext)} alt={viewerContext.filename || ''} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
                 ) : viewerContext.mimeType === 'application/epub+zip' ? (

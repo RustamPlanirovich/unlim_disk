@@ -12,6 +12,7 @@ export interface DriveItem {
   year?: number;
   coverUrl?: string;
   category?: string;
+  isBroken?: boolean;
   chunkIds?: number[];
   isChunked?: boolean;
 }
@@ -26,6 +27,7 @@ export interface FileMetadata {
   year?: number;
   coverUrl?: string;
   category?: string;
+  isBroken?: boolean;
   uploadId?: string;
   originalFilename?: string;
   originalSize?: number;

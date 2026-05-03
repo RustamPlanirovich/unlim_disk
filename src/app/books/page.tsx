@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -14,8 +14,9 @@ import EpubCover from "@/components/viewers/EpubCover";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import Sidebar from "@/components/Sidebar";
 import { BookItem, BOOK_MIME_TYPES, BOOK_EXTENSIONS, CATEGORIES } from "@/lib/books/types";
+import { getItemStreamUrl } from "@/lib/drive/types";
 import { formatSize } from "@/lib/files/formatters";
-import { isDjvuFile } from "@/lib/files/fileTypes";
+import { isDjvuFile, isFb2File } from "@/lib/files/fileTypes";
 import { useBookFiltering } from "@/hooks/useBookFiltering";
 import { useBookUpload } from "@/hooks/useBookUpload";
 import CategorySidebar from "@/components/books/CategorySidebar";
@@ -25,6 +26,7 @@ import BookDetailModal from "@/components/books/BookDetailModal";
 const EpubViewer = dynamic(() => import("@/components/viewers/EpubViewer"), { ssr: false });
 const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), { ssr: false });
 const DjvuViewer = dynamic(() => import("@/components/viewers/DjvuViewer"), { ssr: false });
+const Fb2Viewer = dynamic(() => import("@/components/viewers/Fb2Viewer"), { ssr: false });
 const BOOKS_PER_PAGE = 50;
 
 export default function LibraryPage() {
@@ -43,7 +45,11 @@ export default function LibraryPage() {
   const [bookDetail, setBookDetail] = useState<BookItem | null>(null);
   const [readerContext, setReaderContext] = useState<BookItem | null>(null);
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '', tags: '' });
+  const [initialMetaForm, setInitialMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '', tags: '' });
+  const [showUnsavedBookDialog, setShowUnsavedBookDialog] = useState(false);
+  const [metadataSaving, setMetadataSaving] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -67,18 +73,6 @@ export default function LibraryPage() {
 
   useEffect(() => { fetchBooks(); }, [fetchBooks]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (readerContext) setReaderContext(null);
-        else if (bookDetail) setBookDetail(null);
-        else if (mobileMenuOpen) setMobileMenuOpen(false);
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [readerContext, bookDetail, mobileMenuOpen]);
-
   const { isDragging, handleFileUpload } = useBookUpload({
     onUploadComplete: fetchBooks,
   });
@@ -88,6 +82,39 @@ export default function LibraryPage() {
   const pageStart = (currentPage - 1) * BOOKS_PER_PAGE;
   const pageEnd = pageStart + BOOKS_PER_PAGE;
   const paginatedBooks = filteredBooks.slice(pageStart, pageEnd);
+  const hasBookDetailChanges = useMemo(() => (
+    metaForm.filename !== initialMetaForm.filename ||
+    metaForm.description !== initialMetaForm.description ||
+    metaForm.author !== initialMetaForm.author ||
+    metaForm.year !== initialMetaForm.year ||
+    metaForm.coverUrl !== initialMetaForm.coverUrl ||
+    metaForm.tags !== initialMetaForm.tags
+  ), [metaForm, initialMetaForm]);
+
+  const closeBookDetail = useCallback(() => {
+    setShowUnsavedBookDialog(false);
+    setBookDetail(null);
+  }, []);
+
+  const requestCloseBookDetail = useCallback(() => {
+    if (hasBookDetailChanges) {
+      setShowUnsavedBookDialog(true);
+      return;
+    }
+    closeBookDetail();
+  }, [closeBookDetail, hasBookDetailChanges]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (readerContext) setReaderContext(null);
+        else if (bookDetail) requestCloseBookDetail();
+        else if (mobileMenuOpen) setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [readerContext, bookDetail, mobileMenuOpen, requestCloseBookDetail]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -121,7 +148,7 @@ export default function LibraryPage() {
         await new Promise(res => setTimeout(res, 500));
       } catch {}
     }
-    const metaPayload = { ids: [bookId], path: targetPath, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '', tags: book.tags || [] };
+    const metaPayload = { ids: [bookId], path: targetPath, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '', tags: book.tags || [], isBroken: Boolean(book.isBroken) };
     try {
       await Promise.all([
         fetch('/api/metadata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metaPayload) }),
@@ -141,28 +168,80 @@ export default function LibraryPage() {
   };
 
   const saveMetadata = async () => {
-    if (!bookDetail) return;
+    if (!bookDetail || metadataSaving) return;
     const tags = metaForm.tags.split(',').map(tag => tag.trim()).filter(Boolean);
     const payload = { ids: [bookDetail.id], path: bookDetail.path, ...metaForm, tags };
+    const updatedBook = { ...bookDetail, ...metaForm, tags };
+    setMetadataSaving(true);
     try {
-      await Promise.all([
-        fetch('/api/metadata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
-        fetch('/api/disk-index', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }),
-      ]);
-      setBooks(prev => prev.map(b => b.id === bookDetail.id ? { ...b, ...metaForm, tags } : b));
+      const res = await fetch('/api/disk-index', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Не удалось сохранить сведения о книге');
+      }
+
+      setBooks(prev => prev.map(b => b.id === bookDetail.id ? updatedBook : b));
+      setInitialMetaForm(metaForm);
+      setShowUnsavedBookDialog(false);
       setBookDetail(null);
+
+      fetch('/api/metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
     } catch {}
+    finally {
+      setMetadataSaving(false);
+    }
+  };
+
+  const toggleBookBroken = async (book: BookItem) => {
+    if (metadataSaving) return;
+    const nextValue = !book.isBroken;
+    const payload = { ids: [book.id], path: book.path, isBroken: nextValue };
+    setMetadataSaving(true);
+    try {
+      const res = await fetch('/api/disk-index', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Не удалось обновить отметку');
+      }
+      setBooks(prev => prev.map(b => b.id === book.id ? { ...b, isBroken: nextValue } : b));
+      setBookDetail(prev => prev?.id === book.id ? { ...prev, isBroken: nextValue } : prev);
+
+      fetch('/api/metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    } catch {}
+    finally {
+      setMetadataSaving(false);
+    }
   };
 
   const openBookDetail = (book: BookItem) => {
+    const nextMetaForm = { filename: book.filename || '', description: book.description || '', author: book.author || '', year: book.year || '', coverUrl: book.coverUrl || '', tags: (book.tags || []).join(', ') };
     setBookDetail(book);
-    setMetaForm({ filename: book.filename || '', description: book.description || '', author: book.author || '', year: book.year || '', coverUrl: book.coverUrl || '', tags: (book.tags || []).join(', ') });
+    setAiError('');
+    setShowUnsavedBookDialog(false);
+    setMetaForm(nextMetaForm);
+    setInitialMetaForm(nextMetaForm);
   };
 
   const handleDownload = (book: BookItem) => {
     const filename = book.filename || 'download';
     const link = document.createElement('a');
-    link.href = `/api/stream?id=${book.id}&download=true&filename=${encodeURIComponent(filename)}`;
+    link.href = getItemStreamUrl(book, true);
     link.download = filename;
     document.body.appendChild(link);
     link.click();
@@ -172,6 +251,7 @@ export default function LibraryPage() {
   const fillMetadataWithAi = async () => {
     if (!bookDetail || aiLoading) return;
     setAiLoading(true);
+    setAiError('');
     try {
       const res = await fetch('/api/books/ai-metadata', {
         method: 'POST',
@@ -179,7 +259,10 @@ export default function LibraryPage() {
         body: JSON.stringify({ id: bookDetail.id }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'AI helper failed');
+      if (!res.ok) {
+        const details = typeof data.details === 'string' && data.details.trim() ? `: ${data.details.trim()}` : '';
+        throw new Error(`${data.error || 'AI helper failed'}${details}`);
+      }
       setMetaForm(prev => ({
         filename: data.filename || prev.filename,
         author: data.author || prev.author,
@@ -189,7 +272,7 @@ export default function LibraryPage() {
         tags: Array.isArray(data.tags) && data.tags.length ? data.tags.join(', ') : prev.tags,
       }));
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'AI helper failed');
+      setAiError(error instanceof Error ? error.message : 'AI helper failed');
     } finally {
       setAiLoading(false);
     }
@@ -377,11 +460,18 @@ export default function LibraryPage() {
           metaForm={metaForm}
           onMetaChange={setMetaForm}
           onSave={saveMetadata}
-          onClose={() => setBookDetail(null)}
+          saving={metadataSaving}
+          hasChanges={hasBookDetailChanges}
+          confirmCloseOpen={showUnsavedBookDialog}
+          onClose={requestCloseBookDetail}
+          onDismissCloseConfirm={() => setShowUnsavedBookDialog(false)}
+          onDiscardChanges={closeBookDetail}
           onOpenReader={b => { setReaderContext(b); setBookDetail(null); }}
           onAssignCategory={assignCategory}
+          onToggleBroken={toggleBookBroken}
           onAiFill={fillMetadataWithAi}
           aiLoading={aiLoading}
+          aiError={aiError}
           cover={getBookCover(bookDetail)}
         />
       )}
@@ -401,11 +491,13 @@ export default function LibraryPage() {
             </div>
             <div className={styles['readerBody']}>
               {isDjvuFile(readerContext.filename, readerContext.mimeType) ? (
-                <DjvuViewer url={`/api/stream?id=${readerContext.id}`} filename={readerContext.filename} />
+                <DjvuViewer url={getItemStreamUrl(readerContext)} filename={readerContext.filename} />
+              ) : isFb2File(readerContext.filename, readerContext.mimeType) ? (
+                <Fb2Viewer url={getItemStreamUrl(readerContext)} />
               ) : readerContext.mimeType?.startsWith('application/epub') ? (
-                <div className={styles['epubContainer']}><EpubViewer url={`/api/stream?id=${readerContext.id}`} /></div>
+                <div className={styles['epubContainer']}><EpubViewer url={getItemStreamUrl(readerContext)} /></div>
               ) : readerContext.mimeType === 'application/pdf' ? (
-                <PdfViewer url={`/api/stream?id=${readerContext.id}`} />
+                <PdfViewer url={getItemStreamUrl(readerContext)} />
               ) : (
                 <div className={styles['noPreview']}>
                   <BookMarked size={64} style={{ opacity: 0.5, marginBottom: '16px' }} />

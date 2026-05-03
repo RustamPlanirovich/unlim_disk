@@ -32,7 +32,10 @@ export function fetchCover(url: string, signal?: AbortSignal): Promise<string | 
 
   const promise = fetchQueue.enqueue(async () => {
     try {
-      const res = await fetch(url, signal ? { signal } : undefined);
+      const res = await fetch(url, {
+        ...(signal ? { signal } : {}),
+        credentials: 'include',
+      });
       if (!res.ok) return null;
       const blob = await res.blob();
       if (!blob.type.startsWith('image/')) return null;
@@ -61,7 +64,7 @@ export function renderPdfCover(url: string, signal?: AbortSignal): Promise<HTMLC
       if (signal?.aborted) return null;
       const pdfjsLib = await import('pdfjs-dist');
       pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
-      const loadingTask = pdfjsLib.getDocument(url);
+      const loadingTask = pdfjsLib.getDocument({ url, withCredentials: true });
       signal?.addEventListener('abort', () => loadingTask.destroy());
       const pdf = await loadingTask.promise;
       if (signal?.aborted) return null;

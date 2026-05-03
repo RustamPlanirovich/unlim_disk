@@ -9,7 +9,8 @@ export const dynamic = 'force-dynamic';
 
 const logger = createLogger('books-ai-metadata');
 const MAX_SAMPLE_BYTES = 3 * 1024 * 1024;
-const SUPPORTED_EXTENSIONS = new Set(['pdf', 'epub', 'txt', 'djvu', 'djv']);
+const DEEPSEEK_TIMEOUT_MS = 45_000;
+const SUPPORTED_EXTENSIONS = new Set(['pdf', 'epub', 'fb2', 'txt', 'djvu', 'djv']);
 
 function getExtension(filename: string): string {
   return filename.split('.').pop()?.toLowerCase() || '';
@@ -22,6 +23,33 @@ function stripTags(value: string): string {
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function decodeTextBuffer(buffer: Buffer): string {
+  const head = buffer.subarray(0, 512).toString('ascii');
+  const encoding = head.match(/encoding=["']([^"']+)["']/i)?.[1]?.toLowerCase();
+  if (encoding && encoding !== 'utf-8' && encoding !== 'utf8') {
+    try {
+      return new TextDecoder(encoding).decode(buffer);
+    } catch {}
+  }
+  return buffer.toString('utf-8');
+}
+
+function extractFb2Text(value: string): string {
+  const titleInfo = value.match(/<title-info[\s\S]*?<\/title-info>/i)?.[0] || '';
+  const bookTitle = stripTags(titleInfo.match(/<book-title[\s\S]*?<\/book-title>/i)?.[0] || '');
+  const authors = Array.from(titleInfo.matchAll(/<author[\s\S]*?<\/author>/gi))
+    .map(match => stripTags(match[0]))
+    .filter(Boolean)
+    .slice(0, 4)
+    .join(', ');
+  const body = value.match(/<body[\s\S]*?<\/body>/i)?.[0] || value;
+  const paragraphs = Array.from(body.matchAll(/<(?:p|v|subtitle|text-author)[^>]*>([\s\S]*?)<\/(?:p|v|subtitle|text-author)>/gi))
+    .map(match => stripTags(match[1] || ''))
+    .filter(Boolean)
+    .slice(0, 180);
+  return [bookTitle, authors, ...paragraphs].filter(Boolean).join('\n').slice(0, 12_000);
 }
 
 async function downloadSample(groupId: string, id: number): Promise<Buffer> {
@@ -52,7 +80,11 @@ async function extractSampleText(buffer: Buffer, extension: string): Promise<str
   }
 
   if (extension === 'txt') {
-    return buffer.toString('utf-8').replace(/\s+/g, ' ').slice(0, 12_000);
+    return decodeTextBuffer(buffer).replace(/\s+/g, ' ').slice(0, 12_000);
+  }
+
+  if (extension === 'fb2') {
+    return extractFb2Text(decodeTextBuffer(buffer));
   }
 
   const printable = buffer
@@ -64,13 +96,27 @@ async function extractSampleText(buffer: Buffer, extension: string): Promise<str
 }
 
 function parseJsonObject(value: string): Record<string, any> {
-  const match = value.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error('DeepSeek returned no JSON');
-  return JSON.parse(match[0]);
+  const trimmed = value.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = fenced?.[1]?.trim() || trimmed;
+
+  try {
+    return JSON.parse(candidate);
+  } catch {}
+
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error('DeepSeek returned no JSON');
+  }
+
+  return JSON.parse(candidate.slice(start, end + 1));
 }
 
 function cleanString(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
 }
 
 function cleanTags(value: unknown): string[] {
@@ -110,14 +156,17 @@ export async function POST(req: Request) {
 
     const extension = getExtension(item.filename);
     if (!SUPPORTED_EXTENSIONS.has(extension)) {
-      return NextResponse.json({ error: 'AI metadata helper supports pdf, epub, txt and djvu files' }, { status: 400 });
+      return NextResponse.json({ error: 'AI metadata helper supports pdf, epub, fb2, txt and djvu files' }, { status: 400 });
     }
 
     const sample = await downloadSample(groupId, item.isChunked && item.chunkIds?.[0] ? item.chunkIds[0] : item.id);
     const sampleText = await extractSampleText(sample, extension).catch(() => '');
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), DEEPSEEK_TIMEOUT_MS);
     const response = await fetch('https://api.deepseek.com/chat/completions', {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
@@ -125,6 +174,7 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         model: process.env['DEEPSEEK_MODEL'] || 'deepseek-chat',
         temperature: 0.1,
+        response_format: { type: 'json_object' },
         messages: [
           {
             role: 'system',
@@ -142,20 +192,33 @@ export async function POST(req: Request) {
           },
         ],
       }),
-    });
+    }).finally(() => clearTimeout(timeout));
 
     if (!response.ok) {
       const body = await response.text().catch(() => '');
+      logger.warn('DeepSeek request failed', { status: response.status, body: body.slice(0, 500), itemId, filename: item.filename });
       return NextResponse.json({ error: `DeepSeek request failed: ${response.status}`, details: body.slice(0, 500) }, { status: 502 });
     }
 
     const data = await response.json();
     const content = data?.choices?.[0]?.message?.content;
     if (typeof content !== 'string') {
+      logger.warn('DeepSeek returned empty content', { itemId, filename: item.filename });
       return NextResponse.json({ error: 'DeepSeek returned an empty response' }, { status: 502 });
     }
 
-    const parsed = parseJsonObject(content);
+    let parsed: Record<string, any>;
+    try {
+      parsed = parseJsonObject(content);
+    } catch (error) {
+      logger.warn('Failed to parse DeepSeek JSON', {
+        itemId,
+        filename: item.filename,
+        message: error instanceof Error ? error.message : String(error),
+        content: content.slice(0, 500),
+      });
+      return NextResponse.json({ error: 'DeepSeek returned invalid JSON', details: content.slice(0, 500) }, { status: 502 });
+    }
     return NextResponse.json({
       filename: cleanString(parsed['filename']),
       author: cleanString(parsed['author']),

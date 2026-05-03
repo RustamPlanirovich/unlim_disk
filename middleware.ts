@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { verifyAppSessionCookie } from '@/lib/auth/session';
+import { hasLocalConfiguredTelegramSession, verifyAppSessionCookie } from '@/lib/auth/session';
 import { WEBDAV_SECRET, WEBDAV_SECRET_HEADER } from '@/lib/webdav/config';
 
 const PROTECTED_PATHS = ['/', '/books', '/backup'];
@@ -40,6 +40,7 @@ function isWebDAVRequest(req: NextRequest): boolean {
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  const hasServerSession = hasLocalConfiguredTelegramSession(req.url);
 
   if (isAuthExemptPath(pathname) || isAuthExemptApiPath(pathname)) {
     return NextResponse.next();
@@ -56,7 +57,7 @@ export async function middleware(req: NextRequest) {
     }
 
     const session = req.cookies.get('ud_session')?.value;
-    if (!await verifyAppSessionCookie(session)) {
+    if (!hasServerSession && !(await verifyAppSessionCookie(session))) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
     return NextResponse.next();
@@ -65,7 +66,7 @@ export async function middleware(req: NextRequest) {
   if (!isProtectedPath(pathname)) return NextResponse.next();
 
   const session = req.cookies.get('ud_session')?.value;
-  if (await verifyAppSessionCookie(session)) {
+  if (hasServerSession || (await verifyAppSessionCookie(session))) {
     return NextResponse.next();
   }
 

@@ -542,6 +542,139 @@
   box-shadow: 0 14px 28px color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent);
 }
 
+.recommendationPanel {
+  margin-bottom: 20px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 24%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-surface) 88%, transparent);
+}
+
+.recommendationHeader {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(280px, 520px);
+  gap: 16px;
+  align-items: end;
+}
+
+.recommendationHeader h2 {
+  font-size: 1rem;
+  font-weight: 700;
+  margin: 0 0 4px;
+  color: var(--md-sys-color-on-surface);
+}
+
+.recommendationHeader p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 72%, transparent);
+}
+
+.recommendationControls {
+  display: flex;
+  gap: 10px;
+}
+
+.recommendationInput {
+  min-width: 0;
+  flex: 1;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 32%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 26%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+}
+
+.recommendationInput:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 64%, transparent);
+}
+
+.recommendationBtn {
+  height: 42px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.recommendationBtn:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.recommendationError {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 74%, transparent);
+  color: var(--md-sys-color-on-error-container);
+  font-size: 0.88rem;
+}
+
+.recommendationResult {
+  margin-top: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.recommendationResult h3 {
+  margin: 0 0 4px;
+  font-size: 0.98rem;
+}
+
+.recommendationResult p {
+  margin: 0;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 78%, transparent);
+  line-height: 1.45;
+}
+
+.recommendationBooks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.recommendationBook {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 22%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 22%, transparent);
+  color: var(--md-sys-color-on-surface);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.recommendationBook span,
+.recommendationBook small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recommendationBook small {
+  margin-top: 3px;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 68%, transparent);
+}
+
+.recommendationReasons {
+  margin: 0;
+  padding-left: 18px;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface) 86%, transparent);
+  line-height: 1.45;
+}
+
 /* Book Grid View */
 .bookGrid {
   display: grid;
@@ -596,6 +729,37 @@
   top: 0; left: 0; right: 0; bottom: 0;
   background: linear-gradient(135deg, color-mix(in srgb, var(--md-sys-color-primary) 10%, transparent) 0%, transparent 58%);
   pointer-events: none;
+}
+
+.brokenBookBadge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 36px;
+  height: 36px;
+  z-index: 4;
+  color: var(--md-sys-color-on-error);
+  pointer-events: none;
+}
+
+.brokenBookBadge::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 0;
+  height: 0;
+  border-top: 36px solid var(--md-sys-color-error);
+  border-left: 36px solid transparent;
+}
+
+.brokenBookBadge span {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  z-index: 1;
+  font-size: 0.82rem;
+  font-weight: 900;
+  line-height: 1;
 }
 
 .bookCardContent {
@@ -1226,12 +1390,53 @@
 .bookDetailHeaderActions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .bookDetailHeader h2 {
   font-size: 1.5rem;
   font-weight: 700;
+  margin: 0;
+}
+
+.bookHeaderActionBtn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 22%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 24%, transparent);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface) 84%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s, color 0.18s, transform 0.18s;
+}
+
+.bookHeaderActionBtn:hover {
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 38%, transparent);
+  color: var(--md-sys-color-on-surface);
+  transform: translateY(-1px);
+}
+
+.bookHeaderActionBtn:disabled {
+  opacity: 0.58;
+  cursor: default;
+  transform: none;
+}
+
+.bookDetailError {
+  margin: -8px 0 20px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-error) 34%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 72%, transparent);
+  color: var(--md-sys-color-on-error-container);
+  font-size: 0.88rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .closeBtn {
@@ -1366,6 +1571,60 @@ textarea.inputField {
 .btnSecondary:hover {
   background: color-mix(in srgb, var(--md-sys-color-surface-variant) 38%, transparent);
   color: var(--md-sys-color-on-surface);
+}
+
+.brokenBookBtnActive {
+  color: var(--md-sys-color-error);
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 42%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 54%, transparent);
+}
+
+.brokenBookBtnActive:hover {
+  color: var(--md-sys-color-error);
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 58%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 70%, transparent);
+}
+
+.confirmDialogOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--md-sys-color-scrim, var(--md-sys-color-shadow)) 24%, transparent);
+}
+
+.confirmDialog {
+  width: min(460px, 100%);
+  background: color-mix(in srgb, var(--md-sys-color-surface) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 22%, transparent);
+  border-radius: 24px;
+  box-shadow: 0 28px 56px color-mix(in srgb, var(--md-sys-color-shadow) 30%, transparent);
+  padding: 24px;
+  animation: scaleIn 0.18s ease-out;
+}
+
+.confirmDialog h3 {
+  margin: 0 0 10px;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--md-sys-color-on-surface);
+}
+
+.confirmDialog p {
+  margin: 0;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 78%, transparent);
+  line-height: 1.45;
+}
+
+.confirmDialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 22px;
+  flex-wrap: wrap;
 }
 
 /* Reader Modal */
@@ -1609,6 +1868,20 @@ textarea.inputField {
 @media (max-width: 768px) {
   .container {
     flex-direction: column;
+  }
+
+  .recommendationHeader {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .recommendationControls {
+    flex-direction: column;
+  }
+
+  .recommendationBtn {
+    justify-content: center;
+    width: 100%;
   }
 
   /* Hamburger Menu Button */
@@ -2399,6 +2672,12 @@ textarea.inputField {
   background: var(--neu-surface);
   border: 1px solid var(--neu-border);
   box-shadow: var(--neu-inset-soft);
+}
+
+.confirmDialog {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow);
 }
 
 @media (max-width: 768px) {

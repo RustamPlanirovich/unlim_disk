@@ -12,6 +12,9 @@ export interface BookItem {
   coverUrl?: string;
   category?: string;
   tags?: string[];
+  isBroken?: boolean;
+  isChunked?: boolean;
+  chunkIds?: number[];
   uploadId?: string;
   chunkIndex?: number;
   totalChunks?: number;
@@ -33,6 +36,7 @@ export const BOOK_MIME_TYPES = [
   'application/pdf',
   'application/x-mobipocket-ebook',
   'application/x-fictionbuilder',
+  'application/x-fictionbook+xml',
   'application/x-djvu',
   'image/vnd.djvu',
   'image/vnd-djvu',

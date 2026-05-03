@@ -30,3 +30,9 @@
 {"timestamp":1777723596873,"level":"info","event":"backup_resumed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":8957}}
 {"timestamp":1777729147065,"level":"warn","event":"backup_paused","details":{"status":"paused"}}
 {"timestamp":1777730556068,"level":"info","event":"backup_resumed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":11631}}
+{"timestamp":1777742552233,"level":"warn","event":"backup_paused","details":{"status":"paused"}}
+{"timestamp":1777766790639,"level":"info","event":"backup_resumed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":16827}}
+{"timestamp":1777773100956,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":19265,"skipped":0,"failed":0}}
+{"timestamp":1777778967463,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777778967895,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":0,"skipped":19265,"failed":0}}
+{"timestamp":1777787167384,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}

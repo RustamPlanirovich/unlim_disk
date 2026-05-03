@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions";
-import { clearSessionCookie, setSessionCookie, verifyAppSessionCookie } from "@/lib/auth/session";
+import { clearSessionCookie, hasLocalConfiguredTelegramSession, setSessionCookie, verifyAppSessionCookie } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api-error";
 
 const apiId = Number(process.env["TELEGRAM_API_ID"]);
@@ -13,7 +13,7 @@ function unauthorizedResponse(message = 'Not authenticated') {
 
 export async function GET(req: NextRequest) {
   const cookie = req.cookies.get('ud_session')?.value;
-  return NextResponse.json({ authenticated: await verifyAppSessionCookie(cookie) });
+  return NextResponse.json({ authenticated: hasLocalConfiguredTelegramSession(req.url) || (await verifyAppSessionCookie(cookie)) });
 }
 
 export async function POST(req: Request) {

@@ -6,6 +6,8 @@ export type BackupStatus = "idle" | "running" | "paused" | "interrupted" | "comp
 
 export interface BackupStatusData {
   status: BackupStatus;
+  sourceGroupId?: string;
+  targetGroupIds?: string[];
   total?: number;
   copied?: number;
   skipped?: number;

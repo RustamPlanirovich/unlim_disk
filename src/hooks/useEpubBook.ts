@@ -13,6 +13,18 @@ interface UseEpubBookOptions {
   viewerRef: React.RefObject<HTMLDivElement | null>;
 }
 
+function resolveEpubFactory(module: any) {
+  const candidates = [
+    module?.default,
+    module?.default?.default,
+    module?.module?.exports,
+    module?.['module.exports'],
+    module,
+  ];
+
+  return candidates.find(candidate => typeof candidate === 'function');
+}
+
 export function useEpubBook({ url, viewerRef }: UseEpubBookOptions) {
   const [book, setBook] = useState<any>(null);
   const [rendition, setRendition] = useState<any>(null);
@@ -37,9 +49,12 @@ export function useEpubBook({ url, viewerRef }: UseEpubBookOptions) {
         setError(null);
 
         const ePubModule = await import('epubjs');
-        const ePub = ePubModule.default;
+        const ePub = resolveEpubFactory(ePubModule);
+        if (!ePub) {
+          throw new Error('EPUB reader library did not expose a usable factory');
+        }
 
-        const response = await fetch(url);
+        const response = await fetch(url, { credentials: 'include' });
         if (!response.ok) throw new Error('Failed to fetch EPUB file');
 
         const blob = await response.blob();
@@ -47,7 +62,7 @@ export function useEpubBook({ url, viewerRef }: UseEpubBookOptions) {
 
         if (!mounted || !viewerRef.current) return;
 
-        bookInstance = ePub(arrayBuffer);
+        bookInstance = ePub(arrayBuffer, { openAs: 'binary' });
         await bookInstance.ready;
 
         if (!mounted || !viewerRef.current) return;

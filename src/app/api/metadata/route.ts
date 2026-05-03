@@ -5,6 +5,8 @@ import { updateCachedMessages } from "@/lib/telegram/messageCache";
 import { validateMetadata, sanitizeMetadata, ValidationError } from "@/lib/core/validation";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
+import { updateFileMetadata } from "@/lib/diskIndex/db";
+import { invalidateDiskIndexCache } from "@/lib/diskIndex/storage";
 
 const logger = createLogger('metadata');
 
@@ -76,6 +78,9 @@ export async function POST(req: Request) {
     if (updatedMessages.length > 0) {
       updateCachedMessages(updatedMessages);
     }
+
+    updateFileMetadata(groupId, idsToUpdate, sanitizedMetadata);
+    invalidateDiskIndexCache(groupId);
 
     return NextResponse.json({ success: true });
   } catch (error) {

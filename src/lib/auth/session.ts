@@ -11,6 +11,21 @@ function getSecret(): string {
   return `telegram-session:${process.env['TELEGRAM_SESSION'] || ''}`;
 }
 
+export function hasConfiguredTelegramSession(): boolean {
+  return Boolean(process.env['TELEGRAM_SESSION']);
+}
+
+export function hasLocalConfiguredTelegramSession(requestUrl: string): boolean {
+  if (!hasConfiguredTelegramSession()) return false;
+
+  try {
+    const { hostname } = new URL(requestUrl);
+    return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(hostname);
+  } catch {
+    return false;
+  }
+}
+
 function getLegacySecrets(): string[] {
   const apiHash = process.env['TELEGRAM_API_HASH'] || '';
   const telegramSession = process.env['TELEGRAM_SESSION'] || '';
