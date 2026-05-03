@@ -1,6 +1,7 @@
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
 import { addItem } from '@/lib/diskIndex/operations';
+import { findBackupTargetItem } from '@/lib/diskIndex/db';
 import { assertGroupCanAcceptUpload } from '@/lib/groups/limits';
 import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
 import { getRateLimiter } from '@/lib/upload/rateLimiter';
@@ -47,6 +48,163 @@ export function getTargetBackupKeys(
   }
 
   return getBackupKeys(file);
+}
+
+function cleanMetadataObject(value: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
+}
+
+function buildSingleFileMetadata(file: DiskIndexFileItem): string {
+  return JSON.stringify(cleanMetadataObject({
+    filename: file.filename,
+    path: file.path,
+    mimeType: file.mimeType,
+    description: file.description,
+    author: file.author,
+    year: file.year,
+    coverUrl: file.coverUrl,
+    category: file.category,
+    tags: file.tags,
+    isBroken: file.isBroken,
+  }));
+}
+
+function buildChunkMetadata(file: DiskIndexFileItem, uploadId: string, chunkIndex: number, totalChunks: number): string {
+  return JSON.stringify(cleanMetadataObject({
+    filename: file.filename,
+    originalFilename: file.filename,
+    path: file.path,
+    uploadId,
+    chunkIndex,
+    totalChunks,
+    originalSize: file.size,
+    mimeType: file.mimeType,
+    description: file.description,
+    author: file.author,
+    year: file.year,
+    coverUrl: file.coverUrl,
+    category: file.category,
+    tags: file.tags,
+    isBroken: file.isBroken,
+  }));
+}
+
+function sameArray(a?: string[], b?: string[]): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function hasSameBackupMetadata(source: DiskIndexFileItem, target: DiskIndexFileItem): boolean {
+  return (
+    source.filename === target.filename &&
+    source.path === target.path &&
+    (source.description ?? '') === (target.description ?? '') &&
+    (source.author ?? '') === (target.author ?? '') &&
+    (source.year ?? '') === (target.year ?? '') &&
+    (source.coverUrl ?? '') === (target.coverUrl ?? '') &&
+    (source.category ?? '') === (target.category ?? '') &&
+    Boolean(source.isBroken) === Boolean(target.isBroken) &&
+    sameArray(source.tags, target.tags)
+  );
+}
+
+function withSyncedMetadata(
+  target: DiskIndexFileItem,
+  source: DiskIndexFileItem,
+  sourceGroupId: string,
+): DiskIndexFileItem {
+  const synced: DiskIndexFileItem = {
+    ...target,
+    filename: source.filename,
+    path: source.path,
+    mimeType: source.mimeType,
+    sourceGroupId,
+    sourceMessageId: source.id,
+  };
+
+  delete synced.description;
+  delete synced.author;
+  delete synced.year;
+  delete synced.coverUrl;
+  delete synced.category;
+  delete synced.tags;
+  delete synced.isBroken;
+
+  return {
+    ...synced,
+    ...(source.description !== undefined ? { description: source.description } : {}),
+    ...(source.author !== undefined ? { author: source.author } : {}),
+    ...(source.year !== undefined ? { year: source.year } : {}),
+    ...(source.coverUrl !== undefined ? { coverUrl: source.coverUrl } : {}),
+    ...(source.category !== undefined ? { category: source.category } : {}),
+    ...(source.tags !== undefined ? { tags: source.tags } : {}),
+    ...(source.isBroken !== undefined ? { isBroken: source.isBroken } : {}),
+  };
+}
+
+function applyMetadataToExistingCaption(parsed: any, source: DiskIndexFileItem, index: number, totalChunks: number): Record<string, unknown> {
+  const next = { ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+  next.path = source.path;
+  next.description = source.description;
+  next.author = source.author;
+  next.year = source.year;
+  next.coverUrl = source.coverUrl;
+  next.category = source.category;
+  next.tags = source.tags;
+  next.isBroken = source.isBroken;
+
+  if (next.uploadId || source.isChunked) {
+    next.filename = typeof next.filename === 'string' ? next.filename : source.filename;
+    next.originalFilename = source.filename;
+    next.originalSize = source.size;
+    next.mimeType = source.mimeType;
+    next.chunkIndex = typeof next.chunkIndex === 'number' ? next.chunkIndex : index;
+    next.totalChunks = typeof next.totalChunks === 'number' ? next.totalChunks : totalChunks;
+  } else {
+    next.filename = source.filename;
+    next.mimeType = source.mimeType;
+  }
+
+  return cleanMetadataObject(next);
+}
+
+async function syncMetadataToTarget(
+  client: any,
+  source: DiskIndexFileItem,
+  sourceGroupId: string,
+  targetGroupId: string,
+  target: DiskIndexFileItem,
+): Promise<void> {
+  const ids = target.isChunked && target.chunkIds?.length ? target.chunkIds : [target.id];
+  const totalChunks = ids.length;
+  const messages = await client.getMessages(targetGroupId, { ids });
+
+  for (let index = 0; index < messages.length; index++) {
+    const msg = messages[index];
+    if (!msg?.id) continue;
+
+    let parsed: any = {};
+    try {
+      if (msg.message) parsed = JSON.parse(msg.message);
+    } catch {}
+
+    const nextCaption = JSON.stringify(applyMetadataToExistingCaption(parsed, source, index, totalChunks));
+    if (msg.message === nextCaption) continue;
+
+    try {
+      await client.invoke(new Api.messages.EditMessage({
+        peer: targetGroupId,
+        id: msg.id,
+        message: nextCaption,
+      }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!message.includes('MESSAGE_NOT_MODIFIED')) throw error;
+    }
+  }
+
+  addItem(targetGroupId, withSyncedMetadata(target, source, sourceGroupId));
 }
 
 /**
@@ -112,9 +270,18 @@ export async function uploadFileToTarget(
   sourceGroupId: string,
   targetGroupId: string,
   targetKeys: Set<string>,
-): Promise<'copied' | 'skipped' | 'failed' | 'paused' | { error: string }> {
+): Promise<'copied' | 'skipped' | 'metadataUpdated' | 'failed' | 'paused' | { error: string }> {
   const backupKeys = getBackupKeys(file);
-  if (backupKeys.some(key => targetKeys.has(key))) return 'skipped';
+  const existingTarget = backupKeys.some(key => targetKeys.has(key))
+    ? findBackupTargetItem(sourceGroupId, targetGroupId, file)
+    : null;
+
+  if (existingTarget) {
+    if (hasSameBackupMetadata(file, existingTarget)) return 'skipped';
+    await syncMetadataToTarget(client, file, sourceGroupId, targetGroupId, existingTarget);
+    for (const key of getTargetBackupKeys({ ...file, sourceGroupId, sourceMessageId: file.id })) targetKeys.add(key);
+    return 'metadataUpdated';
+  }
 
   try {
     assertGroupCanAcceptUpload(targetGroupId, file.size || 0);
@@ -148,15 +315,7 @@ export async function uploadFileToTarget(
           const chunkMsgId = file.chunkIds[i];
           if (chunkMsgId === undefined) throw new Error(`Missing chunk id at index ${i}`);
 
-          const chunkCaption = JSON.stringify({
-            filename: file.filename,
-            path: file.path,
-            uploadId,
-            chunkIndex: i,
-            totalChunks: file.chunkIds.length,
-            originalSize: file.size,
-            mimeType: file.mimeType,
-          });
+          const chunkCaption = buildChunkMetadata(file, uploadId, i, file.chunkIds.length);
 
           let newMsgId: number;
           await rateLimiter.waitForToken(perSendSizeMB);
@@ -195,6 +354,8 @@ export async function uploadFileToTarget(
           ...(file.year !== undefined ? { year: file.year } : {}),
           ...(file.coverUrl !== undefined ? { coverUrl: file.coverUrl } : {}),
           ...(file.category !== undefined ? { category: file.category } : {}),
+          ...(file.tags !== undefined ? { tags: file.tags } : {}),
+          ...(file.isBroken !== undefined ? { isBroken: file.isBroken } : {}),
           isChunked: true,
           chunkIds: newChunkIds,
           sourceGroupId,
@@ -205,16 +366,7 @@ export async function uploadFileToTarget(
       }
 
       // ── SINGLE FILE ─────────────────────────────────────────────────────────
-      const metadata = JSON.stringify({
-        filename: file.filename,
-        path: file.path,
-        mimeType: file.mimeType,
-        description: file.description,
-        author: file.author,
-        year: file.year,
-        coverUrl: file.coverUrl,
-        category: file.category,
-      });
+      const metadata = buildSingleFileMetadata(file);
 
       let newMsgId: number;
       await rateLimiter.waitForToken(perSendSizeMB);
@@ -247,6 +399,8 @@ export async function uploadFileToTarget(
         ...(file.year !== undefined ? { year: file.year } : {}),
         ...(file.coverUrl !== undefined ? { coverUrl: file.coverUrl } : {}),
         ...(file.category !== undefined ? { category: file.category } : {}),
+        ...(file.tags !== undefined ? { tags: file.tags } : {}),
+        ...(file.isBroken !== undefined ? { isBroken: file.isBroken } : {}),
         sourceGroupId,
         sourceMessageId: file.id,
       });

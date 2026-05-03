@@ -36,3 +36,10 @@
 {"timestamp":1777778967463,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
 {"timestamp":1777778967895,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":0,"skipped":19265,"failed":0}}
 {"timestamp":1777787167384,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777791559928,"level":"warn","event":"backup_paused","details":{"status":"paused"}}
+{"timestamp":1777791566709,"level":"info","event":"backup_resumed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":11630}}
+{"timestamp":1777791657927,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":2,"skipped":11629,"failed":0}}
+{"timestamp":1777792188612,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777792332241,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":0,"skipped":19266,"failed":0}}
+{"timestamp":1777792371705,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777792474736,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":0,"skipped":19266,"failed":0}}

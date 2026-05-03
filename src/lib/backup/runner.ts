@@ -4,20 +4,17 @@ import { loadDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
 import { logBackupEvent } from '@/lib/backupLogger';
 import { notifyBackupEvent } from '@/lib/backupNotifications';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
+import { countLiveFiles, getBackupCandidateItems } from '@/lib/diskIndex/db';
 import { createLogger } from '@/lib/logger';
 import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
 import { readState, writeState, isPaused, type TargetProgress } from './state';
-import { getBackupKeys, getTargetBackupKeys, uploadFileToTarget, sleep } from './fileTransfer';
+import { getTargetBackupKeys, uploadFileToTarget, sleep } from './fileTransfer';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
 
 const logger = createLogger('backup');
 
 function isFloodWaitText(text: string): boolean {
   return getFloodWaitSeconds({ message: text }) !== null;
-}
-
-function hasBackedUpFile(file: DiskIndexFileItem, targetKeys: Set<string>): boolean {
-  return getBackupKeys(file).some(key => targetKeys.has(key));
 }
 
 export function normalizeGroupId(id: string): string {
@@ -91,20 +88,21 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       }
     }
 
-    const sourceIndex = await loadDiskIndex(sourceGroupId);
-    const allSourceFiles: DiskIndexFileItem[] = [];
-    for (const items of Object.values(sourceIndex.items)) {
-      for (const item of items) {
-        if (item.type === 'file') allSourceFiles.push({ ...item, sourceGroupId, sourceMessageId: item.id });
-      }
+    await loadDiskIndex(sourceGroupId);
+    for (const tgId of targetGroupIds) {
+      await loadDiskIndex(tgId);
     }
+
+    const totalSourceFiles = countLiveFiles(sourceGroupId);
+    const backupCandidates: DiskIndexFileItem[] = getBackupCandidateItems(sourceGroupId, targetGroupIds)
+      .map(item => ({ ...item, sourceGroupId, sourceMessageId: item.id }));
     let effectiveResumeFrom = resumeFrom;
 
     if (isResume && state.failedFiles.length > 0) {
       const retryableFailures = state.failedFiles.filter(file => isFloodWaitText(file.reason));
       if (retryableFailures.length > 0) {
         const retryKeys = new Set(retryableFailures.map(file => `${file.path}\0${file.filename}`));
-        const retryIndexes = allSourceFiles
+        const retryIndexes = backupCandidates
           .map((file, index) => retryKeys.has(`${file.path}\0${file.filename}`) ? index : -1)
           .filter(index => index >= 0);
 
@@ -143,17 +141,14 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       return;
     }
 
-    if (targetGroupIds.length > 0 && targetGroupIds.every(tgId => {
-      const keys = existingByTarget.get(tgId);
-      return keys && allSourceFiles.every(file => hasBackedUpFile(file, keys));
-    })) {
-      state.total = allSourceFiles.length;
+    if (backupCandidates.length === 0) {
+      state.total = totalSourceFiles;
       state.copied = 0;
-      state.skipped = allSourceFiles.length;
+      state.skipped = totalSourceFiles;
       state.failed = 0;
-      state.lastProcessedIndex = allSourceFiles.length > 0 ? allSourceFiles.length - 1 : 0;
+      state.lastProcessedIndex = totalSourceFiles > 0 ? totalSourceFiles - 1 : 0;
       state.currentFile = '';
-      state.targets = targetGroupIds.map(groupId => ({ groupId, copied: 0, skipped: allSourceFiles.length, failed: 0, status: 'completed' as const }));
+      state.targets = targetGroupIds.map(groupId => ({ groupId, copied: 0, skipped: totalSourceFiles, failed: 0, status: 'completed' as const }));
       state.status = 'completed';
       writeState(state);
       const completedPayload = { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed };
@@ -171,10 +166,18 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       targetData.push({ keys, progress });
     }
 
-    state.total = allSourceFiles.length;
+    state.total = totalSourceFiles;
+    if (!isResume) {
+      const alreadyCurrent = Math.max(0, totalSourceFiles - backupCandidates.length);
+      state.skipped = alreadyCurrent;
+      state.targets = targetData.map(td => {
+        td.progress.skipped = alreadyCurrent;
+        return td.progress;
+      });
+    }
     writeState(state);
 
-    for (let i = effectiveResumeFrom; i < allSourceFiles.length; i++) {
+    for (let i = effectiveResumeFrom; i < backupCandidates.length; i++) {
       if (isPaused()) {
         pauseRun(i);
         const payload = {
@@ -190,7 +193,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
         return;
       }
 
-      const file = allSourceFiles[i];
+      const file = backupCandidates[i];
       if (file === undefined) continue;
       state.currentFile = file.filename;
       state.lastProcessedIndex = i;
@@ -214,6 +217,10 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
           td.progress.skipped++;
           state.skipped++;
           state.skippedFiles.push({ filename: file.filename, path: file.path, reason: 'Already exists in target' });
+        } else if (result === 'metadataUpdated') {
+          td.progress.skipped++;
+          state.skipped++;
+          state.skippedFiles.push({ filename: file.filename, path: file.path, reason: 'Metadata synced without file copy' });
         } else if (result === 'failed') {
           td.progress.failed++;
           state.failed++;

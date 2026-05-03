@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
-import type { DiskIndex, DiskIndexFolderItem, DiskIndexItem } from './types';
+import type { DiskIndex, DiskIndexFileItem, DiskIndexFolderItem, DiskIndexItem } from './types';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'disk.db');
@@ -397,6 +397,113 @@ export function getDiskMeta(groupId: string): { indexMessageId: number } | null 
   const database = getDatabase();
   const row = database.prepare('SELECT index_message_id FROM disk_meta WHERE group_id = ?').get(groupId) as { index_message_id: number } | undefined;
   return row ? { indexMessageId: row.index_message_id } : null;
+}
+
+export function countLiveFiles(groupId: string): number {
+  const database = getDatabase();
+  const row = database.prepare(`
+    SELECT COUNT(*) AS count
+    FROM items
+    WHERE group_id = ? AND type = 'file' AND deleted_at IS NULL
+  `).get(groupId) as { count: number };
+  return row.count;
+}
+
+const COMPLETE_BACKUP_MATCH_SQL = `
+  t.type = 'file'
+  AND t.deleted_at IS NULL
+  AND (
+    (t.source_group_id = @sourceGroupId AND t.source_message_id = s.id)
+    OR (
+      t.path = s.path
+      AND t.name = s.name
+      AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
+      AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
+    )
+  )
+  AND COALESCE(t.name, '') = COALESCE(s.name, '')
+  AND COALESCE(t.path, '') = COALESCE(s.path, '')
+  AND COALESCE(t.description, '') = COALESCE(s.description, '')
+  AND COALESCE(t.author, '') = COALESCE(s.author, '')
+  AND COALESCE(t.year, '') = COALESCE(s.year, '')
+  AND COALESCE(t.cover_url, '') = COALESCE(s.cover_url, '')
+  AND COALESCE(t.category, '') = COALESCE(s.category, '')
+  AND COALESCE(t.tags, '[]') = COALESCE(s.tags, '[]')
+  AND COALESCE(t.is_broken, 0) = COALESCE(s.is_broken, 0)
+`;
+
+export function getBackupCandidateItems(sourceGroupId: string, targetGroupIds: string[]): DiskIndexFileItem[] {
+  if (targetGroupIds.length === 0) return [];
+
+  const database = getDatabase();
+  const byId = new Map<number, DiskIndexFileItem>();
+  const query = database.prepare(`
+    SELECT s.*
+    FROM items s
+    WHERE s.group_id = @sourceGroupId
+      AND s.type = 'file'
+      AND s.deleted_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1
+        FROM items t
+        WHERE t.group_id = @targetGroupId
+          AND ${COMPLETE_BACKUP_MATCH_SQL}
+      )
+    ORDER BY s.path, s.date, s.id
+  `);
+
+  for (const targetGroupId of targetGroupIds) {
+    const rows = query.all({ sourceGroupId, targetGroupId }) as any[];
+    for (const row of rows) {
+      const item = deserializeRow(row);
+      if (item.type === 'file') byId.set(item.id, item);
+    }
+  }
+
+  return [...byId.values()].sort((a, b) =>
+    a.path.localeCompare(b.path) || a.date - b.date || a.id - b.id
+  );
+}
+
+export function findBackupTargetItem(
+  sourceGroupId: string,
+  targetGroupId: string,
+  source: Pick<DiskIndexFileItem, 'id' | 'filename' | 'path' | 'size' | 'mimeType'>,
+): DiskIndexFileItem | null {
+  const database = getDatabase();
+  const row = database.prepare(`
+    SELECT *
+    FROM items
+    WHERE group_id = @targetGroupId
+      AND type = 'file'
+      AND deleted_at IS NULL
+      AND (
+        (source_group_id = @sourceGroupId AND source_message_id = @sourceMessageId)
+        OR (
+          path = @path
+          AND name = @filename
+          AND COALESCE(size, 0) = @size
+          AND COALESCE(mime_type, '') = @mimeType
+        )
+      )
+    ORDER BY CASE
+      WHEN source_group_id = @sourceGroupId AND source_message_id = @sourceMessageId THEN 0
+      ELSE 1
+    END
+    LIMIT 1
+  `).get({
+    sourceGroupId,
+    targetGroupId,
+    sourceMessageId: source.id,
+    path: source.path,
+    filename: source.filename,
+    size: source.size ?? 0,
+    mimeType: source.mimeType ?? '',
+  }) as any;
+
+  if (!row) return null;
+  const item = deserializeRow(row);
+  return item.type === 'file' ? item : null;
 }
 
 export function rowsToDiskIndex(_groupId: string, rows: Array<any>, indexMessageId = 0): DiskIndex {
