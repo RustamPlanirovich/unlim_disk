@@ -26,6 +26,8 @@ export interface BackupState {
   targets?: TargetProgress[];
 }
 
+const DEFAULT_DOCUMENT_TITLE = 'Unlimited Drive | Telegram Cloud';
+
 export function useBackupRunner(groups: { id: string }[]) {
   const [backupState, setBackupState] = useState<BackupState>({ status: 'idle', total: 0, copied: 0, skipped: 0, failed: 0 });
   const [sourceId, setSourceId] = useState('');
@@ -33,6 +35,10 @@ export function useBackupRunner(groups: { id: string }[]) {
   const [starting, setStarting] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [error, setError] = useState('');
+  const [baseDocumentTitle] = useState(() => {
+    if (typeof document === 'undefined') return DEFAULT_DOCUMENT_TITLE;
+    return document.title || DEFAULT_DOCUMENT_TITLE;
+  });
 
   const fetchStatus = async () => {
     const res = await fetch('/api/backup/status');
@@ -46,6 +52,32 @@ export function useBackupRunner(groups: { id: string }[]) {
     const interval = setInterval(fetchStatus, 5000);
     return () => clearInterval(interval);
   }, [backupState.status]);
+
+  useEffect(() => {
+    if (backupState.status !== 'running') {
+      if (document.body.dataset['titleOwner'] === 'backup') {
+        document.title = baseDocumentTitle;
+        delete document.body.dataset['titleOwner'];
+      }
+      return;
+    }
+
+    const processed = backupState.copied + backupState.skipped + backupState.failed;
+    const remainingFiles = Math.max(backupState.total - processed, 0);
+    const remainingPercent = backupState.total > 0
+      ? Math.max(0, 100 - Math.round((processed / backupState.total) * 100))
+      : 100;
+
+    document.body.dataset['titleOwner'] = 'backup';
+    document.title = `Бэкап: осталось ${remainingPercent}% · ${remainingFiles} файлов`;
+
+    return () => {
+      if (document.body.dataset['titleOwner'] === 'backup') {
+        document.title = baseDocumentTitle;
+        delete document.body.dataset['titleOwner'];
+      }
+    };
+  }, [backupState.status, backupState.total, backupState.copied, backupState.skipped, backupState.failed, baseDocumentTitle]);
 
   useEffect(() => {
     const active = groups.find((g: any) => g.role === 'active');

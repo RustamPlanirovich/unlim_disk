@@ -2,16 +2,43 @@
 
 import { useEffect, useState } from "react";
 import styles from "./page.module.css";
-import { Cloud, Lock, PhoneCall, CheckCircle } from "lucide-react";
+import { CheckCircle, Cloud, Lock, PhoneCall, QrCode, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
+import QRCode from "qrcode";
+
+function getDeliveryMessage(deliveryMethod?: string): string {
+  if (deliveryMethod === 'telegram-app') {
+    return 'Telegram отправил код в приложение Telegram на другом устройстве.';
+  }
+
+  if (deliveryMethod === 'sms') {
+    return 'Telegram отправил код по SMS. Если SMS не пришло, подождите минуту и запросите код ещё раз.';
+  }
+
+  if (deliveryMethod === 'call') {
+    return 'Telegram отправит код звонком. Введите цифры из звонка.';
+  }
+
+  if (deliveryMethod === 'email') {
+    return 'Telegram отправил код на привязанную почту.';
+  }
+
+  return 'Код запрошен. Проверьте Telegram или SMS для этого номера.';
+}
 
 export default function SetupPage() {
   const [step, setStep] = useState<"phone" | "code" | "password" | "success">("phone");
+  const [authMode, setAuthMode] = useState<"qr" | "phone">("qr");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [deliveryMessage, setDeliveryMessage] = useState("");
+  const [qrSessionId, setQrSessionId] = useState("");
+  const [qrLink, setQrLink] = useState("");
+  const [qrImage, setQrImage] = useState("");
+  const [qrExpiresAt, setQrExpiresAt] = useState(0);
   
   // State to hold telegram auth process data
   const [tempSession, setTempSession] = useState("");
@@ -25,6 +52,94 @@ export default function SetupPage() {
       if (data.authenticated) router.replace('/');
     }).catch(() => {});
   }, [router]);
+
+  useEffect(() => {
+    if (authMode !== "qr" || step !== "phone") return;
+    void requestQrCode();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authMode, step]);
+
+  useEffect(() => {
+    if (!qrLink) {
+      setQrImage("");
+      return;
+    }
+
+    QRCode.toDataURL(qrLink, {
+      errorCorrectionLevel: "M",
+      margin: 1,
+      width: 240,
+      color: {
+        dark: "#0f172a",
+        light: "#ffffff",
+      },
+    }).then(setQrImage).catch(() => setError("Failed to render QR code."));
+  }, [qrLink]);
+
+  useEffect(() => {
+    if (!qrSessionId || authMode !== "qr" || step !== "phone") return;
+
+    const interval = window.setInterval(async () => {
+      try {
+        const res = await fetch("/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "qrPoll", qrSessionId }),
+        });
+        const data = await res.json();
+
+        if (res.status === 410 || data.expired) {
+          setError("QR-код устарел. Обновите QR-код и попробуйте снова.");
+          setQrSessionId("");
+          setQrLink("");
+          setQrExpiresAt(0);
+          return;
+        }
+
+        if (!res.ok) throw new Error(data.error);
+
+        if (data.requiresPassword) {
+          setTempSession(data.tempSession);
+          setStep("password");
+          return;
+        }
+
+        if (data.finalSession) {
+          setFinalSession(data.finalSession);
+          setStep("success");
+          router.replace("/");
+        }
+      } catch (e: unknown) {
+        setError(e instanceof Error ? e.message : "Failed to check QR login.");
+      }
+    }, 2000);
+
+    return () => window.clearInterval(interval);
+  }, [authMode, qrSessionId, router, step]);
+
+  const requestQrCode = async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "qrStart" }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) throw new Error(data.error);
+
+      setQrSessionId(data.qrSessionId);
+      setQrLink(data.qrLink);
+      setQrExpiresAt(data.expiresAt);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to create QR code.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const requestPhoneCode = async () => {
     if (!phone) return;
@@ -40,9 +155,13 @@ export default function SetupPage() {
       const data = await res.json();
       
       if (!res.ok) throw new Error(data.error);
+      if (!data.phoneCodeHash || !data.tempSession) {
+        throw new Error("Telegram did not return a login code challenge. Try again.");
+      }
 
       setTempSession(data.tempSession);
       setPhoneCodeHash(data.phoneCodeHash);
+      setDeliveryMessage(data.message || getDeliveryMessage(data.deliveryMethod));
       setStep("code");
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to send code.");
@@ -133,26 +252,71 @@ export default function SetupPage() {
 
         {step === "phone" && (
           <>
-            <div className={styles['formGroup']}>
-              <label>Номер телефона</label>
-              <input
-                type="text"
-                className={styles['input']}
-                placeholder="+79001234567"
-                value={phone}
-                onChange={e => setPhone(e.target.value)}
-                disabled={loading}
-              />
+            <div className={styles['modeSwitch']}>
+              <button
+                type="button"
+                className={`${styles['modeButton']} ${authMode === "qr" ? styles['activeMode'] : ""}`}
+                onClick={() => setAuthMode("qr")}
+              >
+                <QrCode size={17} />
+                QR
+              </button>
+              <button
+                type="button"
+                className={`${styles['modeButton']} ${authMode === "phone" ? styles['activeMode'] : ""}`}
+                onClick={() => setAuthMode("phone")}
+              >
+                <PhoneCall size={17} />
+                Телефон
+              </button>
             </div>
-            <button className={styles['button']} onClick={requestPhoneCode} disabled={loading || !phone}>
-              <PhoneCall size={18} />
-              {loading ? "Отправка кода..." : "Отправить код"}
-            </button>
+
+            {authMode === "qr" && (
+              <>
+                <div className={styles['qrPanel']}>
+                  {qrImage ? (
+                    <img className={styles['qrImage']} src={qrImage} alt="Telegram login QR code" />
+                  ) : (
+                    <div className={styles['qrPlaceholder']}>{loading ? "Создание..." : "QR"}</div>
+                  )}
+                  {qrExpiresAt > 0 && (
+                    <div className={styles['qrMeta']}>
+                      Действует до {new Date(qrExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </div>
+                  )}
+                </div>
+                <button className={styles['button']} onClick={requestQrCode} disabled={loading}>
+                  <RefreshCw size={18} />
+                  {loading ? "Обновление..." : "Обновить QR"}
+                </button>
+              </>
+            )}
+
+            {authMode === "phone" && (
+              <>
+                <div className={styles['formGroup']}>
+                  <label>Номер телефона</label>
+                  <input
+                    type="text"
+                    className={styles['input']}
+                    placeholder="+79001234567"
+                    value={phone}
+                    onChange={e => setPhone(e.target.value)}
+                    disabled={loading}
+                  />
+                </div>
+                <button className={styles['button']} onClick={requestPhoneCode} disabled={loading || !phone}>
+                  <PhoneCall size={18} />
+                  {loading ? "Отправка кода..." : "Отправить код"}
+                </button>
+              </>
+            )}
           </>
         )}
 
         {step === "code" && (
           <>
+            {deliveryMessage && <div className={styles['infoBox']}>{deliveryMessage}</div>}
             <div className={styles['formGroup']}>
               <label>Код из Telegram</label>
               <input

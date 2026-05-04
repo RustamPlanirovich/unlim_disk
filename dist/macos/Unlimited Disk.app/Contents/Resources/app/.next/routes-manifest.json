@@ -150,6 +150,18 @@
       "namedRegex": "^/api/backup/status(?:/)?$"
     },
     {
+      "page": "/api/books/ai-metadata",
+      "regex": "^/api/books/ai\\-metadata(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/books/ai\\-metadata(?:/)?$"
+    },
+    {
+      "page": "/api/books/recommendations",
+      "regex": "^/api/books/recommendations(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/books/recommendations(?:/)?$"
+    },
+    {
       "page": "/api/bulk-upload",
       "regex": "^/api/bulk\\-upload(?:/)?$",
       "routeKeys": {},
@@ -340,6 +352,12 @@
       "regex": "^/books(?:/)?$",
       "routeKeys": {},
       "namedRegex": "^/books(?:/)?$"
+    },
+    {
+      "page": "/books/analytics",
+      "regex": "^/books/analytics(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/books/analytics(?:/)?$"
     },
     {
       "page": "/favicon.ico",

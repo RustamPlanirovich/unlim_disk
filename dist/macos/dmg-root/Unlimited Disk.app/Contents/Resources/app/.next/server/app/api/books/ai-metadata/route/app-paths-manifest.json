@@ -1,0 +1,3 @@
+{
+  "/api/books/ai-metadata/route": "app/api/books/ai-metadata/route.js"
+}

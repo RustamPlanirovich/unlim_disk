@@ -1,0 +1,3 @@
+{
+  "/api/books/recommendations/route": "app/api/books/recommendations/route.js"
+}

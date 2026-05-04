@@ -51,6 +51,7 @@ const DEFAULT_CHUNK_SIZE_MB = 128;
 const MIN_CHUNK_SIZE_MB = 16;
 const MAX_CHUNK_SIZE_MB = 384;
 const DEFAULT_INTER_CHUNK_DELAY_MS = 0;
+const DEFAULT_DOCUMENT_TITLE = 'Unlimited Drive | Telegram Cloud';
 
 interface ActiveChunkUpload {
   uploadId: string;
@@ -96,6 +97,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const [uploadPanelMinimized, setUploadPanelMinimized] = useState(false);
   const [uploadQueuePaused, setUploadQueuePaused] = useState(false);
 
+  const baseDocumentTitleRef = useRef<string | null>(null);
   const uploadQueueRef = useRef<UploadQueueItem[]>([]);
   const uploadWorkerRunningRef = useRef(false);
   const uploadQueuePausedRef = useRef(false);
@@ -109,6 +111,35 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const cancelCleanupErrorsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => { uploadQueueRef.current = uploadQueue; }, [uploadQueue]);
+
+  useEffect(() => {
+    baseDocumentTitleRef.current ??= document.title || DEFAULT_DOCUMENT_TITLE;
+
+    const trackedItems = uploadQueue.filter(item => item.status !== 'canceled' && item.status !== 'failed');
+    const activeItems = trackedItems.filter(item => item.status === 'pending' || item.status === 'uploading');
+    if (activeItems.length === 0) {
+      if (document.body.dataset['titleOwner'] === 'upload') {
+        document.title = baseDocumentTitleRef.current;
+        delete document.body.dataset['titleOwner'];
+      }
+      return;
+    }
+
+    if (document.body.dataset['titleOwner'] === 'backup') return;
+
+    const totalFiles = trackedItems.length;
+    const uploadedFiles = trackedItems.filter(item => item.status === 'completed').length;
+    const remainingFiles = activeItems.length;
+    const totalBytes = trackedItems.reduce((sum, item) => sum + Math.max(item.totalBytes || item.file.size, 0), 0);
+    const uploadedBytes = trackedItems.reduce((sum, item) => {
+      if (item.status === 'completed') return sum + Math.max(item.totalBytes || item.file.size, 0);
+      return sum + Math.max(item.loadedBytes, 0);
+    }, 0);
+    const progress = totalBytes > 0 ? Math.min(100, Math.round((uploadedBytes / totalBytes) * 100)) : 0;
+
+    document.body.dataset['titleOwner'] = 'upload';
+    document.title = `Загрузка ${progress}% · ${uploadedFiles}/${totalFiles} · осталось ${remainingFiles}`;
+  }, [uploadQueue]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {

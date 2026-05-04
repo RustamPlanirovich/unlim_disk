@@ -45,3 +45,13 @@
 {"timestamp":1777792474736,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":0,"skipped":19266,"failed":0}}
 {"timestamp":1777799084608,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
 {"timestamp":1777800835829,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":801,"skipped":19266,"failed":0}}
+{"timestamp":1777819407129,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1005135302505","targetGroupIds":["-1005299108690"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777822046516,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1005135302505","targetGroupIds":["-1005299108690"],"status":"completed","copied":67,"skipped":0,"failed":0}}
+{"timestamp":1777857446825,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777857499151,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":0,"skipped":20067,"failed":0}}
+{"timestamp":1777872858484,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777881669511,"level":"warn","event":"backup_paused","details":{"status":"paused"}}
+{"timestamp":1777882133056,"level":"info","event":"backup_resumed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":644}}
+{"timestamp":1777894667003,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":6559,"skipped":17927,"failed":0}}
+{"timestamp":1777894740474,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777896323954,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":644,"skipped":24486,"failed":0}}

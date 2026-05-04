@@ -1,0 +1,16 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/books/layout,_N_T_/books/analytics/layout,_N_T_/books/analytics/page,_N_T_/books/analytics"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/books/analytics/__PAGE__",
+    "/books/analytics",
+    "/books",
+    "/_index",
+    "/_head"
+  ]
+}

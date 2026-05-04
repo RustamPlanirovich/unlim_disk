@@ -1,3 +1,4 @@
+import "@/lib/env";
 import { TelegramClient } from "telegram";
 import { StringSession } from "telegram/sessions";
 

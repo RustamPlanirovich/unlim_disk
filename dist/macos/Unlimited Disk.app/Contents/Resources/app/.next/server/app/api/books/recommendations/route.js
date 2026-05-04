@@ -1,0 +1,11 @@
+var R=require("../../../../chunks/[turbopack]_runtime.js")("server/app/api/books/recommendations/route.js")
+R.c("server/chunks/node_modules_next_dist_esm_build_templates_app-route_0__kyum.js")
+R.c("server/chunks/node_modules_next_11synfn._.js")
+R.c("server/chunks/[root-of-the-server]__09r.ioc._.js")
+R.c("server/chunks/[root-of-the-server]__131ailh._.js")
+R.c("server/chunks/node_modules_next_dist_0npcise._.js")
+R.c("server/chunks/[root-of-the-server]__0op9af~._.js")
+R.c("server/chunks/[root-of-the-server]__02dkcv~._.js")
+R.c("server/chunks/_next-internal_server_app_api_books_recommendations_route_actions_025wd55.js")
+R.m(93209)
+module.exports=R.m(93209).exports

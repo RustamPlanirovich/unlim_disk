@@ -1,0 +1,96 @@
+module.exports=[24395,e=>{"use strict";var t=e.i(54799),a=e.i(50377),r=e.i(41750);let i=(0,a.createLogger)("UploadQueue");function s(e){let t={id:e.id,filename:e.filename,path:e.path,size:e.size,mimeType:e.mime_type,priority:e.priority,status:e.status,retryCount:e.retry_count,createdAt:e.created_at};return null!==e.error_message&&(t.errorMessage=e.error_message),null!==e.chunk_index&&(t.chunkIndex=e.chunk_index),null!==e.total_chunks&&(t.totalChunks=e.total_chunks),null!==e.upload_id&&(t.uploadId=e.upload_id),null!==e.batch_id&&(t.batchId=e.batch_id),null!==e.started_at&&(t.startedAt=e.started_at),null!==e.completed_at&&(t.completedAt=e.completed_at),t}class n{database=(0,r.getStateDb)();addToQueue(e,a){let r=a||t.default.randomUUID(),s=[],n=this.database.prepare(`
+      INSERT INTO upload_queue (
+        id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+        chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at, updated_at
+      ) VALUES (
+        @id, @filename, @path, @size, @mimeType, @priority, @status, @retryCount, @errorMessage,
+        @chunkIndex, @totalChunks, @uploadId, @batchId, @createdAt, @startedAt, @completedAt, @updatedAt
+      )
+    `);return this.database.transaction(e=>{for(let a of e){let e=Date.now(),i={id:t.default.randomUUID(),filename:a.filename,path:a.path,size:a.size,mimeType:a.mimeType,priority:a.priority||0,status:"pending",retryCount:0,batchId:r,createdAt:e};void 0!==a.chunkIndex&&(i.chunkIndex=a.chunkIndex),void 0!==a.totalChunks&&(i.totalChunks=a.totalChunks),void 0!==a.uploadId&&(i.uploadId=a.uploadId),n.run({...i,errorMessage:null,startedAt:null,completedAt:null,updatedAt:e}),s.push(i.id)}})(e),i.info(`Added ${e.length} files to queue`,{batchId:r}),s}getNextPending(){return this.database.transaction(()=>{let e=this.database.prepare(`
+        SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+               chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+        FROM upload_queue
+        WHERE status = 'pending'
+        ORDER BY priority DESC, created_at ASC
+        LIMIT 1
+      `).get();if(!e)return null;let t=Date.now();this.database.prepare(`
+        UPDATE upload_queue
+        SET status = 'processing', started_at = ?, updated_at = ?, error_message = NULL
+        WHERE id = ? AND status = 'pending'
+      `).run(t,t,e.id);let a=this.database.prepare(`
+        SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+               chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+        FROM upload_queue
+        WHERE id = ?
+      `).get(e.id);return"processing"!==a.status?null:s(a)})()}updateStatus(e,t,a){let r=this.getItem(e);if(!r)return void i.warn(`Item ${e} not found`);let s=Date.now(),n="failed"===t?r.retryCount+1:r.retryCount,o="processing"===t?r.startedAt??s:r.startedAt??null,d="completed"===t?s:"pending"===t||"processing"===t||"paused"===t||"deferred"===t?null:r.completedAt??null;this.database.prepare(`
+      UPDATE upload_queue
+      SET status = ?,
+          retry_count = ?,
+          error_message = ?,
+          started_at = ?,
+          completed_at = ?,
+          updated_at = ?
+      WHERE id = ?
+    `).run(t,n,a??null,o,d,s,e)}getItem(e){let t=this.database.prepare(`
+      SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+             chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+      FROM upload_queue
+      WHERE id = ?
+    `).get(e);return t?s(t):null}getStats(){let e=this.database.prepare(`
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+        SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) AS processing,
+        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed
+      FROM upload_queue
+    `).get();return{total:e.total,pending:e.pending??0,processing:e.processing??0,completed:e.completed??0,failed:e.failed??0}}getByBatchId(e){return this.database.prepare(`
+      SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+             chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+      FROM upload_queue
+      WHERE batch_id = ?
+      ORDER BY created_at ASC
+    `).all(e).map(s)}retryFailed(){let e=this.database.prepare(`
+      UPDATE upload_queue
+      SET status = 'pending', error_message = NULL, started_at = NULL, completed_at = NULL, updated_at = ?
+      WHERE status = 'failed' AND retry_count < ?
+    `).run(Date.now(),3);return e.changes>0&&i.info(`Retrying ${e.changes} failed items`),e.changes}pauseBatch(e){let t=Date.now(),a=e?this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'paused', updated_at = ?
+          WHERE batch_id = ? AND status = 'pending'
+        `).run(t,e):this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'paused', updated_at = ?
+          WHERE status = 'pending'
+        `).run(t);return a.changes>0&&i.info(`Paused ${a.changes} items`),a.changes}resumeBatch(e){let t=Date.now(),a=e?this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'pending', error_message = NULL, completed_at = NULL, updated_at = ?
+          WHERE batch_id = ? AND status IN ('paused', 'deferred')
+        `).run(t,e):this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'pending', error_message = NULL, completed_at = NULL, updated_at = ?
+          WHERE status IN ('paused', 'deferred')
+        `).run(t);return a.changes>0&&i.info(`Resumed ${a.changes} items`),a.changes}deferPending(e){let t=Date.now(),a=e?this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'deferred', updated_at = ?
+          WHERE batch_id = ? AND status = 'pending'
+        `).run(t,e):this.database.prepare(`
+          UPDATE upload_queue
+          SET status = 'deferred', updated_at = ?
+          WHERE status = 'pending'
+        `).run(t);return a.changes>0&&i.info(`Deferred ${a.changes} items`),a.changes}clearCompleted(e=864e5){let t=Date.now()-e,a=this.database.prepare(`
+      DELETE FROM upload_queue
+      WHERE status = 'completed' AND completed_at IS NOT NULL AND completed_at < ?
+    `).run(t);return a.changes>0&&i.info(`Cleared ${a.changes} completed items`),a.changes}removeItem(e){return this.database.prepare("DELETE FROM upload_queue WHERE id = ?").run(e).changes>0}removeByUploadId(e){return this.database.prepare("DELETE FROM upload_queue WHERE upload_id = ?").run(e).changes}clearAll(){this.database.prepare("DELETE FROM upload_queue").run(),i.info("Cleared all items")}getAllItems(){return this.database.prepare(`
+      SELECT id, filename, path, size, mime_type, priority, status, retry_count, error_message,
+             chunk_index, total_chunks, upload_id, batch_id, created_at, started_at, completed_at
+      FROM upload_queue
+      ORDER BY created_at ASC
+    `).all().map(s)}}let o=null;e.s(["getUploadQueue",0,function(){return o||(o=new n),o}])},83787,e=>{"use strict";var t=e.i(38068),a=e.i(76107),r=e.i(26648),i=e.i(97464),s=e.i(24395),n=e.i(85140),o=e.i(21343),d=e.i(59220),l=e.i(22734),u=e.i(14747),p=e.i(62086),h=e.i(54799),c=e.i(41750);class m{name;holderId;heartbeatTimer;held;constructor(e){this.name=e,this.holderId=(0,h.randomUUID)(),this.heartbeatTimer=null,this.held=!1}acquire(){let e=(0,c.getStateDb)(),t=Date.now(),a=t+15e3,r=e.transaction(()=>(e.prepare("DELETE FROM worker_leases WHERE name = ? AND expires_at < ?").run(this.name,t),e.prepare(`
+        INSERT OR IGNORE INTO worker_leases (name, holder_id, acquired_at, expires_at)
+        VALUES (?, ?, ?, ?)
+      `).run(this.name,this.holderId,t,a).changes>0))();return r&&(this.held=!0,this.startHeartbeat()),r}release(){this.stopHeartbeat(),this.held&&((0,c.getStateDb)().prepare("DELETE FROM worker_leases WHERE name = ? AND holder_id = ?").run(this.name,this.holderId),this.held=!1)}isHeld(){return this.held}renew(){this.held&&0===(0,c.getStateDb)().prepare(`
+      UPDATE worker_leases SET expires_at = ? WHERE name = ? AND holder_id = ?
+    `).run(Date.now()+15e3,this.name,this.holderId).changes&&(this.held=!1,this.stopHeartbeat())}startHeartbeat(){this.heartbeatTimer=setInterval(()=>this.renew(),5e3),this.heartbeatTimer.unref&&this.heartbeatTimer.unref()}stopHeartbeat(){this.heartbeatTimer&&(clearInterval(this.heartbeatTimer),this.heartbeatTimer=null)}}let f=u.default.join(process.cwd(),"data","bot-receiver-state.json"),g=null;class E{isRunning=!1;isShuttingDown=!1;offset=0;lease=new m("bot-receiver");loadState(){try{if(!l.default.existsSync(f))return;let e=JSON.parse(l.default.readFileSync(f,"utf-8"));"number"==typeof e.offset&&(this.offset=e.offset)}catch(e){(0,d.logUploadEvent)("warn","Bot receiver state load failed",{message:e instanceof Error?e.message:String(e)})}}saveState(){try{let e=u.default.dirname(f);l.default.existsSync(e)||l.default.mkdirSync(e,{recursive:!0});let t=`${f}.tmp`;l.default.writeFileSync(t,JSON.stringify({offset:this.offset},null,2),"utf-8"),l.default.renameSync(t,f)}catch(e){(0,d.logUploadEvent)("warn","Bot receiver state save failed",{message:e instanceof Error?e.message:String(e)})}}async start(){if((0,p.isBotReceiverEnabled)()&&!this.isRunning){if(!this.lease.acquire())return void(0,d.logUploadEvent)("info","Bot receiver: another process holds the lease — skipping start");if(!(0,p.getBotToken)())return void(0,d.logUploadEvent)("warn","Bot receiver skipped because TELEGRAM_BOT_TOKEN is missing");for(this.loadState(),this.isRunning=!0,this.isShuttingDown=!1,(0,d.logUploadEvent)("info","Bot receiver started");this.isRunning&&!this.isShuttingDown;){try{await this.pollOnce()}catch(e){(0,d.logUploadEvent)("error","Bot receiver loop error",{message:e instanceof Error?e.message:String(e)})}await new Promise(e=>setTimeout(e,3e3))}}}stop(){this.isShuttingDown=!0,this.isRunning=!1,this.lease.release()}async pollOnce(){let e=(0,p.getBotToken)(),t=await fetch(`https://api.telegram.org/bot${e}/getUpdates?timeout=0&offset=${this.offset+1}`);if(!t.ok)throw Error(`getUpdates failed: ${t.status}`);let a=await t.json();if(!a.ok)throw Error("Telegram getUpdates returned not ok");for(let e of a.result||[])this.offset=Math.max(this.offset,e.update_id),this.saveState(),await this.handleUpdate(e)}async handleUpdate(e){let a=e.message;if(!a||a.from?.is_bot||a.chat?.type!=="private")return;let i=a.document||a.photo?.[a.photo.length-1];if(!i)return;let s=(0,p.getBotToken)(),l=i.file_id,u=!a.document&&!!a.photo,h=a.document?.mime_type||(u?"image/jpeg":"application/octet-stream"),c=a.document?.file_name?.trim()||(u?`photo_${a.message_id}.jpg`:`file_${a.message_id}`),m=(0,n.getActiveGroupId)(),f=await fetch(`https://api.telegram.org/bot${s}/getFile?file_id=${encodeURIComponent(l)}`);if(!f.ok)throw Error(`getFile failed: ${f.status}`);let g=await f.json();if(!g.ok||!g.result?.file_path)throw Error("Telegram getFile returned no file_path");let E=await fetch(`https://api.telegram.org/file/bot${s}/${g.result.file_path}`);if(!E.ok)throw Error(`download failed: ${E.status}`);let _=Buffer.from(await E.arrayBuffer()),w=await (0,t.getTelegramClient)(),y=await w.sendFile(m,{file:_,caption:JSON.stringify({filename:c,path:"/",mimeType:h,source:"bot-receiver"}),forceDocument:!0});if(y){(0,r.addCachedMessages)([y]);let e=y.media?.document;(0,o.addItem)(m,{id:y.id,type:"file",filename:c,path:"/",size:parseInt(e?.size||`${_.length}`)||_.length,mimeType:e?.mimeType||h,date:y.date}),(0,d.logUploadEvent)("info","Bot receiver ingested file",{filename:c,messageId:a.message_id})}}}function _(){return g||(g=new E),g}var w=e.i(70876);let y=(0,e.i(50377).createLogger)("UploadWorker"),S=[5e3,15e3,3e4];class T{isRunning=!1;isShuttingDown=!1;isPaused=!1;currentItem=null;activeUploads=0;uploadPromises=new Set;networkRetryCount=0;isOffline=!1;lease=new m("upload-worker");signalHandlersRegistered=!1;async start(){if(this.isRunning)return void y.info("Already running");if(!this.lease.acquire())return void y.info("Another process holds the upload-worker lease — skipping start");for(this.isRunning=!0,this.isShuttingDown=!1,y.info("Started"),this.signalHandlersRegistered||(this.signalHandlersRegistered=!0,process.on("SIGTERM",()=>this.shutdown()),process.on("SIGINT",()=>this.shutdown())),_().start().catch(e=>{(0,d.logUploadEvent)("error","Bot receiver failed to start",{message:e instanceof Error?e.message:String(e)})});this.isRunning&&!this.isShuttingDown;){try{this.isPaused||await this.processNext()}catch(t){let e=t instanceof Error?t.message:String(t);y.error("Error in processing loop",{message:e}),(0,d.logUploadEvent)("error","Upload worker processing loop error",{message:e})}await this.sleep(500)}y.info("Stopped")}pause(){this.isPaused=!0,y.info("Paused")}resume(){this.isPaused=!1,this.isOffline=!1,this.networkRetryCount=0,y.info("Resumed")}async processNext(){if(this.activeUploads>=2)return;let e=(0,s.getUploadQueue)(),t=e.getNextPending();if(!t)return;this.activeUploads++,this.currentItem=t;let a=null;a=(async()=>{try{await this.uploadItem(t),e.updateStatus(t.id,"completed"),this.networkRetryCount=0,this.isOffline=!1,y.info("Completed",{filename:t.filename})}catch(r){let a=r.message||String(r);this.isNetworkError(r)?await this.handleNetworkFailure(t,a,e):t.retryCount<3?(e.updateStatus(t.id,"pending",a),y.warn("Failed (will retry)",{filename:t.filename,message:a}),(0,d.logUploadEvent)("warn","Upload worker retryable failure",{filename:t.filename,path:t.path,message:a,retryCount:t.retryCount})):(e.updateStatus(t.id,"failed",a),y.error("Failed permanently",{filename:t.filename,message:a}),(0,d.logUploadEvent)("error","Upload worker permanent failure",{filename:t.filename,path:t.path,message:a,retryCount:t.retryCount}))}finally{this.activeUploads--,this.currentItem=null,a&&this.uploadPromises.delete(a)}})(),this.uploadPromises.add(a)}isNetworkError(e){let t=(e.message||String(e)).toLowerCase();return t.includes("network error")||t.includes("econnrefused")||t.includes("enotfound")||t.includes("etimedout")||t.includes("econnreset")||t.includes("fetch failed")||"ECONNREFUSED"===e.code||"ENOTFOUND"===e.code||"ETIMEDOUT"===e.code||"ECONNRESET"===e.code}async handleNetworkFailure(e,t,a){if(this.networkRetryCount++,y.warn(`Network failure #${this.networkRetryCount}`,{filename:e.filename,message:t}),this.networkRetryCount<=S.length){let t=S[this.networkRetryCount-1]??S[S.length-1]??1e3;y.info(`Retrying in ${t/1e3}s`,{attempt:this.networkRetryCount,max:S.length}),a.updateStatus(e.id,"pending",`Network error, retrying... (${this.networkRetryCount}/${S.length})`),await this.sleep(t)}else this.isOffline=!0,this.isPaused=!0,y.error("Network unavailable after 3 retries — deferring all pending uploads"),(0,d.logUploadEvent)("warn","Upload worker offline and deferred pending uploads",{filename:e.filename,path:e.path,networkRetryCount:this.networkRetryCount}),a.updateStatus(e.id,"deferred","Network unavailable"),a.deferPending()}async uploadItem(e){let s=process.env.TELEGRAM_GROUP_ID;if(!s)throw Error("TELEGRAM_GROUP_ID not configured");let l=(0,i.getRateLimiter)(),u=e.size/1048576;await l.waitForToken(u);let p={filename:e.filename,path:e.path};void 0!==e.chunkIndex&&void 0!==e.totalChunks&&(p.uploadId=e.uploadId,p.chunkIndex=e.chunkIndex,p.totalChunks=e.totalChunks,p.originalSize=e.size,p.mimeType=e.mimeType);let h=JSON.stringify(p),c=await this.readFileData(e),m=new a.CustomFile(e.filename,c.length,"",c);try{var f;let a,i,l=await (0,t.getTelegramClient)(),u=await (f=l.sendFile(s,{file:m,caption:h,forceDocument:!0}),i=new Promise((e,t)=>{a=setTimeout(()=>{let e=Error("Telegram send timed out after 600000ms");e.code="ETIMEDOUT",t(e)},6e5)}),Promise.race([f.finally(()=>{a&&clearTimeout(a)}),i]));if(u&&((0,r.addCachedMessages)([u]),void 0===e.chunkIndex))try{let t=(0,n.getActiveGroupId)(),a=u.media?.document,r=parseInt(a?.size||"0")||e.size,i=a?.mimeType||e.mimeType;(0,o.addItem)(t,{id:u.id,type:"file",filename:e.filename,path:e.path,size:r,mimeType:i,date:u.date})}catch(t){y.warn("Failed to update disk index",{filename:e.filename,message:t instanceof Error?t.message:String(t)}),(0,d.logUploadEvent)("warn","Upload worker failed to update disk index",{filename:e.filename,path:e.path,message:t instanceof Error?t.message:String(t)})}await this.cleanupTempFile(e)}catch(a){let t=(0,w.getFloodWaitSeconds)(a);if(null!==t)throw y.warn(`FloodWaitError: waiting ${t}s`,{filename:e.filename}),(0,d.logUploadEvent)("warn","Upload worker flood wait",{filename:e.filename,path:e.path,waitSeconds:t}),l.applyBackoff(t),await this.sleep(1e3*t),a;throw(a?.code==="ETIMEDOUT"||a?.message&&a.message.includes("timed out"))&&(0,d.logUploadEvent)("warn","Upload worker timeout",{filename:e.filename,path:e.path,message:a.message||String(a)}),a}}async readFileData(t){let a=await e.A(23970),r=await e.A(89793),i=r.join(process.cwd(),"data","temp-uploads");if(!t.batchId)throw Error("No batchId found for queue item");let s=r.join(i,`${t.batchId}_mapping.json`);if(!a.existsSync(s))throw Error(`Mapping file not found: ${s}`);let n=JSON.parse(a.readFileSync(s,"utf-8"))[t.id];if(!n||!a.existsSync(n))throw Error(`Temp file not found: ${n}`);return a.readFileSync(n)}async cleanupTempFile(t){try{let a=await e.A(23970),r=await e.A(89793),i=r.join(process.cwd(),"data","temp-uploads");if(!t.batchId)return;let s=r.join(i,`${t.batchId}_mapping.json`);if(!a.existsSync(s))return;let n=JSON.parse(a.readFileSync(s,"utf-8")),o=n[t.id];o&&a.existsSync(o)&&(a.unlinkSync(o),y.info("Cleaned up temp file",{path:o})),delete n[t.id],0===Object.keys(n).length?(a.unlinkSync(s),y.info("Cleaned up mapping file",{path:s})):a.writeFileSync(s,JSON.stringify(n,null,2))}catch(e){y.warn("Failed to cleanup temp file",{filename:t.filename,message:e instanceof Error?e.message:String(e)}),(0,d.logUploadEvent)("warn","Upload worker temp cleanup failed",{filename:t.filename,path:t.path,message:e instanceof Error?e.message:String(e)})}}async shutdown(){if(this.isShuttingDown)return;y.info("Shutting down gracefully..."),this.isShuttingDown=!0,_().stop();let e=Date.now();for(;this.uploadPromises.size>0&&Date.now()-e<6e4;)await Promise.race([...Array.from(this.uploadPromises),this.sleep(100)]);this.uploadPromises.size>0&&(y.warn(`Shutdown timeout - ${this.uploadPromises.size} uploads may be incomplete`),this.currentItem&&(0,s.getUploadQueue)().updateStatus(this.currentItem.id,"pending","Interrupted by shutdown")),this.uploadPromises.clear(),this.activeUploads=0,this.isRunning=!1,this.lease.release(),y.info("Shutdown complete")}stop(){this.shutdown()}getStatus(){return{isRunning:this.isRunning,isPaused:this.isPaused,isOffline:this.isOffline,currentItem:this.currentItem,activeUploads:this.activeUploads}}sleep(e){return new Promise(t=>setTimeout(t,e))}}let k=null;function U(){return k||(k=new T),k}U().start().catch(e=>{y.error("Failed to start",{message:e instanceof Error?e.message:String(e)})}),e.s(["getUploadWorker",0,U],83787)}];
+
+//# sourceMappingURL=src_lib_upload_0gatzl5._.js.map

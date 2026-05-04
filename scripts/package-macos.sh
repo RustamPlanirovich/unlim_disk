@@ -114,10 +114,12 @@ RUNTIME_DIR="${SUPPORT_DIR}/runtime"
 LOG_FILE="${SUPPORT_DIR}/server.log"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "${BUNDLE_DIR}/Info.plist" 2>/dev/null || echo unknown)"
 VERSION_FILE="${SUPPORT_DIR}/bundle-version"
+BUILD_ID="$(cat "${RESOURCE_APP}/.next/BUILD_ID" 2>/dev/null || echo unknown)"
+RUNTIME_MARKER="${VERSION}:${BUILD_ID}"
 
 mkdir -p "$SUPPORT_DIR"
 
-if [[ ! -f "$VERSION_FILE" ]] || [[ "$(cat "$VERSION_FILE" 2>/dev/null || true)" != "$VERSION" ]]; then
+if [[ ! -f "$VERSION_FILE" ]] || [[ "$(cat "$VERSION_FILE" 2>/dev/null || true)" != "$RUNTIME_MARKER" ]]; then
   mkdir -p "$RUNTIME_DIR"
   rsync -a --delete --exclude data --exclude .env.local "$RESOURCE_APP/" "$RUNTIME_DIR/"
   if [[ ! -d "$RUNTIME_DIR/data" ]]; then
@@ -130,7 +132,7 @@ if [[ ! -f "$VERSION_FILE" ]] || [[ "$(cat "$VERSION_FILE" 2>/dev/null || true)"
   if [[ ! -f "$RUNTIME_DIR/.env.local" && -f "$RESOURCE_APP/.env.local" ]]; then
     cp "$RESOURCE_APP/.env.local" "$RUNTIME_DIR/.env.local"
   fi
-  printf '%s' "$VERSION" > "$VERSION_FILE"
+  printf '%s' "$RUNTIME_MARKER" > "$VERSION_FILE"
 fi
 
 NODE_BIN="$(command -v node || true)"

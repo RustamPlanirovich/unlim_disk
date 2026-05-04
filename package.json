@@ -5,12 +5,14 @@
   "scripts": {
     "dev": "next dev -p 4010",
     "build": "next build",
+    "postbuild": "mkdir -p .next/standalone/.next && rsync -a --delete public/ .next/standalone/public/ && rsync -a --delete .next/static/ .next/standalone/.next/static/",
     "start": "node .next/standalone/server.js",
     "lint": "eslint",
     "mount": "tsx src/scripts/webdav.ts"
   },
   "dependencies": {
     "@material/material-color-utilities": "^0.4.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react-virtualized-auto-sizer": "^1.0.4",
     "@types/react-window": "^1.8.8",
     "better-sqlite3": "^12.9.0",
@@ -24,6 +26,7 @@
     "node-fetch": "^2.7.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.6.205",
+    "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-virtualized-auto-sizer": "^2.0.3",

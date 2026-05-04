@@ -122,6 +122,30 @@
         "x-next-revalidate-tag-token"
       ]
     },
+    "/books/analytics": {
+      "experimentalBypassFor": [
+        {
+          "type": "header",
+          "key": "next-action"
+        },
+        {
+          "type": "header",
+          "key": "content-type",
+          "value": "multipart/form-data;.*"
+        }
+      ],
+      "initialRevalidateSeconds": false,
+      "srcRoute": "/books/analytics",
+      "dataRoute": "/books/analytics.rsc",
+      "allowHeader": [
+        "host",
+        "x-matched-path",
+        "x-prerender-revalidate",
+        "x-prerender-revalidate-if-generated",
+        "x-next-revalidated-tags",
+        "x-next-revalidate-tag-token"
+      ]
+    },
     "/favicon.ico": {
       "initialHeaders": {
         "cache-control": "public, max-age=0, must-revalidate",
@@ -251,8 +275,8 @@
   "dynamicRoutes": {},
   "notFoundRoutes": [],
   "preview": {
-    "previewModeId": "7ac12aa909342142ba93f506ebff4762",
-    "previewModeSigningKey": "0ce5c766a34979f4ce98ee92c4989e3a7670644e532e313e100d1a6b99fe88de",
-    "previewModeEncryptionKey": "d4f8531b0f0a345528ca16476fff30e5e89fed9e0996910f3d6b6d75d5314ba8"
+    "previewModeId": "3e5ea1cf9b4c88abc5b40641e98a8d08",
+    "previewModeSigningKey": "cb6a116b0b21b41500e2c98de32aad0d05c87e2d05c890353f038f416a858bc7",
+    "previewModeEncryptionKey": "8699a35d88cb09464123f911f67caec74302ede3182cca8820ccdb023f629076"
   }
 }
