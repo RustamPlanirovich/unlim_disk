@@ -598,6 +598,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               });
             }
           } else {
+            setUploadPanelHidden(false);
+            setUploadPanelMinimized(false);
             updateQueueItem(id, {
               status: 'failed',
               error: err instanceof Error ? err.message : 'Upload failed',

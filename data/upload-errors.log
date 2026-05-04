@@ -2074,3 +2074,6 @@
 {"ts":"2026-05-04T14:11:49.613Z","level":"info","message":"Bot receiver started"}
 {"ts":"2026-05-04T14:11:49.663Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
 {"ts":"2026-05-04T14:13:05.900Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-05-04T14:22:24.678Z","level":"info","message":"Bot receiver started"}
+{"ts":"2026-05-04T14:22:24.747Z","level":"error","message":"Bot receiver loop error","meta":{"message":"fetch failed"}}
+{"ts":"2026-05-04T14:58:09.705Z","level":"info","message":"Bot receiver started"}

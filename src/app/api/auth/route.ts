@@ -4,6 +4,8 @@ import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions";
 import { clearSessionCookie, hasLocalConfiguredTelegramSession, setSessionCookie, verifyAppSessionCookie } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api-error";
+import { resetTelegramClient } from "@/lib/telegram/client";
+import { saveStoredTelegramSession } from "@/lib/telegram/sessionStorage";
 
 const apiId = Number(process.env["TELEGRAM_API_ID"]);
 const apiHash = process.env["TELEGRAM_API_HASH"] as string;
@@ -31,6 +33,11 @@ function cleanupQrSessions(): void {
 
 function getQrLink(token: Buffer): string {
   return `tg://login?token=${token.toString('base64url')}`;
+}
+
+async function persistTelegramSession(session: string): Promise<void> {
+  saveStoredTelegramSession(session);
+  await resetTelegramClient();
 }
 
 function getTelegramErrorMessage(error: unknown): string {
@@ -257,6 +264,7 @@ export async function POST(req: Request) {
         return NextResponse.json(result);
       }
 
+      await persistTelegramSession(result.finalSession);
       const res = NextResponse.json({ finalSession: result.finalSession });
       return setSessionCookie(res);
     }
@@ -284,7 +292,9 @@ export async function POST(req: Request) {
         throw err;
       }
 
-      const res = NextResponse.json({ finalSession: client.session.save() });
+      const finalSession = client.session.save() as unknown as string;
+      await persistTelegramSession(finalSession);
+      const res = NextResponse.json({ finalSession });
       return setSessionCookie(res);
     }
 
@@ -302,7 +312,9 @@ export async function POST(req: Request) {
           }
         );
 
-        const res = NextResponse.json({ finalSession: client.session.save() as unknown as string });
+        const finalSession = client.session.save() as unknown as string;
+        await persistTelegramSession(finalSession);
+        const res = NextResponse.json({ finalSession });
         return setSessionCookie(res);
       } catch (err) {
         return handleApiError(err, 'auth checkPassword');

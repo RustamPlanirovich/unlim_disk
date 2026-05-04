@@ -107,7 +107,6 @@ export default function SetupPage() {
         if (data.finalSession) {
           setFinalSession(data.finalSession);
           setStep("success");
-          router.replace("/");
         }
       } catch (e: unknown) {
         setError(e instanceof Error ? e.message : "Failed to check QR login.");
@@ -199,7 +198,6 @@ export default function SetupPage() {
 
       setFinalSession(data.finalSession);
       setStep("success");
-      router.replace('/');
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Failed to sign in.");
     } finally {
@@ -228,7 +226,6 @@ export default function SetupPage() {
 
       setFinalSession(data.finalSession);
       setStep("success");
-      router.replace('/');
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : "Incorrect password.");
     } finally {
@@ -360,7 +357,7 @@ export default function SetupPage() {
             <CheckCircle size={48} color="#22c55e" style={{ margin: "0 auto" }} />
             <h3 style={{ color: "var(--text-main)" }}>Авторизация завершена!</h3>
             <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-              Скопируйте строку сессии ниже и сохраните её в переменных окружения Vercel как <strong style={{color:"var(--text-main)"}}>TELEGRAM_SESSION</strong>, или вставьте в файл `.env.local` и перезапустите сервер.
+              Сервер сохранил сессию локально. Также можно сохранить строку ниже как <strong style={{color:"var(--text-main)"}}>TELEGRAM_SESSION</strong> в `.env.local`.
             </p>
             <div className={styles['sessionStringBox']} onClick={(e) => {
               const selection = window.getSelection();
@@ -371,6 +368,9 @@ export default function SetupPage() {
             }}>
               {finalSession}
             </div>
+            <button className={styles['button']} onClick={() => router.replace('/')}>
+              Открыть приложение
+            </button>
           </div>
         )}
       </div>
