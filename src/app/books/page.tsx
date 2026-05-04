@@ -3,10 +3,9 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import dynamic from "next/dynamic";
 import styles from "./page.module.css";
 import {
-  BookOpen, Upload, Search, LayoutGrid, List, Download, Trash2, X,
+  BookOpen, Upload, Search, LayoutGrid, List, X,
   BookMarked, HardDrive, FolderOpen, Menu, Plus, User,
 } from "lucide-react";
 import PdfCover from "@/components/viewers/PdfCover";
@@ -16,17 +15,13 @@ import Sidebar from "@/components/Sidebar";
 import { BookItem, BOOK_MIME_TYPES, BOOK_EXTENSIONS, CATEGORIES } from "@/lib/books/types";
 import { getItemStreamUrl } from "@/lib/drive/types";
 import { formatSize } from "@/lib/files/formatters";
-import { isDjvuFile, isFb2File } from "@/lib/files/fileTypes";
 import { useBookFiltering } from "@/hooks/useBookFiltering";
 import { useBookUpload } from "@/hooks/useBookUpload";
 import CategorySidebar from "@/components/books/CategorySidebar";
 import BookCard from "@/components/books/BookCard";
 import BookDetailModal from "@/components/books/BookDetailModal";
+import BookReaderModal from "@/components/books/BookReaderModal";
 
-const EpubViewer = dynamic(() => import("@/components/viewers/EpubViewer"), { ssr: false });
-const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), { ssr: false });
-const DjvuViewer = dynamic(() => import("@/components/viewers/DjvuViewer"), { ssr: false });
-const Fb2Viewer = dynamic(() => import("@/components/viewers/Fb2Viewer"), { ssr: false });
 const BOOKS_PER_PAGE = 50;
 type AiFillState = 'success' | 'error' | null;
 
@@ -520,39 +515,7 @@ export default function LibraryPage() {
         />
       )}
 
-      {readerContext && (
-        <div className={styles['uploadOverlay']} onClick={() => setReaderContext(null)}>
-          <div className={styles['readerModal']} onClick={e => e.stopPropagation()}>
-            <div className={styles['readerHeader']}>
-              <div className={styles['readerTitle']}>
-                <BookOpen size={18} /><span>{readerContext.filename}</span>
-                {readerContext.author && <span className={styles['readerAuthor']}> by {readerContext.author}</span>}
-              </div>
-              <div className={styles['readerActions']}>
-                <button className={styles['actionBtn']} onClick={() => handleDownload(readerContext)}><Download size={16} /> Download</button>
-                <button className={styles['closeBtn']} onClick={() => setReaderContext(null)}><X size={24} /></button>
-              </div>
-            </div>
-            <div className={styles['readerBody']}>
-              {isDjvuFile(readerContext.filename, readerContext.mimeType) ? (
-                <DjvuViewer url={getItemStreamUrl(readerContext)} filename={readerContext.filename} />
-              ) : isFb2File(readerContext.filename, readerContext.mimeType) ? (
-                <Fb2Viewer url={getItemStreamUrl(readerContext)} />
-              ) : readerContext.mimeType?.startsWith('application/epub') ? (
-                <div className={styles['epubContainer']}><EpubViewer url={getItemStreamUrl(readerContext)} /></div>
-              ) : readerContext.mimeType === 'application/pdf' ? (
-                <PdfViewer url={getItemStreamUrl(readerContext)} />
-              ) : (
-                <div className={styles['noPreview']}>
-                  <BookMarked size={64} style={{ opacity: 0.5, marginBottom: '16px' }} />
-                  <p>Предпросмотр недоступен для этого формата</p>
-                  <button className={styles['btnPrimary']} onClick={() => handleDownload(readerContext)}><Download size={16} /> Скачать для чтения</button>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {readerContext && <BookReaderModal book={readerContext} onClose={() => setReaderContext(null)} />}
 
       <div className={styles['fab']}>
         <button className={styles['fabMain']} onClick={() => fileInputRef.current?.click()} aria-label="Загрузить книгу"><Upload size={24} /></button>

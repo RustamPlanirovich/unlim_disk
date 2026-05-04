@@ -9,11 +9,48 @@ export interface SavedBookRecommendation {
   topic: string;
   title?: string;
   pitch?: string;
+  answer?: string;
+  mustHaveRationale?: string;
   bookIds: number[];
   reasons: string[];
+  books: SavedRecommendedBook[];
+  learningPath: string[];
+  practiceTasks: string[];
+  selfCheck: string[];
+  studyPlan?: SavedStudyPlan;
   createdAt: number;
   updatedAt: number;
   sourceBookCount: number;
+}
+
+export interface SavedRecommendedBook {
+  bookId: number;
+  priority: number;
+  section?: string;
+  why?: string;
+  useFor?: string;
+  checkYourself?: string;
+  keyQuestions: string[];
+  userAdded?: boolean;
+  aiStatus?: 'pending' | 'approved' | 'rejected';
+  aiReason?: string;
+}
+
+export interface SavedStudyPlan {
+  title?: string;
+  duration?: string;
+  phases: SavedStudyPlanPhase[];
+  rules: string[];
+  checkpoints: string[];
+}
+
+export interface SavedStudyPlanPhase {
+  title: string;
+  duration?: string;
+  bookIds: number[];
+  goal?: string;
+  tasks: string[];
+  selfCheck: string[];
 }
 
 function sanitizeGroupId(groupId: string): string {
@@ -26,19 +63,104 @@ function storageFile(groupId: string): string {
 
 function normalizeRecommendation(groupId: string, value: Partial<SavedBookRecommendation>): SavedBookRecommendation {
   const now = Date.now();
+  const bookIds = Array.isArray(value.bookIds) ? value.bookIds.map(Number).filter(Number.isFinite) : [];
+  const books = normalizeBooks(value.books, bookIds);
   const normalized: SavedBookRecommendation = {
     id: typeof value.id === 'string' && value.id ? value.id : `${now}-${Math.random().toString(36).slice(2, 8)}`,
     groupId,
     topic: typeof value.topic === 'string' ? value.topic : '',
-    bookIds: Array.isArray(value.bookIds) ? value.bookIds.map(Number).filter(Number.isFinite) : [],
+    bookIds: books.length ? books.map(book => book.bookId) : bookIds,
     reasons: Array.isArray(value.reasons) ? value.reasons.filter((reason): reason is string => typeof reason === 'string') : [],
+    books,
+    learningPath: normalizeStringArray(value.learningPath, 12),
+    practiceTasks: normalizeStringArray(value.practiceTasks, 12),
+    selfCheck: normalizeStringArray(value.selfCheck, 12),
     createdAt: Number(value.createdAt) || now,
     updatedAt: Number(value.updatedAt) || now,
     sourceBookCount: Number(value.sourceBookCount) || 0,
   };
   if (typeof value.title === 'string') normalized.title = value.title;
   if (typeof value.pitch === 'string') normalized.pitch = value.pitch;
+  if (typeof value.answer === 'string') normalized.answer = value.answer;
+  if (typeof value.mustHaveRationale === 'string') normalized.mustHaveRationale = value.mustHaveRationale;
+  const studyPlan = normalizeStudyPlan(value.studyPlan);
+  if (studyPlan) normalized.studyPlan = studyPlan;
   return normalized;
+}
+
+function normalizeStringArray(value: unknown, limit: number): string[] {
+  if (!Array.isArray(value)) return [];
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const text = item.trim();
+    if (text) result.push(text);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+function normalizeBooks(value: unknown, fallbackBookIds: number[]): SavedRecommendedBook[] {
+  const source = Array.isArray(value) ? value : fallbackBookIds.map((bookId, index) => ({ bookId, priority: index + 1 }));
+  const seen = new Set<number>();
+  const result: SavedRecommendedBook[] = [];
+
+  for (const item of source) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Partial<SavedRecommendedBook>;
+    const bookId = Number(raw.bookId);
+    if (!Number.isFinite(bookId) || seen.has(bookId)) continue;
+    seen.add(bookId);
+    const normalized: SavedRecommendedBook = {
+      bookId,
+      priority: Number(raw.priority) || result.length + 1,
+      keyQuestions: normalizeStringArray(raw.keyQuestions, 6),
+    };
+    if (typeof raw.section === 'string') normalized.section = raw.section;
+    if (typeof raw.why === 'string') normalized.why = raw.why;
+    if (typeof raw.useFor === 'string') normalized.useFor = raw.useFor;
+    if (typeof raw.checkYourself === 'string') normalized.checkYourself = raw.checkYourself;
+    if (raw.userAdded === true) normalized.userAdded = true;
+    if (raw.aiStatus === 'pending' || raw.aiStatus === 'approved' || raw.aiStatus === 'rejected') {
+      normalized.aiStatus = raw.aiStatus;
+    }
+    if (typeof raw.aiReason === 'string') normalized.aiReason = raw.aiReason;
+    result.push(normalized);
+  }
+
+  return result.sort((a, b) => a.priority - b.priority);
+}
+
+function normalizeStudyPlan(value: unknown): SavedStudyPlan | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Partial<SavedStudyPlan>;
+  const phases = Array.isArray(raw.phases)
+    ? raw.phases.map(normalizeStudyPlanPhase).filter((phase): phase is SavedStudyPlanPhase => Boolean(phase)).slice(0, 10)
+    : [];
+  if (!phases.length && !normalizeStringArray(raw.rules, 10).length && !normalizeStringArray(raw.checkpoints, 10).length) return undefined;
+  const plan: SavedStudyPlan = {
+    phases,
+    rules: normalizeStringArray(raw.rules, 10),
+    checkpoints: normalizeStringArray(raw.checkpoints, 10),
+  };
+  if (typeof raw.title === 'string') plan.title = raw.title;
+  if (typeof raw.duration === 'string') plan.duration = raw.duration;
+  return plan;
+}
+
+function normalizeStudyPlanPhase(value: unknown): SavedStudyPlanPhase | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Partial<SavedStudyPlanPhase>;
+  if (typeof raw.title !== 'string' || !raw.title.trim()) return undefined;
+  const phase: SavedStudyPlanPhase = {
+    title: raw.title.trim(),
+    bookIds: Array.isArray(raw.bookIds) ? raw.bookIds.map(Number).filter(Number.isFinite) : [],
+    tasks: normalizeStringArray(raw.tasks, 10),
+    selfCheck: normalizeStringArray(raw.selfCheck, 10),
+  };
+  if (typeof raw.duration === 'string') phase.duration = raw.duration;
+  if (typeof raw.goal === 'string') phase.goal = raw.goal;
+  return phase;
 }
 
 export function loadBookRecommendations(groupId: string): SavedBookRecommendation[] {
