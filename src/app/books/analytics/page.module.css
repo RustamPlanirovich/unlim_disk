@@ -70,6 +70,8 @@
 
 .compose,
 .card,
+.compactCard,
+.detailPage,
 .filePicker {
   background: var(--neu-surface);
   border: 1px solid var(--neu-border);
@@ -88,13 +90,15 @@
 
 .compose h2,
 .card h2,
+.compactCard h2,
 .filePicker h2 {
   margin: 0 0 4px;
   color: var(--md-sys-color-on-surface);
 }
 
 .compose h2,
-.card h2 {
+.card h2,
+.compactCard h2 {
   font-size: 1.02rem;
 }
 
@@ -134,7 +138,8 @@
 .controls button,
 .studyPlanPanel button,
 .iconBtn,
-.pathButton {
+.pathButton,
+.backButton {
   border: none;
   border-radius: 8px;
   cursor: pointer;
@@ -174,6 +179,189 @@
 .grid {
   display: grid;
   gap: 18px;
+}
+
+.compactGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.compactCard {
+  min-height: 230px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.compactCard:hover,
+.compactCard:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, var(--neu-border));
+  transform: translateY(-1px);
+}
+
+.compactTop,
+.compactFooter,
+.detailToolbar,
+.detailHero,
+.detailCounters,
+.compactStats {
+  display: flex;
+  align-items: center;
+}
+
+.compactTop {
+  gap: 10px;
+}
+
+.compactIcon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
+  color: var(--md-sys-color-primary);
+}
+
+.compactTitle {
+  min-width: 0;
+}
+
+.compactTitle h2,
+.compactTitle span,
+.compactBooks span,
+.compactFooter small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compactTitle h2 {
+  margin-bottom: 2px;
+}
+
+.compactTitle span,
+.compactFooter small {
+  display: block;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 72%, transparent);
+  font-size: 0.8rem;
+}
+
+.compactText {
+  margin: 0;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface) 84%, transparent);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.compactStats {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.compactStats span {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 32%, transparent);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 82%, transparent);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.compactBooks {
+  display: grid;
+  gap: 5px;
+  margin-top: auto;
+}
+
+.compactBooks span {
+  display: block;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 76%, transparent);
+  font-size: 0.82rem;
+}
+
+.compactBooks span::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: var(--md-sys-color-primary);
+}
+
+.compactFooter {
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.detailPage {
+  min-height: calc(100vh - 160px);
+  padding: 20px;
+}
+
+.detailToolbar {
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.backButton {
+  min-height: 38px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 30%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 700;
+}
+
+.backButton:hover {
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 44%, transparent);
+}
+
+.detailHero {
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.detailHero h1 {
+  margin: 0 0 6px;
+  color: var(--md-sys-color-on-surface);
+  font-size: clamp(1.35rem, 2vw, 2rem);
+  line-height: 1.15;
+}
+
+.detailCounters {
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.detailCounters span {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 34%, transparent);
+  color: var(--md-sys-color-primary);
+  font-weight: 800;
+  font-size: 0.82rem;
 }
 
 .card {

@@ -222,7 +222,10 @@ export async function getOrCreateDiskIndex(groupId: string): Promise<DiskIndex> 
 
 export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
   const client = await getTelegramClient();
-  const fetched = await client.getMessages(groupId, { limit: 1000 });
+  const fetched: any[] = [];
+  for await (const msg of client.iterMessages(groupId, { waitTime: 1 })) {
+    fetched.push(msg);
+  }
 
   const existingIndexIds: number[] = [];
   for (const msg of fetched as any[]) {

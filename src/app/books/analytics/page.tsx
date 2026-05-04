@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  ArrowLeft,
   BookOpen,
   CheckCircle2,
   ChevronRight,
@@ -140,6 +141,7 @@ export default function BookAnalyticsPage() {
   const [reviewingBookKey, setReviewingBookKey] = useState<string | null>(null);
   const [readerContext, setReaderContext] = useState<BookItem | null>(null);
   const [pickerFor, setPickerFor] = useState<SavedBookRecommendation | null>(null);
+  const [selectedRecommendationId, setSelectedRecommendationId] = useState<string | null>(null);
   const [pickerPath, setPickerPath] = useState("/");
   const [pickerSearch, setPickerSearch] = useState("");
   const [error, setError] = useState("");
@@ -147,6 +149,10 @@ export default function BookAnalyticsPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const booksById = useMemo(() => new Map(books.map(book => [book.id, book])), [books]);
+  const selectedRecommendation = useMemo(
+    () => recommendations.find(recommendation => recommendation.id === selectedRecommendationId) || null,
+    [recommendations, selectedRecommendationId]
+  );
 
   const childrenByPath = useMemo(() => {
     const map = new Map<string, DiskItem[]>();
@@ -196,11 +202,12 @@ export default function BookAnalyticsPage() {
       if (e.key !== "Escape") return;
       if (readerContext) setReaderContext(null);
       else if (pickerFor) setPickerFor(null);
+      else if (selectedRecommendationId) setSelectedRecommendationId(null);
       else if (mobileMenuOpen) setMobileMenuOpen(false);
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [readerContext, pickerFor, mobileMenuOpen]);
+  }, [readerContext, pickerFor, selectedRecommendationId, mobileMenuOpen]);
 
   const saveRecommendation = (next: SavedBookRecommendation) => {
     const normalized = normalizeRecommendation(next);
@@ -310,6 +317,206 @@ export default function BookAnalyticsPage() {
     });
   }, [childrenByPath, diskItems, pickerPath, pickerSearch]);
 
+  const renderCompactCard = (recommendation: SavedBookRecommendation) => {
+    const selectedBooks = recommendation.books
+      .map(item => ({ entry: item, book: booksById.get(item.bookId) }))
+      .filter((item): item is { entry: SavedRecommendedBook; book: BookItem } => Boolean(item.book));
+    const approvedCount = recommendation.books.filter(item => item.aiStatus !== "rejected").length;
+    const rejectedCount = recommendation.books.filter(item => item.aiStatus === "rejected").length;
+    const previewText = recommendation.answer || recommendation.pitch || recommendation.mustHaveRationale || "Откройте подборку, чтобы посмотреть детали.";
+
+    return (
+      <article
+        key={recommendation.id}
+        className={styles["compactCard"]}
+        role="button"
+        tabIndex={0}
+        onClick={() => setSelectedRecommendationId(recommendation.id)}
+        onKeyDown={e => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setSelectedRecommendationId(recommendation.id);
+          }
+        }}
+      >
+        <div className={styles["compactTop"]}>
+          <div className={styles["compactIcon"]}><Sparkles size={18} /></div>
+          <div className={styles["compactTitle"]}>
+            <h2>{recommendation.title || "Подборка книг"}</h2>
+            <span>{recommendation.topic}</span>
+          </div>
+        </div>
+        <p className={styles["compactText"]}>{previewText}</p>
+        <div className={styles["compactStats"]}>
+          <span>{approvedCount} книг</span>
+          <span>{recommendation.studyPlan ? "план готов" : "без плана"}</span>
+          {rejectedCount > 0 && <span>{rejectedCount} отклонено</span>}
+        </div>
+        {selectedBooks.length > 0 && (
+          <div className={styles["compactBooks"]}>
+            {selectedBooks.slice(0, 3).map(({ book }) => <span key={`${recommendation.id}-preview-${book.id}`}>{book.filename}</span>)}
+          </div>
+        )}
+        <div className={styles["compactFooter"]}>
+          <small>обновлено {formatDate(recommendation.updatedAt)}</small>
+          <div className={styles["cardActions"]} onClick={e => e.stopPropagation()}>
+            <button className={styles["iconBtn"]} onClick={() => openPicker(recommendation)} title="Добавить книгу из диска" aria-label="Добавить книгу из диска">
+              <FilePlus2 size={16} />
+            </button>
+            <button className={styles["iconBtn"]} onClick={() => generateRecommendation(recommendation)} disabled={generatingId !== null} title="Обновить подборку" aria-label="Обновить подборку">
+              <RefreshCw size={16} className={generatingId === recommendation.id ? styles["spin"] : ""} />
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  const renderRecommendationDetail = (recommendation: SavedBookRecommendation) => {
+    const selectedBooks = recommendation.books
+      .map(item => ({ entry: item, book: booksById.get(item.bookId) }))
+      .filter((item): item is { entry: SavedRecommendedBook; book: BookItem } => Boolean(item.book));
+    const approvedCount = recommendation.books.filter(item => item.aiStatus !== "rejected").length;
+
+    return (
+      <article className={styles["detailPage"]}>
+        <div className={styles["detailToolbar"]}>
+          <button className={styles["backButton"]} onClick={() => setSelectedRecommendationId(null)}>
+            <ArrowLeft size={17} /> К подборкам
+          </button>
+          <div className={styles["cardActions"]}>
+            <button className={styles["iconBtn"]} onClick={() => openPicker(recommendation)} title="Добавить книгу из диска" aria-label="Добавить книгу из диска">
+              <FilePlus2 size={16} />
+            </button>
+            <button className={styles["iconBtn"]} onClick={() => generateRecommendation(recommendation)} disabled={generatingId !== null} title="Обновить подборку" aria-label="Обновить подборку">
+              <RefreshCw size={16} className={generatingId === recommendation.id ? styles["spin"] : ""} />
+            </button>
+          </div>
+        </div>
+
+        <div className={styles["detailHero"]}>
+          <div>
+            <h1>{recommendation.title || "Подборка книг"}</h1>
+            <div className={styles["meta"]}>
+              {recommendation.topic} · обновлено {formatDate(recommendation.updatedAt)} · AI просмотрел книг: {recommendation.sourceBookCount}
+            </div>
+          </div>
+          <div className={styles["detailCounters"]}>
+            <span>{approvedCount} книг</span>
+            <span>{recommendation.studyPlan ? "план готов" : "план не создан"}</span>
+          </div>
+        </div>
+
+        <div className={styles["summaryGrid"]}>
+          <div className={styles["summaryBlock"]}>
+            <span>Короткий ответ</span>
+            <p>{recommendation.answer || recommendation.pitch || "AI пока не добавил развёрнутый ответ. Обновите подборку."}</p>
+          </div>
+          <div className={styles["summaryBlock"]}>
+            <span>Почему это must-have</span>
+            <p>{recommendation.mustHaveRationale || "Подборка построена по совпадению темы, метаданных, тегов и описаний книг."}</p>
+          </div>
+        </div>
+
+        {recommendation.learningPath.length > 0 && (
+          <section className={styles["section"]}>
+            <h3>Маршрут изучения</h3>
+            <ol className={styles["orderedList"]}>
+              {recommendation.learningPath.map((step, index) => <li key={`${recommendation.id}-path-${index}`}>{step}</li>)}
+            </ol>
+          </section>
+        )}
+
+        {selectedBooks.length > 0 && (
+          <section className={styles["section"]}>
+            <div className={styles["sectionHeader"]}>
+              <h3>Обязательные книги</h3>
+              <span>{approvedCount} в списке</span>
+            </div>
+            <div className={styles["books"]}>
+              {selectedBooks.map(({ entry, book }) => (
+                <button key={`${recommendation.id}-${book.id}`} type="button" className={`${styles["book"]} ${entry.aiStatus === "rejected" ? styles["bookRejected"] : ""}`} onClick={() => setReaderContext(book)}>
+                  <div className={styles["bookTop"]}>
+                    <span className={styles["bookPriority"]}>{entry.priority}</span>
+                    <div>
+                      <strong>{book.filename}</strong>
+                      {(book.author || book.year || book.path) && <small>{[book.author, book.year, book.path].filter(Boolean).join(" · ")}</small>}
+                    </div>
+                  </div>
+                  {entry.section && <div className={styles["badge"]}>{entry.section}</div>}
+                  {entry.why && <p><b>Почему выбрана:</b> {entry.why}</p>}
+                  {entry.useFor && <p><b>Как использовать:</b> {entry.useFor}</p>}
+                  {entry.checkYourself && <p><b>Проверка:</b> {entry.checkYourself}</p>}
+                  {entry.keyQuestions.length > 0 && (
+                    <ul>
+                      {entry.keyQuestions.map((question, index) => <li key={`${book.id}-q-${index}`}>{question}</li>)}
+                    </ul>
+                  )}
+                  {entry.aiStatus && (
+                    <div className={`${styles["aiVerdict"]} ${entry.aiStatus === "approved" ? styles["approved"] : entry.aiStatus === "rejected" ? styles["rejected"] : ""}`}>
+                      {entry.aiStatus === "approved" ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+                      <span>{entry.aiReason || (entry.aiStatus === "pending" ? "AI анализирует книгу" : "AI проверил книгу")}</span>
+                    </div>
+                  )}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {(recommendation.practiceTasks.length > 0 || recommendation.selfCheck.length > 0) && (
+          <section className={styles["twoColumn"]}>
+            {recommendation.practiceTasks.length > 0 && (
+              <div>
+                <h3>Практика</h3>
+                <ul>{recommendation.practiceTasks.map((task, index) => <li key={`${recommendation.id}-task-${index}`}>{task}</li>)}</ul>
+              </div>
+            )}
+            {recommendation.selfCheck.length > 0 && (
+              <div>
+                <h3>Самопроверка</h3>
+                <ul>{recommendation.selfCheck.map((check, index) => <li key={`${recommendation.id}-check-${index}`}>{check}</li>)}</ul>
+              </div>
+            )}
+          </section>
+        )}
+
+        <div className={styles["studyPlanPanel"]}>
+          <div>
+            <h3>{recommendation.studyPlan?.title || "План изучения"}</h3>
+            <p>{recommendation.studyPlan?.duration || "Составьте план по найденным книгам: порядок, упражнения и критерии проверки."}</p>
+          </div>
+          <button onClick={() => generateStudyPlan(recommendation)} disabled={planningId !== null}>
+            <ListChecks size={16} /> {planningId === recommendation.id ? "Составляю..." : recommendation.studyPlan ? "Пересобрать план" : "Составить план"}
+          </button>
+        </div>
+
+        {recommendation.studyPlan && (
+          <section className={styles["section"]}>
+            <div className={styles["planPhases"]}>
+              {recommendation.studyPlan.phases.map((phase, index) => (
+                <div key={`${recommendation.id}-phase-${index}`} className={styles["phase"]}>
+                  <h4>{phase.title}</h4>
+                  {phase.duration && <span>{phase.duration}</span>}
+                  {phase.goal && <p>{phase.goal}</p>}
+                  {phase.bookIds.length > 0 && <small>{phase.bookIds.map(id => booksById.get(id)?.filename).filter(Boolean).join(" · ")}</small>}
+                  {phase.tasks.length > 0 && <ul>{phase.tasks.map((task, taskIndex) => <li key={`${index}-task-${taskIndex}`}>{task}</li>)}</ul>}
+                  {phase.selfCheck.length > 0 && <ul>{phase.selfCheck.map((check, checkIndex) => <li key={`${index}-self-${checkIndex}`}>{check}</li>)}</ul>}
+                </div>
+              ))}
+            </div>
+            {(recommendation.studyPlan.rules.length > 0 || recommendation.studyPlan.checkpoints.length > 0) && (
+              <div className={styles["twoColumn"]}>
+                <div><h3>Правила работы</h3><ul>{recommendation.studyPlan.rules.map((rule, index) => <li key={`rule-${index}`}>{rule}</li>)}</ul></div>
+                <div><h3>Контрольные точки</h3><ul>{recommendation.studyPlan.checkpoints.map((checkpoint, index) => <li key={`checkpoint-${index}`}>{checkpoint}</li>)}</ul></div>
+              </div>
+            )}
+          </section>
+        )}
+      </article>
+    );
+  };
+
   return (
     <div className={styles["container"]}>
       {mobileMenuOpen && <div className={styles["overlay"]} onClick={() => setMobileMenuOpen(false)} />}
@@ -322,23 +529,27 @@ export default function BookAnalyticsPage() {
         </header>
 
         <div className={styles["content"]}>
-          <section className={styles["compose"]}>
-            <div>
-              <h2>Новая must-have подборка</h2>
-              <p>AI смотрит индексированную библиотеку, выбирает обязательные книги и объясняет порядок изучения.</p>
-            </div>
-            <div className={styles["controls"]}>
-              <input value={topic} onChange={e => setTopic(e.target.value)} onKeyDown={e => { if (e.key === "Enter") generateRecommendation(); }} placeholder="Например: системный дизайн, переговоры, маркетинг B2B" />
-              <button onClick={() => generateRecommendation()} disabled={generatingId !== null}>
-                <Sparkles size={16} /> {generatingId === "new" ? "Анализ..." : "Сделать подборку"}
-              </button>
-            </div>
-          </section>
+          {!selectedRecommendation && (
+            <section className={styles["compose"]}>
+              <div>
+                <h2>Новая must-have подборка</h2>
+                <p>AI смотрит индексированную библиотеку, выбирает обязательные книги и объясняет порядок изучения.</p>
+              </div>
+              <div className={styles["controls"]}>
+                <input value={topic} onChange={e => setTopic(e.target.value)} onKeyDown={e => { if (e.key === "Enter") generateRecommendation(); }} placeholder="Например: системный дизайн, переговоры, маркетинг B2B" />
+                <button onClick={() => generateRecommendation()} disabled={generatingId !== null}>
+                  <Sparkles size={16} /> {generatingId === "new" ? "Анализ..." : "Сделать подборку"}
+                </button>
+              </div>
+            </section>
+          )}
 
           {error && <div className={styles["error"]}>{error}</div>}
 
           {loading ? (
             <div className={styles["empty"]}>Загрузка...</div>
+          ) : selectedRecommendation ? (
+            renderRecommendationDetail(selectedRecommendation)
           ) : recommendations.length === 0 ? (
             <div className={styles["empty"]}>
               <Sparkles size={48} opacity={0.3} />
@@ -346,140 +557,8 @@ export default function BookAnalyticsPage() {
               <Link href="/books" className={styles["backLink"]}><BookOpen size={16} /> Открыть библиотеку</Link>
             </div>
           ) : (
-            <div className={styles["grid"]}>
-              {recommendations.map(recommendation => {
-                const selectedBooks = recommendation.books
-                  .map(item => ({ entry: item, book: booksById.get(item.bookId) }))
-                  .filter((item): item is { entry: SavedRecommendedBook; book: BookItem } => Boolean(item.book));
-                const approvedCount = recommendation.books.filter(item => item.aiStatus !== "rejected").length;
-                return (
-                  <article key={recommendation.id} className={styles["card"]}>
-                    <div className={styles["cardHeader"]}>
-                      <div>
-                        <h2>{recommendation.title || "Подборка книг"}</h2>
-                        <div className={styles["meta"]}>
-                          {recommendation.topic} · обновлено {formatDate(recommendation.updatedAt)} · AI просмотрел книг: {recommendation.sourceBookCount}
-                        </div>
-                      </div>
-                      <div className={styles["cardActions"]}>
-                        <button className={styles["iconBtn"]} onClick={() => openPicker(recommendation)} title="Добавить книгу из диска" aria-label="Добавить книгу из диска">
-                          <FilePlus2 size={16} />
-                        </button>
-                        <button className={styles["iconBtn"]} onClick={() => generateRecommendation(recommendation)} disabled={generatingId !== null} title="Обновить подборку" aria-label="Обновить подборку">
-                          <RefreshCw size={16} className={generatingId === recommendation.id ? styles["spin"] : ""} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className={styles["summaryGrid"]}>
-                      <div className={styles["summaryBlock"]}>
-                        <span>Короткий ответ</span>
-                        <p>{recommendation.answer || recommendation.pitch || "AI пока не добавил развёрнутый ответ. Обновите подборку."}</p>
-                      </div>
-                      <div className={styles["summaryBlock"]}>
-                        <span>Почему это must-have</span>
-                        <p>{recommendation.mustHaveRationale || "Подборка построена по совпадению темы, метаданных, тегов и описаний книг."}</p>
-                      </div>
-                    </div>
-
-                    {recommendation.learningPath.length > 0 && (
-                      <section className={styles["section"]}>
-                        <h3>Маршрут изучения</h3>
-                        <ol className={styles["orderedList"]}>
-                          {recommendation.learningPath.map((step, index) => <li key={`${recommendation.id}-path-${index}`}>{step}</li>)}
-                        </ol>
-                      </section>
-                    )}
-
-                    {selectedBooks.length > 0 && (
-                      <section className={styles["section"]}>
-                        <div className={styles["sectionHeader"]}>
-                          <h3>Обязательные книги</h3>
-                          <span>{approvedCount} в списке</span>
-                        </div>
-                        <div className={styles["books"]}>
-                          {selectedBooks.map(({ entry, book }) => (
-                            <button key={`${recommendation.id}-${book.id}`} type="button" className={`${styles["book"]} ${entry.aiStatus === "rejected" ? styles["bookRejected"] : ""}`} onClick={() => setReaderContext(book)}>
-                              <div className={styles["bookTop"]}>
-                                <span className={styles["bookPriority"]}>{entry.priority}</span>
-                                <div>
-                                  <strong>{book.filename}</strong>
-                                  {(book.author || book.year || book.path) && <small>{[book.author, book.year, book.path].filter(Boolean).join(" · ")}</small>}
-                                </div>
-                              </div>
-                              {entry.section && <div className={styles["badge"]}>{entry.section}</div>}
-                              {entry.why && <p><b>Почему выбрана:</b> {entry.why}</p>}
-                              {entry.useFor && <p><b>Как использовать:</b> {entry.useFor}</p>}
-                              {entry.checkYourself && <p><b>Проверка:</b> {entry.checkYourself}</p>}
-                              {entry.keyQuestions.length > 0 && (
-                                <ul>
-                                  {entry.keyQuestions.map((question, index) => <li key={`${book.id}-q-${index}`}>{question}</li>)}
-                                </ul>
-                              )}
-                              {entry.aiStatus && (
-                                <div className={`${styles["aiVerdict"]} ${entry.aiStatus === "approved" ? styles["approved"] : entry.aiStatus === "rejected" ? styles["rejected"] : ""}`}>
-                                  {entry.aiStatus === "approved" ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
-                                  <span>{entry.aiReason || (entry.aiStatus === "pending" ? "AI анализирует книгу" : "AI проверил книгу")}</span>
-                                </div>
-                              )}
-                            </button>
-                          ))}
-                        </div>
-                      </section>
-                    )}
-
-                    {(recommendation.practiceTasks.length > 0 || recommendation.selfCheck.length > 0) && (
-                      <section className={styles["twoColumn"]}>
-                        {recommendation.practiceTasks.length > 0 && (
-                          <div>
-                            <h3>Практика</h3>
-                            <ul>{recommendation.practiceTasks.map((task, index) => <li key={`${recommendation.id}-task-${index}`}>{task}</li>)}</ul>
-                          </div>
-                        )}
-                        {recommendation.selfCheck.length > 0 && (
-                          <div>
-                            <h3>Самопроверка</h3>
-                            <ul>{recommendation.selfCheck.map((check, index) => <li key={`${recommendation.id}-check-${index}`}>{check}</li>)}</ul>
-                          </div>
-                        )}
-                      </section>
-                    )}
-
-                    <div className={styles["studyPlanPanel"]}>
-                      <div>
-                        <h3>{recommendation.studyPlan?.title || "План изучения"}</h3>
-                        <p>{recommendation.studyPlan?.duration || "Составьте план по найденным книгам: порядок, упражнения и критерии проверки."}</p>
-                      </div>
-                      <button onClick={() => generateStudyPlan(recommendation)} disabled={planningId !== null}>
-                        <ListChecks size={16} /> {planningId === recommendation.id ? "Составляю..." : recommendation.studyPlan ? "Пересобрать план" : "Составить план"}
-                      </button>
-                    </div>
-
-                    {recommendation.studyPlan && (
-                      <section className={styles["section"]}>
-                        <div className={styles["planPhases"]}>
-                          {recommendation.studyPlan.phases.map((phase, index) => (
-                            <div key={`${recommendation.id}-phase-${index}`} className={styles["phase"]}>
-                              <h4>{phase.title}</h4>
-                              {phase.duration && <span>{phase.duration}</span>}
-                              {phase.goal && <p>{phase.goal}</p>}
-                              {phase.bookIds.length > 0 && <small>{phase.bookIds.map(id => booksById.get(id)?.filename).filter(Boolean).join(" · ")}</small>}
-                              {phase.tasks.length > 0 && <ul>{phase.tasks.map((task, taskIndex) => <li key={`${index}-task-${taskIndex}`}>{task}</li>)}</ul>}
-                              {phase.selfCheck.length > 0 && <ul>{phase.selfCheck.map((check, checkIndex) => <li key={`${index}-self-${checkIndex}`}>{check}</li>)}</ul>}
-                            </div>
-                          ))}
-                        </div>
-                        {(recommendation.studyPlan.rules.length > 0 || recommendation.studyPlan.checkpoints.length > 0) && (
-                          <div className={styles["twoColumn"]}>
-                            <div><h3>Правила работы</h3><ul>{recommendation.studyPlan.rules.map((rule, index) => <li key={`rule-${index}`}>{rule}</li>)}</ul></div>
-                            <div><h3>Контрольные точки</h3><ul>{recommendation.studyPlan.checkpoints.map((checkpoint, index) => <li key={`checkpoint-${index}`}>{checkpoint}</li>)}</ul></div>
-                          </div>
-                        )}
-                      </section>
-                    )}
-                  </article>
-                );
-              })}
+            <div className={styles["compactGrid"]}>
+              {recommendations.map(renderCompactCard)}
             </div>
           )}
         </div>
