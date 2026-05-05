@@ -546,6 +546,7 @@ export interface BookSearchStats {
   pendingJobs: number;
   runningJobs: number;
   failedJobs: number;
+  pendingByType: Record<string, number>;
   averageSearchLatencyMs: number | null;
   p95SearchLatencyMs: number | null;
   searchLatencySamples: number;
@@ -614,6 +615,14 @@ export function getBookSearchStats(groupId?: string, activeEmbeddingModel = '', 
       SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failedJobs
     FROM book_index_jobs
   `).get() as { pendingJobs: number | null; runningJobs: number | null; failedJobs: number | null };
+  const pendingByTypeRows = database.prepare(`
+    SELECT type, COUNT(*) as cnt
+    FROM book_index_jobs
+    WHERE status IN ('pending', 'running')
+    GROUP BY type
+  `).all() as Array<{ type: string; cnt: number }>;
+  const pendingByType: Record<string, number> = {};
+  for (const row of pendingByTypeRows) pendingByType[row.type] = row.cnt;
   const latency = getBookSearchLatencyStats(groupId);
   const dbSizeBytes = fs.existsSync(DB_FILE) ? fs.statSync(DB_FILE).size : 0;
   return {
@@ -628,6 +637,7 @@ export function getBookSearchStats(groupId?: string, activeEmbeddingModel = '', 
     pendingJobs: Number(jobRow.pendingJobs) || 0,
     runningJobs: Number(jobRow.runningJobs) || 0,
     failedJobs: Number(jobRow.failedJobs) || 0,
+    pendingByType,
     averageSearchLatencyMs: latency.averageSearchLatencyMs,
     p95SearchLatencyMs: latency.p95SearchLatencyMs,
     searchLatencySamples: latency.searchLatencySamples,

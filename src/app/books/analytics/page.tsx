@@ -110,6 +110,7 @@ interface SearchIndexStats {
   pendingJobs: number;
   runningJobs: number;
   failedJobs: number;
+  pendingByType: Record<string, number>;
   averageSearchLatencyMs: number | null;
   p95SearchLatencyMs: number | null;
   searchLatencySamples: number;
@@ -756,20 +757,27 @@ export default function BookAnalyticsPage() {
             {workerStatus?.lastTickAt ? `тик ${formatDate(workerStatus.lastTickAt)}` : "тик ещё не выполнялся"}
             {workerStatus ? ` · ok ${workerStatus.lastCompleted} · fail ${workerStatus.lastFailed}` : ""}
           </span>
+          {indexStats && Object.keys(indexStats.pendingByType ?? {}).length > 0 && (
+            <span>
+              {Object.entries(indexStats.pendingByType).map(([type, count]) => (
+                <em key={type}>{type}: {count}</em>
+              ))}
+            </span>
+          )}
           {workerStatus?.lastError && <em>{workerStatus.lastError}</em>}
         </div>
         <div className={styles["workerActions"]}>
-          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-embeddings", "&limit=100000")} disabled={indexBusy}>
-            <Database size={16} /> Embeddings
+          <button className={`${styles["indexButton"]} ${(indexStats?.pendingByType?.["embedding"] ?? 0) > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => runIndexAction("enqueue-embeddings", "&limit=100000")} disabled={indexBusy}>
+            <Database size={16} /> Embeddings{(indexStats?.pendingByType?.["embedding"] ?? 0) > 0 ? ` (${indexStats!.pendingByType["embedding"]})` : ""}
           </button>
-          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-extract-text", "&limit=100000")} disabled={indexBusy}>
-            <FileText size={16} /> Extract
+          <button className={`${styles["indexButton"]} ${(indexStats?.pendingByType?.["extract-text"] ?? 0) > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => runIndexAction("enqueue-extract-text", "&limit=100000")} disabled={indexBusy}>
+            <FileText size={16} /> Extract{(indexStats?.pendingByType?.["extract-text"] ?? 0) > 0 ? ` (${indexStats!.pendingByType["extract-text"]})` : ""}
           </button>
-          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-metadata", "&limit=100000")} disabled={indexBusy}>
-            <FilePlus2 size={16} /> Metadata
+          <button className={`${styles["indexButton"]} ${(indexStats?.pendingByType?.["extract-metadata"] ?? 0) > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => runIndexAction("enqueue-metadata", "&limit=100000")} disabled={indexBusy}>
+            <FilePlus2 size={16} /> Metadata{(indexStats?.pendingByType?.["extract-metadata"] ?? 0) > 0 ? ` (${indexStats!.pendingByType["extract-metadata"]})` : ""}
           </button>
-          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-ai-metadata", "&limit=100000")} disabled={indexBusy} title="DeepSeek генерирует description/tags">
-            <Sparkles size={16} /> AI metadata
+          <button className={`${styles["indexButton"]} ${(indexStats?.pendingByType?.["ai-metadata"] ?? 0) > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => runIndexAction("enqueue-ai-metadata", "&limit=100000")} disabled={indexBusy} title="DeepSeek генерирует description/tags">
+            <Sparkles size={16} /> AI metadata{(indexStats?.pendingByType?.["ai-metadata"] ?? 0) > 0 ? ` (${indexStats!.pendingByType["ai-metadata"]})` : ""}
           </button>
           <button className={styles["indexButton"]} onClick={() => runIndexAction("rebuild-editions")} disabled={indexBusy} title="Пересобрать edition groups">
             <BookOpen size={16} /> Editions
