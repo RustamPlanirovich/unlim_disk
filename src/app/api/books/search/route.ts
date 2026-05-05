@@ -93,5 +93,7 @@ function parseFilters(url: URL): BookSearchFilters {
   if (yearTo !== undefined) filters.yearTo = yearTo;
   if (url.searchParams.get('onlyWithDescription') === '1') filters.onlyWithDescription = true;
   if (url.searchParams.get('onlyWithEmbeddings') === '1') filters.onlyWithEmbeddings = true;
+  if (url.searchParams.get('excludeRead') === '1') filters.excludeRead = true;
+  if (url.searchParams.get('collapseEditions') === '1') filters.collapseEditions = true;
   return filters;
 }

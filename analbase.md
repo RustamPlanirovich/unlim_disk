@@ -38,6 +38,8 @@
 - [x] Улучшен semantic retrieval: query embedding cache, bounded topK/min-heap, отсечение нулевых cosine scores.
 - [x] Добавлен локальный export policy для `book-search.db`: snapshot через SQLite backup API в `data/backups`, UI/API action `export-db`.
 - [x] Улучшен extracted text для PDF/DJVU: PDF text layer через `pdfjs-dist`, DjVu `TXTa/TXTz` text layer, увеличенный sample для структурированных форматов.
+- [x] Добавлен batch embedding API (OpenAI-compatible) и параллельная обработка extract-text jobs (`BOOK_EXTRACT_TEXT_CONCURRENCY`, `BOOK_EMBEDDINGS_BATCH_SIZE`, `BOOK_INDEX_WORKER_BATCH`).
+- [x] UI на `/books/analytics`: кнопки Embeddings/Extract ставят до 100000 jobs, автоматически стартуют worker, страница обновляет stats каждые 3 сек пока есть очередь.
 - [x] Добавлено время последнего rebuild в stats/UI диагностики.
 - [x] `data/book-search.db` и SQLite WAL/SHM runtime-файлы добавлены в `.gitignore`.
 - [x] `npx tsc --noEmit` проходит.
@@ -45,8 +47,8 @@
 
 ### Частично реализовано
 
-- [~] Semantic search: storage, provider, очередь и cosine search есть; массовая генерация реальных embeddings ещё не прогонялась.
-- [~] Extracted text: каркас и jobs есть; тяжелая обработка книг из Telegram не запускалась массово.
+- [x] Semantic search: storage, provider, очередь и cosine search есть; добавлен batch-режим (OpenAI text-embedding-3-small, `BOOK_EMBEDDINGS_BATCH_SIZE=64`), worker batch расширен до 128. Запуск массового прогона — кнопка Embeddings на `/books/analytics` (ставит до 100000 jobs, автостарт worker, live stats каждые 3 сек).
+- [x] Extracted text: каркас и jobs есть; параллельная обработка (`BOOK_EXTRACT_TEXT_CONCURRENCY=4`), запуск из UI кнопкой Extract на `/books/analytics` (до 100000 jobs, автостарт worker, live прогресс).
 - [x] Фоновый worker: есть singleton worker с lease, API управления, UI-кнопки и production/autoconfig автозапуск.
 - [x] Диагностика: есть stats, DB size, queue counts, average/p95 latency, worker status, test search, quality eval и время последнего rebuild.
 
@@ -974,15 +976,15 @@ findRecommendationCandidates(topic, {
 
 ## Дальнейшее развитие
 
-- Автоизвлечение metadata из EPUB/PDF.
-- Автогенерация тегов и описаний.
-- LLM-query parser.
-- Reranker.
-- Дедупликация похожих книг и разных изданий.
-- Персональные веса пользователя.
-- Учет прочитанных книг.
-- Оценки качества подборок.
-- Экспорт/backup `book-search.db`.
+- [x] Автоизвлечение metadata из EPUB/PDF/FB2 (job-type `extract-metadata`, парсит OPF, PDF Info dict, FB2 `<title-info>`; заполняет только пустые поля).
+- [x] Автогенерация тегов и описаний через DeepSeek (job-type `ai-metadata`, требует `DEEPSEEK_API_KEY`).
+- [x] LLM-query parser: rule-based (`author:`, `year:1990-2000`, `lang:ru`, `"phrase"`) всегда, опциональное расширение через DeepSeek для длинных запросов.
+- [x] Reranker: LLM rerank top-50 через DeepSeek с blend `final = combinedScore * 0.6 + llmScore * 0.4`.
+- [x] Дедупликация похожих книг и разных изданий: bounded Levenshtein на normalized title + author, таблицы `book_edition_groups`/`book_edition_members`, `collapseEditions` фильтр в поиске.
+- [x] Персональные веса пользователя: keyword/semantic/metadata/exact/content слайдеры на странице analytics, хранятся в `book_search_meta`.
+- [x] Учёт прочитанных книг + рейтинги: таблица `book_user_state` (status, rating, notes), API `/api/books/user-state`, фильтр `excludeRead`.
+- [x] Оценки качества подборок (таблица `book_recommendation_ratings`, API `/api/books/recommendation-ratings`, UI verdict + score + notes на детальной странице подборки, агрегаты на списке).
+- [x] Экспорт/backup `book-search.db` (см. `Реализовано`).
 
 ## Рекомендуемый порядок реализации
 

@@ -1,8 +1,9 @@
 import { getDb } from '@/lib/diskIndex/db';
-import { buildEmbeddingContent, contentHash, createEmbeddingProvider, getEmbeddingProviderConfig, isEmbeddingProviderEnabled } from './embeddingProvider';
+import { buildEmbeddingContent, contentHash, createEmbeddingProvider, getEmbeddingProviderConfig, isEmbeddingProviderEnabled, type EmbeddingRequest } from './embeddingProvider';
 import { MAX_STRUCTURED_SAMPLE_BYTES, downloadBookSample, extractBookSampleText, getBookExtension } from './textExtractor';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES } from './types';
 import {
+  applyPartialBookMetadata,
   getBookSearchDb,
   markBookSearchItemsDeleted,
   markMissingBooksDeleted,
@@ -12,6 +13,8 @@ import {
   upsertBookEmbedding,
   updateBookExtractedText,
 } from './searchDb';
+import { extractFileMetadata } from './metadataExtractor';
+import { enrichBookMetadata, isAiMetadataProviderEnabled } from './aiMetadataProvider';
 
 interface DiskBookRow {
   id: number;
@@ -177,6 +180,76 @@ export function enqueueMissingExtractTextJobs(groupId: string, limit = 200): num
   return queued;
 }
 
+export function enqueueMissingMetadataJobs(groupId: string, limit = 500): number {
+  const database = getBookSearchDb();
+  const rows = database.prepare(`
+    SELECT id
+    FROM books
+    WHERE group_id = ?
+      AND deleted_at IS NULL
+      AND (
+        author IS NULL OR author = ''
+        OR description IS NULL OR description = ''
+        OR year IS NULL OR year = ''
+      )
+    ORDER BY metadata_score ASC, updated_at DESC
+    LIMIT ?
+  `).all(groupId, limit) as Array<{ id: number }>;
+  const now = Date.now();
+  const insert = database.prepare(`
+    INSERT INTO book_index_jobs (book_id, type, status, attempts, priority, created_at, updated_at, run_after)
+    SELECT ?, 'extract-metadata', 'pending', 0, 150, ?, ?, 0
+    WHERE NOT EXISTS (
+      SELECT 1 FROM book_index_jobs
+      WHERE book_id = ?
+        AND type = 'extract-metadata'
+        AND status IN ('pending', 'running')
+    )
+  `);
+  let queued = 0;
+  database.transaction((bookIds: number[]) => {
+    for (const bookId of bookIds) queued += insert.run(bookId, now, now, bookId).changes;
+  })(rows.map(row => row.id));
+  return queued;
+}
+
+export function enqueueAiMetadataJobs(groupId: string, limit = 500): number {
+  const database = getBookSearchDb();
+  const rows = database.prepare(`
+    SELECT b.id
+    FROM books b
+    LEFT JOIN book_extracted_text et ON et.book_id = b.id
+    WHERE b.group_id = ?
+      AND b.deleted_at IS NULL
+      AND (
+        (b.description IS NULL OR b.description = '')
+        OR (b.tags_json IS NULL OR b.tags_json = '' OR b.tags_json = '[]')
+      )
+      AND (
+        (b.title IS NOT NULL AND b.title != '')
+        OR (et.first_pages IS NOT NULL AND et.first_pages != '')
+      )
+    ORDER BY b.metadata_score ASC, b.updated_at DESC
+    LIMIT ?
+  `).all(groupId, limit) as Array<{ id: number }>;
+  const now = Date.now();
+  const insert = database.prepare(`
+    INSERT INTO book_index_jobs (book_id, type, status, attempts, priority, created_at, updated_at, run_after)
+    SELECT ?, 'ai-metadata', 'pending', 0, 200, ?, ?, 0
+    WHERE NOT EXISTS (
+      SELECT 1 FROM book_index_jobs
+      WHERE book_id = ?
+        AND type = 'ai-metadata'
+        AND status IN ('pending', 'running')
+    )
+  `);
+  let queued = 0;
+  database.transaction((bookIds: number[]) => {
+    for (const bookId of bookIds) queued += insert.run(bookId, now, now, bookId).changes;
+  })(rows.map(row => row.id));
+  return queued;
+}
+
 export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResult> {
   const database = getBookSearchDb();
   const now = Date.now();
@@ -195,46 +268,236 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
   let failed = 0;
   let disabled = false;
 
+  const embeddingJobs: typeof jobs = [];
+  const otherJobs: typeof jobs = [];
   for (const job of jobs) {
-    if (job.type === 'embedding' && !embeddingEnabled) {
-      disabled = true;
-      database.prepare(`
-        UPDATE book_index_jobs
-        SET error = 'Embedding provider disabled', updated_at = ?, run_after = ?
-        WHERE id = ?
-      `).run(Date.now(), Date.now() + 60 * 60 * 1000, job.id);
-      continue;
-    }
+    if (job.type === 'embedding') embeddingJobs.push(job);
+    else otherJobs.push(job);
+  }
 
+  if (embeddingJobs.length > 0 && !embeddingEnabled) {
+    disabled = true;
+    const stmt = database.prepare(`
+      UPDATE book_index_jobs
+      SET error = 'Embedding provider disabled', updated_at = ?, run_after = ?
+      WHERE id = ?
+    `);
+    const updateAt = Date.now();
+    for (const job of embeddingJobs) {
+      stmt.run(updateAt, updateAt + 60 * 60 * 1000, job.id);
+    }
+  } else if (embeddingJobs.length > 0) {
+    const batchSize = Math.max(1, provider.maxBatchSize || 1);
+    for (let offset = 0; offset < embeddingJobs.length; offset += batchSize) {
+      const slice = embeddingJobs.slice(offset, offset + batchSize);
+      const result = await processEmbeddingJobBatch(provider, slice);
+      completed += result.completed;
+      failed += result.failed;
+    }
+  }
+
+  for (const job of otherJobs) {
     database.prepare(`UPDATE book_index_jobs SET status = 'running', updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
+  }
+
+  const extractTextJobs = otherJobs.filter(job => job.type === 'extract-text');
+  const extractMetadataJobs = otherJobs.filter(job => job.type === 'extract-metadata');
+  const aiMetadataJobs = otherJobs.filter(job => job.type === 'ai-metadata');
+  const remainingJobs = otherJobs.filter(job => job.type !== 'extract-text' && job.type !== 'extract-metadata' && job.type !== 'ai-metadata');
+
+  if (extractTextJobs.length > 0) {
+    const concurrency = Math.max(1, Math.min(extractTextJobs.length, parsePositiveInt(process.env['BOOK_EXTRACT_TEXT_CONCURRENCY'], 4)));
+    let cursor = 0;
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= extractTextJobs.length) return;
+        const job = extractTextJobs[index]!;
+        try {
+          await processExtractTextJob(job.book_id);
+          database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
+          completed += 1;
+        } catch (error) {
+          failed += 1;
+          markJobFailed(database, job, error);
+        }
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  if (extractMetadataJobs.length > 0) {
+    const concurrency = Math.max(1, Math.min(extractMetadataJobs.length, parsePositiveInt(process.env['BOOK_EXTRACT_METADATA_CONCURRENCY'], 2)));
+    let cursor = 0;
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= extractMetadataJobs.length) return;
+        const job = extractMetadataJobs[index]!;
+        try {
+          await processExtractMetadataJob(job.book_id);
+          database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
+          completed += 1;
+        } catch (error) {
+          failed += 1;
+          markJobFailed(database, job, error);
+        }
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  if (aiMetadataJobs.length > 0) {
+    if (!isAiMetadataProviderEnabled()) {
+      disabled = true;
+      const stmt = database.prepare(`UPDATE book_index_jobs SET error = 'DEEPSEEK_API_KEY missing', updated_at = ?, run_after = ? WHERE id = ?`);
+      const updateAt = Date.now();
+      for (const job of aiMetadataJobs) stmt.run(updateAt, updateAt + 60 * 60 * 1000, job.id);
+    } else {
+      const concurrency = Math.max(1, Math.min(aiMetadataJobs.length, parsePositiveInt(process.env['BOOK_AI_METADATA_CONCURRENCY'], 2)));
+      let cursor = 0;
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (true) {
+          const index = cursor++;
+          if (index >= aiMetadataJobs.length) return;
+          const job = aiMetadataJobs[index]!;
+          try {
+            await processAiMetadataJob(job.book_id);
+            database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
+            completed += 1;
+          } catch (error) {
+            failed += 1;
+            markJobFailed(database, job, error);
+          }
+        }
+      });
+      await Promise.all(workers);
+    }
+  }
+
+  for (const job of remainingJobs) {
     try {
-      if (job.type === 'embedding') await processEmbeddingJob(provider, job.book_id);
-      else if (job.type === 'extract-text') await processExtractTextJob(job.book_id);
       database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
       completed += 1;
     } catch (error) {
       failed += 1;
-      const attempts = job.attempts + 1;
-      const status = attempts >= 5 ? 'failed' : 'pending';
-      const backoffMs = Math.min(60 * 60 * 1000, 2 ** attempts * 30 * 1000);
-      database.prepare(`
-        UPDATE book_index_jobs
-        SET status = ?, attempts = ?, error = ?, updated_at = ?, run_after = ?
-        WHERE id = ?
-      `).run(status, attempts, error instanceof Error ? error.message.slice(0, 1000) : String(error).slice(0, 1000), Date.now(), Date.now() + backoffMs, job.id);
+      markJobFailed(database, job, error);
     }
   }
 
   return { processed: jobs.length, completed, failed, disabled };
 }
 
-async function processEmbeddingJob(provider: ReturnType<typeof createEmbeddingProvider>, bookId: number): Promise<void> {
+async function processEmbeddingJobBatch(
+  provider: ReturnType<typeof createEmbeddingProvider>,
+  jobs: Array<{ id: number; book_id: number; attempts: number }>,
+): Promise<{ completed: number; failed: number }> {
+  const database = getBookSearchDb();
+  const startedAt = Date.now();
+  const updateRunning = database.prepare(`UPDATE book_index_jobs SET status = 'running', updated_at = ? WHERE id = ?`);
+  database.transaction((items: typeof jobs) => {
+    for (const job of items) updateRunning.run(startedAt, job.id);
+  })(jobs);
+
+  const toEmbed: Array<{ jobId: number; bookId: number; input: EmbeddingRequest; nextHash: string }> = [];
+  const skipDone: number[] = [];
+
+  for (const job of jobs) {
+    const built = buildEmbeddingInput(job.book_id);
+    if (!built) {
+      skipDone.push(job.id);
+      continue;
+    }
+    const nextHash = contentHash(buildEmbeddingContent(built.input));
+    if (built.embeddingHash === nextHash) {
+      skipDone.push(job.id);
+      continue;
+    }
+    toEmbed.push({ jobId: job.id, bookId: job.book_id, input: built.input, nextHash });
+  }
+
+  const markDone = database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`);
+  let completed = 0;
+  let failed = 0;
+
+  if (skipDone.length > 0) {
+    const ts = Date.now();
+    database.transaction((ids: number[]) => {
+      for (const id of ids) markDone.run(ts, id);
+    })(skipDone);
+    completed += skipDone.length;
+  }
+
+  if (toEmbed.length === 0) {
+    return { completed, failed };
+  }
+
+  try {
+    const vectors = await provider.createEmbeddings(toEmbed.map(item => item.input));
+    const ts = Date.now();
+    for (let i = 0; i < toEmbed.length; i++) {
+      const item = toEmbed[i]!;
+      const result = vectors[i];
+      if (!result) {
+        failed += 1;
+        markJobFailed(database, { id: item.jobId, attempts: jobs.find(j => j.id === item.jobId)?.attempts ?? 0 }, new Error('Embedding provider returned no vector'));
+        continue;
+      }
+      upsertBookEmbedding(item.bookId, result.model, result.dimensions, result.vector, result.contentHash);
+      markDone.run(ts, item.jobId);
+      completed += 1;
+    }
+  } catch (error) {
+    for (const item of toEmbed) {
+      failed += 1;
+      const job = jobs.find(j => j.id === item.jobId);
+      markJobFailed(database, { id: item.jobId, attempts: job?.attempts ?? 0 }, error);
+    }
+  }
+
+  return { completed, failed };
+}
+
+function markJobFailed(database: ReturnType<typeof getBookSearchDb>, job: { id: number; attempts: number }, error: unknown): void {
+  const attempts = job.attempts + 1;
+  const status = attempts >= 5 ? 'failed' : 'pending';
+  const backoffMs = Math.min(60 * 60 * 1000, 2 ** attempts * 30 * 1000);
+  database.prepare(`
+    UPDATE book_index_jobs
+    SET status = ?, attempts = ?, error = ?, updated_at = ?, run_after = ?
+    WHERE id = ?
+  `).run(
+    status,
+    attempts,
+    error instanceof Error ? error.message.slice(0, 1000) : String(error).slice(0, 1000),
+    Date.now(),
+    Date.now() + backoffMs,
+    job.id,
+  );
+}
+
+function buildEmbeddingInput(bookId: number): {
+  input: {
+    id: number;
+    title: string;
+    author: string;
+    year: string;
+    category: string;
+    tags: string[];
+    description: string;
+    path: string;
+    extractedText: string;
+  };
+  embeddingHash: string;
+} | null {
   const database = getBookSearchDb();
   const row = database.prepare(`
-    SELECT id, title, author, year, category, tags_json, description, path, '' AS extracted_text, embedding_hash
-    FROM books
-    WHERE id = ?
-      AND deleted_at IS NULL
+    SELECT b.id, b.title, b.author, b.year, b.category, b.tags_json, b.description, b.path,
+           COALESCE(et.first_pages, '') AS extracted_text, b.embedding_hash
+    FROM books b
+    LEFT JOIN book_extracted_text et ON et.book_id = b.id
+    WHERE b.id = ?
+      AND b.deleted_at IS NULL
   `).get(bookId) as {
     id: number;
     title: string | null;
@@ -247,24 +510,21 @@ async function processEmbeddingJob(provider: ReturnType<typeof createEmbeddingPr
     extracted_text: string | null;
     embedding_hash: string | null;
   } | undefined;
-  if (!row) return;
-
-  const input = {
-    id: row.id,
-    title: row.title || '',
-    author: row.author || '',
-    year: row.year || '',
-    category: row.category || '',
-    tags: parseTags(row.tags_json),
-    description: row.description || '',
-    path: row.path || '',
-    extractedText: row.extracted_text || '',
+  if (!row) return null;
+  return {
+    input: {
+      id: row.id,
+      title: row.title || '',
+      author: row.author || '',
+      year: row.year || '',
+      category: row.category || '',
+      tags: parseTags(row.tags_json),
+      description: row.description || '',
+      path: row.path || '',
+      extractedText: (row.extracted_text || '').slice(0, 4000),
+    },
+    embeddingHash: row.embedding_hash || '',
   };
-  const nextHash = contentHash(buildEmbeddingContent(input));
-  if (row.embedding_hash === nextHash) return;
-  const embedding = await provider.createEmbedding(input);
-  if (!embedding) throw new Error('Embedding provider returned no vector');
-  upsertBookEmbedding(row.id, embedding.model, embedding.dimensions, embedding.vector, embedding.contentHash);
 }
 
 async function processExtractTextJob(bookId: number): Promise<void> {
@@ -290,6 +550,57 @@ async function processExtractTextJob(bookId: number): Promise<void> {
   const sample = await downloadBookSample(row.group_id, messageId, maxBytes);
   const firstPages = await extractBookSampleText(sample, extension);
   updateBookExtractedText(row.id, firstPages);
+}
+
+async function processExtractMetadataJob(bookId: number): Promise<void> {
+  const database = getBookSearchDb();
+  const row = database.prepare(`
+    SELECT id, group_id, filename, is_chunked, chunk_ids_json
+    FROM books
+    WHERE id = ?
+      AND deleted_at IS NULL
+  `).get(bookId) as {
+    id: number;
+    group_id: string;
+    filename: string | null;
+    is_chunked: number | null;
+    chunk_ids_json: string | null;
+  } | undefined;
+  if (!row) return;
+  const extension = getBookExtension(row.filename || '');
+  if (extension !== 'epub' && extension !== 'pdf' && extension !== 'fb2') return;
+  const chunkIds = parseNumberArray(row.chunk_ids_json);
+  const messageId = row.is_chunked && chunkIds[0] ? chunkIds[0] : row.id;
+  const sample = await downloadBookSample(row.group_id, messageId, extension === 'pdf' ? MAX_STRUCTURED_SAMPLE_BYTES : undefined);
+  const metadata = await extractFileMetadata(sample, extension);
+  if (Object.keys(metadata).length === 0) return;
+  const result = applyPartialBookMetadata({ bookId: row.id, fields: metadata, fillEmptyOnly: true });
+  if (result.updated) queueBookIndexJobs(row.id, ['embedding']);
+}
+
+async function processAiMetadataJob(bookId: number): Promise<void> {
+  const database = getBookSearchDb();
+  const row = database.prepare(`
+    SELECT b.id, b.title, b.author, b.year, b.description, b.tags_json, b.category, b.path, COALESCE(et.first_pages, '') AS first_pages
+    FROM books b
+    LEFT JOIN book_extracted_text et ON et.book_id = b.id
+    WHERE b.id = ?
+      AND b.deleted_at IS NULL
+  `).get(bookId) as any;
+  if (!row) return;
+  const enrichment = await enrichBookMetadata({
+    title: String(row.title || ''),
+    author: String(row.author || ''),
+    year: String(row.year || ''),
+    description: String(row.description || ''),
+    category: String(row.category || ''),
+    path: String(row.path || ''),
+    extractedText: String(row.first_pages || ''),
+    tags: parseTags(row.tags_json),
+  });
+  if (!enrichment) return;
+  const result = applyPartialBookMetadata({ bookId, fields: enrichment, fillEmptyOnly: true });
+  if (result.updated) queueBookIndexJobs(bookId, ['embedding']);
 }
 
 function isBookRow(row: DiskBookRow): boolean {
@@ -359,6 +670,12 @@ function parseNumberArray(value: unknown): number[] {
     if (Array.isArray(parsed)) return parsed.map(Number).filter(Number.isFinite);
   } catch {}
   return [];
+}
+
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.min(64, Math.floor(parsed));
 }
 
 function calculateMetadataScore(input: {

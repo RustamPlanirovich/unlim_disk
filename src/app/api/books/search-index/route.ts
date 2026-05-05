@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { getActiveGroupId } from '@/lib/groups/storage';
-import { enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, processBookIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
+import { enqueueAiMetadataJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
 import { getBookIndexWorker } from '@/lib/books/indexWorker';
 import { getEmbeddingProviderConfig } from '@/lib/books/embeddingProvider';
-import { cleanupStaleBookEmbeddings, exportBookSearchDbSnapshot, getBookSearchEvalSetSummary, getBookSearchStats, upsertBookSearchEvalQuery } from '@/lib/books/searchDb';
+import { cleanupStaleBookEmbeddings, exportBookSearchDbSnapshot, getBookSearchEvalSetSummary, getDefaultSearchWeights, getExtendedBookSearchStats, getSearchWeights, listEditionGroups, setSearchWeights, upsertBookSearchEvalQuery } from '@/lib/books/searchDb';
+import { rebuildEditionGroups } from '@/lib/books/deduplicator';
 import { runBookSearchEvaluation } from '@/lib/books/searchService';
 import { createLogger } from '@/lib/logger';
 
@@ -20,6 +21,9 @@ export async function GET() {
       embeddings: embeddingConfig,
       worker: getBookIndexWorker().getStatus(),
       evalSet: getBookSearchEvalSetSummary(groupId),
+      weights: getSearchWeights(groupId),
+      defaultWeights: getDefaultSearchWeights(),
+      editionGroups: listEditionGroups(groupId).slice(0, 50),
     });
   } catch (error) {
     logger.error('Search index stats error', { message: error instanceof Error ? error.message : String(error) });
@@ -75,6 +79,57 @@ export async function POST(req: Request) {
         evalSet: getBookSearchEvalSetSummary(groupId),
         durationMs: Date.now() - startedAt,
       });
+    }
+
+    if (action === 'enqueue-metadata') {
+      const queuedMetadataJobs = enqueueMissingMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      return NextResponse.json({
+        success: true,
+        queuedMetadataJobs,
+        stats: getSearchStats(groupId),
+        embeddings: embeddingConfig,
+        evalSet: getBookSearchEvalSetSummary(groupId),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+
+    if (action === 'enqueue-ai-metadata') {
+      const queuedAiMetadataJobs = enqueueAiMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      return NextResponse.json({
+        success: true,
+        queuedAiMetadataJobs,
+        stats: getSearchStats(groupId),
+        embeddings: embeddingConfig,
+        evalSet: getBookSearchEvalSetSummary(groupId),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+
+    if (action === 'rebuild-editions') {
+      const result = rebuildEditionGroups(groupId);
+      return NextResponse.json({
+        success: true,
+        editions: result,
+        stats: getSearchStats(groupId),
+        editionGroups: listEditionGroups(groupId).slice(0, 50),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+
+    if (action === 'set-weights') {
+      const body = await req.json().catch(() => ({})) as Partial<{ keyword: number; semantic: number; metadata: number; exact: number; content: number }>;
+      const weights = setSearchWeights(groupId, body);
+      return NextResponse.json({
+        success: true,
+        weights,
+        defaultWeights: getDefaultSearchWeights(),
+        stats: getSearchStats(groupId),
+      });
+    }
+
+    if (action === 'reset-weights') {
+      const weights = setSearchWeights(groupId, getDefaultSearchWeights());
+      return NextResponse.json({ success: true, weights, defaultWeights: getDefaultSearchWeights() });
     }
 
     if (action === 'cleanup-embeddings') {
@@ -199,13 +254,13 @@ export async function POST(req: Request) {
 
 function getSearchStats(groupId: string) {
   const embeddingConfig = getEmbeddingProviderConfig();
-  return getBookSearchStats(groupId, embeddingConfig.model, embeddingConfig.dimensions);
+  return getExtendedBookSearchStats(groupId, embeddingConfig.model, embeddingConfig.dimensions);
 }
 
 function parseLimit(value: string | null, fallback: number): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(1, Math.min(5000, Math.floor(parsed)));
+  return Math.max(1, Math.min(100000, Math.floor(parsed)));
 }
 
 interface EvalQueryPayload {

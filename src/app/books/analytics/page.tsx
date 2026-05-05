@@ -114,6 +114,49 @@ interface SearchIndexStats {
   p95SearchLatencyMs: number | null;
   searchLatencySamples: number;
   lastRebuildAt: number | null;
+  booksWithoutAuthor?: number;
+  booksWithoutDescription?: number;
+  booksWithoutTags?: number;
+  editionGroupCount?: number;
+  duplicateBookCount?: number;
+  readBookCount?: number;
+  ratedBookCount?: number;
+}
+
+interface SearchWeights {
+  keyword: number;
+  semantic: number;
+  metadata: number;
+  exact: number;
+  content: number;
+}
+
+interface BookUserState {
+  bookId: number;
+  status: "unread" | "reading" | "read" | "skipped";
+  rating: number | null;
+  notes: string;
+  readAt: number | null;
+  updatedAt: number;
+}
+
+interface RecommendationRating {
+  recommendationId: string;
+  groupId: string;
+  topic: string;
+  verdict: "helpful" | "partial" | "not_helpful";
+  score: number | null;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface RecommendationRatingsSummary {
+  totalRatings: number;
+  helpfulCount: number;
+  partialCount: number;
+  notHelpfulCount: number;
+  averageScore: number | null;
 }
 
 interface SearchIndexWorkerStatus {
@@ -235,6 +278,13 @@ export default function BookAnalyticsPage() {
   const [evalSet, setEvalSet] = useState<SearchEvalSetSummary | null>(null);
   const [evalResult, setEvalResult] = useState<SearchEvalRunResult | null>(null);
   const [evalBusy, setEvalBusy] = useState(false);
+  const [weights, setWeights] = useState<SearchWeights | null>(null);
+  const [defaultWeights, setDefaultWeights] = useState<SearchWeights | null>(null);
+  const [excludeRead, setExcludeRead] = useState(false);
+  const [collapseEditions, setCollapseEditions] = useState(false);
+  const [userStatesById, setUserStatesById] = useState<Record<number, BookUserState>>({});
+  const [recommendationRatings, setRecommendationRatings] = useState<Record<string, RecommendationRating>>({});
+  const [recommendationRatingsSummary, setRecommendationRatingsSummary] = useState<RecommendationRatingsSummary | null>(null);
   const [error, setError] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -278,8 +328,26 @@ export default function BookAnalyticsPage() {
       const allBooks = allItems.filter(isBook);
       setDiskItems(allItems);
       setBooks(allBooks);
-      setRecommendations((recommendationData.recommendations || []).map(normalizeRecommendation));
+      const normalized = (recommendationData.recommendations || []).map(normalizeRecommendation) as SavedBookRecommendation[];
+      setRecommendations(normalized);
       refreshIndexStats();
+      const ids = normalized.map(item => item.id);
+      if (ids.length > 0) {
+        try {
+          const res = await fetch(`/api/books/recommendation-ratings?ids=${encodeURIComponent(ids.join(","))}`);
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            if (Array.isArray(data.ratings)) {
+              setRecommendationRatings(prev => {
+                const next = { ...prev };
+                for (const rating of data.ratings as RecommendationRating[]) next[rating.recommendationId] = rating;
+                return next;
+              });
+            }
+            if (data.summary) setRecommendationRatingsSummary(data.summary);
+          }
+        } catch {}
+      }
     } catch {
       setError("Не удалось загрузить аналитику");
     } finally {
@@ -288,6 +356,14 @@ export default function BookAnalyticsPage() {
   }, []);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  useEffect(() => {
+    const hasPending = (indexStats?.pendingJobs ?? 0) > 0 || (indexStats?.runningJobs ?? 0) > 0;
+    const workerActive = workerStatus?.running === true && workerStatus?.paused !== true;
+    if (!hasPending && !workerActive) return;
+    const timer = setInterval(() => { refreshIndexStats(); }, 3000);
+    return () => clearInterval(timer);
+  }, [indexStats?.pendingJobs, indexStats?.runningJobs, workerStatus?.running, workerStatus?.paused]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -315,9 +391,84 @@ export default function BookAnalyticsPage() {
         setIndexStats(data.stats || null);
         setWorkerStatus(data.worker || null);
         setEvalSet(data.evalSet || null);
+        if (data.weights) setWeights(data.weights);
+        if (data.defaultWeights) setDefaultWeights(data.defaultWeights);
       }
     } catch {}
   };
+
+  const updateWeights = async (next: SearchWeights) => {
+    setWeights(next);
+    try {
+      await fetch("/api/books/search-index?action=set-weights", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(next),
+      });
+    } catch {}
+  };
+
+  const resetWeights = async () => {
+    if (!defaultWeights) return;
+    setWeights(defaultWeights);
+    try {
+      await fetch("/api/books/search-index?action=reset-weights", { method: "POST" });
+    } catch {}
+  };
+
+  const updateUserState = async (bookId: number, patch: Partial<Pick<BookUserState, "status" | "rating" | "notes">>) => {
+    try {
+      const res = await fetch("/api/books/user-state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bookId, ...patch }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.state) {
+        setUserStatesById(prev => ({ ...prev, [bookId]: data.state }));
+      }
+    } catch {}
+  };
+
+  const updateRecommendationRating = async (recommendation: SavedBookRecommendation, patch: { verdict?: RecommendationRating["verdict"]; score?: number | null; notes?: string }) => {
+    const existing = recommendationRatings[recommendation.id];
+    const verdict = patch.verdict ?? existing?.verdict ?? "partial";
+    try {
+      const res = await fetch("/api/books/recommendation-ratings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recommendationId: recommendation.id,
+          topic: recommendation.topic,
+          verdict,
+          ...(patch.score !== undefined ? { score: patch.score } : {}),
+          ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (data.rating) setRecommendationRatings(prev => ({ ...prev, [recommendation.id]: data.rating }));
+        if (data.summary) setRecommendationRatingsSummary(data.summary);
+      }
+    } catch {}
+  };
+
+  const loadUserStatesForResults = useCallback(async (results: SearchDiagnosticResult[]) => {
+    if (results.length === 0) return;
+    const ids = results.map(item => item.id).filter(id => !(id in userStatesById));
+    if (ids.length === 0) return;
+    try {
+      const res = await fetch(`/api/books/user-state?ids=${ids.join(",")}`);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(data.states)) {
+        setUserStatesById(prev => {
+          const next = { ...prev };
+          for (const state of data.states as BookUserState[]) next[state.bookId] = state;
+          return next;
+        });
+      }
+    } catch {}
+  }, [userStatesById]);
 
   const runIndexAction = async (action: string, params = "") => {
     if (indexBusy || indexAction) return;
@@ -331,6 +482,16 @@ export default function BookAnalyticsPage() {
       setIndexStats(data.stats || null);
       if (data.evalSet) setEvalSet(data.evalSet);
       if (data.worker) setWorkerStatus(data.worker);
+
+      if (action === "enqueue-extract-text" || action === "enqueue-embeddings") {
+        const queued = (data.queuedExtractTextJobs || 0) + (data.queuedEmbeddingJobs || 0);
+        if (queued > 0 && data.worker?.running !== true) {
+          const startRes = await fetch(`/api/books/search-index?action=start-worker`, { method: "POST" });
+          const startData = await startRes.json().catch(() => ({}));
+          if (startData.worker) setWorkerStatus(startData.worker);
+          if (startData.stats) setIndexStats(startData.stats);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось выполнить действие с индексом");
     } finally {
@@ -386,10 +547,15 @@ export default function BookAnalyticsPage() {
     setDiagnosticLoading(true);
     setError("");
     try {
-      const res = await fetch(`/api/books/search?q=${encodeURIComponent(query)}&limit=5`);
+      const params = new URLSearchParams({ q: query, limit: "10" });
+      if (excludeRead) params.set("excludeRead", "1");
+      if (collapseEditions) params.set("collapseEditions", "1");
+      const res = await fetch(`/api/books/search?${params.toString()}`);
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Не удалось выполнить поиск");
-      setDiagnosticResults(Array.isArray(data.results) ? data.results : []);
+      const results = Array.isArray(data.results) ? data.results : [];
+      setDiagnosticResults(results);
+      loadUserStatesForResults(results);
       if (typeof data.indexedBookCount === "number") {
         setIndexStats(prev => prev ? { ...prev, totalBooks: data.indexedBookCount } : prev);
       }
@@ -528,8 +694,42 @@ export default function BookAnalyticsPage() {
           <span>rebuild {indexStats.lastRebuildAt ? formatDate(indexStats.lastRebuildAt) : "нет данных"}</span>
           {indexStats.activeEmbeddingModel && <span>model {indexStats.activeEmbeddingModel}</span>}
           {indexStats.staleEmbeddingRows > 0 && <span>stale embeddings {indexStats.staleEmbeddingRows}</span>}
+          {indexStats.booksWithoutAuthor !== undefined && indexStats.booksWithoutAuthor > 0 && <span>без автора {indexStats.booksWithoutAuthor}</span>}
+          {indexStats.booksWithoutDescription !== undefined && indexStats.booksWithoutDescription > 0 && <span>без описания {indexStats.booksWithoutDescription}</span>}
+          {indexStats.booksWithoutTags !== undefined && indexStats.booksWithoutTags > 0 && <span>без тегов {indexStats.booksWithoutTags}</span>}
+          {indexStats.editionGroupCount !== undefined && indexStats.editionGroupCount > 0 && <span>edition groups {indexStats.editionGroupCount} (дубли {indexStats.duplicateBookCount ?? 0})</span>}
+          {indexStats.readBookCount !== undefined && indexStats.readBookCount > 0 && <span>прочитано {indexStats.readBookCount}</span>}
+          {indexStats.ratedBookCount !== undefined && indexStats.ratedBookCount > 0 && <span>с рейтингом {indexStats.ratedBookCount}</span>}
           {evalSet && <span>eval {evalSet.evaluatedQueryCount}/{evalSet.queryCount}</span>}
           <span>{formatSize(indexStats.dbSizeBytes)}</span>
+        </div>
+      )}
+
+      {weights && defaultWeights && (
+        <div className={styles["qualityPanel"]}>
+          <div className={styles["qualityStats"]}>
+            <strong>Веса поиска</strong>
+            <span style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
+              {(["keyword", "semantic", "metadata", "exact", "content"] as const).map(key => (
+                <label key={key} style={{ display: "flex", flexDirection: "column", fontSize: "12px", minWidth: "120px" }}>
+                  {key} {weights[key].toFixed(2)}
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.05"
+                    value={weights[key]}
+                    onChange={e => updateWeights({ ...weights, [key]: Number(e.target.value) })}
+                  />
+                </label>
+              ))}
+            </span>
+          </div>
+          <div className={styles["workerActions"]}>
+            <button className={styles["indexButton"]} onClick={resetWeights}>
+              <RefreshCw size={16} /> Сбросить веса
+            </button>
+          </div>
         </div>
       )}
 
@@ -559,11 +759,20 @@ export default function BookAnalyticsPage() {
           {workerStatus?.lastError && <em>{workerStatus.lastError}</em>}
         </div>
         <div className={styles["workerActions"]}>
-          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-embeddings", "&limit=1000")} disabled={indexBusy}>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-embeddings", "&limit=100000")} disabled={indexBusy}>
             <Database size={16} /> Embeddings
           </button>
-          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-extract-text", "&limit=200")} disabled={indexBusy}>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-extract-text", "&limit=100000")} disabled={indexBusy}>
             <FileText size={16} /> Extract
+          </button>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-metadata", "&limit=100000")} disabled={indexBusy}>
+            <FilePlus2 size={16} /> Metadata
+          </button>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-ai-metadata", "&limit=100000")} disabled={indexBusy} title="DeepSeek генерирует description/tags">
+            <Sparkles size={16} /> AI metadata
+          </button>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("rebuild-editions")} disabled={indexBusy} title="Пересобрать edition groups">
+            <BookOpen size={16} /> Editions
           </button>
           <button className={styles["indexButton"]} onClick={() => runIndexAction("cleanup-embeddings")} disabled={indexBusy || !indexStats?.staleEmbeddingRows}>
             <Trash2 size={16} /> Cleanup
@@ -594,17 +803,51 @@ export default function BookAnalyticsPage() {
         <button className={styles["indexButton"]} onClick={runDiagnosticSearch} disabled={diagnosticLoading}>
           <Search size={16} /> {diagnosticLoading ? "Поиск..." : "Найти"}
         </button>
+        <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
+          <input type="checkbox" checked={excludeRead} onChange={e => setExcludeRead(e.target.checked)} />
+          Скрыть прочитанные
+        </label>
+        <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px" }}>
+          <input type="checkbox" checked={collapseEditions} onChange={e => setCollapseEditions(e.target.checked)} />
+          Свернуть издания
+        </label>
       </div>
 
       {diagnosticResults.length > 0 && (
         <div className={styles["diagnosticResults"]}>
-          {diagnosticResults.map(result => (
-            <div key={result.id} className={styles["diagnosticResult"]}>
-              <strong>{result.filename}</strong>
-              <span>{[result.author, result.year, result.path].filter(Boolean).join(" · ")}</span>
-              <small>{result.combinedScore.toFixed(3)} · kw {result.keywordScore.toFixed(3)} · sem {result.semanticScore.toFixed(3)}</small>
-            </div>
-          ))}
+          {diagnosticResults.map(result => {
+            const state = userStatesById[result.id];
+            const status = state?.status ?? "unread";
+            const rating = state?.rating ?? 0;
+            return (
+              <div key={result.id} className={styles["diagnosticResult"]}>
+                <strong>{result.filename}</strong>
+                <span>{[result.author, result.year, result.path].filter(Boolean).join(" · ")}</span>
+                <small>{result.combinedScore.toFixed(3)} · kw {result.keywordScore.toFixed(3)} · sem {result.semanticScore.toFixed(3)}</small>
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap", marginTop: "4px" }}>
+                  <select value={status} onChange={e => updateUserState(result.id, { status: e.target.value as BookUserState["status"] })}>
+                    <option value="unread">не читал</option>
+                    <option value="reading">читаю</option>
+                    <option value="read">прочитано</option>
+                    <option value="skipped">пропустил</option>
+                  </select>
+                  <span style={{ display: "flex", gap: "2px" }}>
+                    {[1, 2, 3, 4, 5].map(value => (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => updateUserState(result.id, { rating: value === rating ? null : value })}
+                        style={{ background: "transparent", border: "none", cursor: "pointer", color: value <= rating ? "#f5a623" : "#666", padding: "0 2px" }}
+                        aria-label={`Рейтинг ${value}`}
+                      >
+                        ★
+                      </button>
+                    ))}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </section>
@@ -656,6 +899,12 @@ export default function BookAnalyticsPage() {
           <span>{approvedCount} книг</span>
           <span>{recommendation.studyPlan ? "план готов" : "без плана"}</span>
           {rejectedCount > 0 && <span>{rejectedCount} отклонено</span>}
+          {recommendationRatings[recommendation.id] && (
+            <span>
+              {recommendationRatings[recommendation.id]!.verdict === "helpful" ? "👍" : recommendationRatings[recommendation.id]!.verdict === "partial" ? "≈" : "👎"}
+              {recommendationRatings[recommendation.id]!.score ? ` ${recommendationRatings[recommendation.id]!.score}★` : ""}
+            </span>
+          )}
         </div>
         {selectedBooks.length > 0 && (
           <div className={styles["compactBooks"]}>
@@ -683,6 +932,8 @@ export default function BookAnalyticsPage() {
       .filter((item): item is { entry: SavedRecommendedBook; book: BookItem } => Boolean(item.book));
     const approvedCount = recommendation.books.filter(item => item.aiStatus !== "rejected").length;
     const retrieval = recommendation.retrievalDiagnostics;
+    const rating = recommendationRatings[recommendation.id];
+    const ratingScore = rating?.score ?? 0;
 
     return (
       <article className={styles["detailPage"]}>
@@ -716,6 +967,50 @@ export default function BookAnalyticsPage() {
             <span>{approvedCount} книг</span>
             <span>{recommendation.studyPlan ? "план готов" : "план не создан"}</span>
           </div>
+        </div>
+
+        <div className={styles["section"]} style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center" }}>
+          <strong>Оценка подборки:</strong>
+          <div style={{ display: "flex", gap: "6px" }}>
+            {([
+              { value: "helpful", label: "Полезно" },
+              { value: "partial", label: "Частично" },
+              { value: "not_helpful", label: "Не подошло" },
+            ] as const).map(option => (
+              <button
+                key={option.value}
+                type="button"
+                className={styles["indexButton"]}
+                style={{ opacity: rating?.verdict === option.value ? 1 : 0.65 }}
+                onClick={() => updateRecommendationRating(recommendation, { verdict: option.value })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <span style={{ display: "flex", gap: "2px" }}>
+            {[1, 2, 3, 4, 5].map(value => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => updateRecommendationRating(recommendation, { score: value === ratingScore ? null : value })}
+                style={{ background: "transparent", border: "none", cursor: "pointer", color: value <= ratingScore ? "#f5a623" : "#666", padding: "0 2px", fontSize: "20px" }}
+                aria-label={`Балл ${value}`}
+              >
+                ★
+              </button>
+            ))}
+          </span>
+          <input
+            type="text"
+            placeholder="Заметка к оценке (опционально)"
+            defaultValue={rating?.notes ?? ""}
+            onBlur={e => {
+              const next = e.target.value;
+              if (next !== (rating?.notes ?? "")) updateRecommendationRating(recommendation, { notes: next });
+            }}
+            style={{ flex: 1, minWidth: "200px", padding: "6px 10px" }}
+          />
         </div>
 
         <div className={styles["summaryGrid"]}>
@@ -871,9 +1166,21 @@ export default function BookAnalyticsPage() {
               <Link href="/books" className={styles["backLink"]}><BookOpen size={16} /> Открыть библиотеку</Link>
             </div>
           ) : (
-            <div className={styles["compactGrid"]}>
-              {recommendations.map(renderCompactCard)}
-            </div>
+            <>
+              {recommendationRatingsSummary && recommendationRatingsSummary.totalRatings > 0 && (
+                <div className={styles["diagnosticStats"]} style={{ marginBottom: "12px" }}>
+                  <strong>Оценки подборок</strong>
+                  <span>всего {recommendationRatingsSummary.totalRatings}</span>
+                  <span>👍 {recommendationRatingsSummary.helpfulCount}</span>
+                  <span>≈ {recommendationRatingsSummary.partialCount}</span>
+                  <span>👎 {recommendationRatingsSummary.notHelpfulCount}</span>
+                  {recommendationRatingsSummary.averageScore !== null && <span>средний балл {recommendationRatingsSummary.averageScore.toFixed(2)}</span>}
+                </div>
+              )}
+              <div className={styles["compactGrid"]}>
+                {recommendations.map(renderCompactCard)}
+              </div>
+            </>
           )}
         </div>
       </main>

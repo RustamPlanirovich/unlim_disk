@@ -4,7 +4,7 @@ import { processBookIndexJobs } from './indexer';
 
 const logger = createLogger('book-index-worker');
 const POLL_INTERVAL_MS = 2_000;
-const JOB_BATCH_SIZE = 10;
+const JOB_BATCH_SIZE = parsePositiveInt(process.env['BOOK_INDEX_WORKER_BATCH'], 128);
 
 export interface BookIndexWorkerStatus {
   running: boolean;
@@ -154,4 +154,10 @@ export function autostartBookIndexWorker(): BookIndexWorkerAutostartResult {
     reason: status.running ? 'started' : 'lease-unavailable',
     status,
   };
+}
+
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.min(2048, Math.floor(parsed));
 }

@@ -3,12 +3,18 @@ import { syncBookSearchIndex } from './indexer';
 import {
   countIndexedBooks,
   getBookSearchDb,
+  getSearchWeights,
   listBookSearchEvalQueries,
+  listEditionMembershipMap,
+  listReadBookIds,
   normalizeSearchText,
   recordBookSearchLatency,
   rowToBookSearchDocument,
+  type SearchWeights,
   type StoredBookSearchDocument,
 } from './searchDb';
+import { parseQueryRules, expandQueryWithLlm, isLlmQueryParserEnabled } from './queryParser';
+import { rerankWithLlm, isLlmRerankerEnabled } from './reranker';
 
 export interface BookSearchFilters {
   author?: string;
@@ -18,6 +24,8 @@ export interface BookSearchFilters {
   language?: string;
   onlyWithDescription?: boolean;
   onlyWithEmbeddings?: boolean;
+  excludeRead?: boolean;
+  collapseEditions?: boolean;
 }
 
 export interface BookSearchQuery {
@@ -27,6 +35,8 @@ export interface BookSearchQuery {
   candidateLimit?: number;
   filters?: BookSearchFilters;
   sync?: boolean;
+  useLlmExpand?: boolean;
+  rerank?: boolean;
 }
 
 export interface BookSearchResult extends StoredBookSearchDocument {
@@ -35,6 +45,8 @@ export interface BookSearchResult extends StoredBookSearchDocument {
   exactBoost: number;
   combinedScore: number;
   matchReason: string[];
+  editionId?: number;
+  editionAlternativeBookIds?: number[];
 }
 
 export interface BookSearchResponse {
@@ -108,15 +120,48 @@ async function executeSearchBooks(input: BookSearchQuery): Promise<BookSearchRes
   const groupId = input.groupId;
   if (input.sync === true && groupId) syncBookSearchIndex(groupId);
 
-  const query = input.query.trim();
+  const rawQuery = input.query.trim();
+  const parsed = parseQueryRules(rawQuery);
+  let effectiveQuery = parsed.query;
+  const mergedFilters: BookSearchFilters = {
+    ...input.filters,
+    ...(parsed.filters.author && !input.filters?.author ? { author: parsed.filters.author } : {}),
+    ...(parsed.filters.language && !input.filters?.language ? { language: parsed.filters.language } : {}),
+    ...(parsed.filters.yearFrom !== undefined && input.filters?.yearFrom === undefined ? { yearFrom: parsed.filters.yearFrom } : {}),
+    ...(parsed.filters.yearTo !== undefined && input.filters?.yearTo === undefined ? { yearTo: parsed.filters.yearTo } : {}),
+  };
+
+  if (input.useLlmExpand && isLlmQueryParserEnabled() && effectiveQuery.split(/\s+/).length >= 4) {
+    const expanded = await expandQueryWithLlm(effectiveQuery).catch(() => null);
+    if (expanded?.expandedQuery) {
+      effectiveQuery = `${effectiveQuery} ${expanded.synonyms.join(' ')}`.trim();
+    }
+  }
+
+  const inputWithFilters = { ...input, filters: mergedFilters };
   const limit = clampNumber(input.limit, 20, 1, 200);
   const candidateLimit = clampNumber(input.candidateLimit, Math.max(limit * 5, 100), limit, 1000);
-  const keywordCandidates = query ? keywordSearch(query, { ...input, candidateLimit }) : listQualityCandidates({ ...input, candidateLimit });
-  const semanticCandidates = query ? await semanticSearch(query, { ...input, candidateLimit }) : [];
-  const merged = mergeCandidates(query, keywordCandidates, semanticCandidates);
+  const keywordCandidates = effectiveQuery ? keywordSearch(effectiveQuery, { ...inputWithFilters, candidateLimit }) : listQualityCandidates({ ...inputWithFilters, candidateLimit });
+  const semanticCandidates = effectiveQuery ? await semanticSearch(effectiveQuery, { ...inputWithFilters, candidateLimit }) : [];
+
+  const weights = groupId ? getSearchWeights(groupId) : undefined;
+  let merged = mergeCandidates(effectiveQuery, keywordCandidates, semanticCandidates, weights);
+
+  if (mergedFilters.excludeRead && groupId) {
+    const readSet = new Set(listReadBookIds(groupId));
+    merged = merged.filter(result => !readSet.has(result.id));
+  }
+
+  if (mergedFilters.collapseEditions && groupId) {
+    merged = collapseEditions(merged, groupId);
+  }
+
+  if (input.rerank && isLlmRerankerEnabled() && merged.length > 5) {
+    merged = await rerankWithLlm(rawQuery || effectiveQuery, merged);
+  }
 
   return {
-    query,
+    query: rawQuery,
     indexedBookCount: countIndexedBooks(groupId),
     candidateCount: merged.length,
     durationMs: 0,
@@ -368,7 +413,7 @@ function listQualityCandidates(input: Pick<BookSearchQuery, 'groupId' | 'candida
   }));
 }
 
-function mergeCandidates(query: string, keyword: CandidateScore[], semantic: CandidateScore[]): BookSearchResult[] {
+function mergeCandidates(query: string, keyword: CandidateScore[], semantic: CandidateScore[], weights?: SearchWeights): BookSearchResult[] {
   const byId = new Map<number, CandidateScore>();
   for (const candidate of [...keyword, ...semantic]) {
     const current = byId.get(candidate.book.id);
@@ -381,17 +426,18 @@ function mergeCandidates(query: string, keyword: CandidateScore[], semantic: Can
   }
 
   const scored = Array.from(byId.values())
-    .map(candidate => scoreCandidate(query, candidate))
+    .map(candidate => scoreCandidate(query, candidate, weights))
     .sort((a, b) => b.combinedScore - a.combinedScore || b.metadataScore - a.metadataScore || a.filename.localeCompare(b.filename));
   return applyDiversityPenalty(scored);
 }
 
-function scoreCandidate(query: string, candidate: CandidateScore): BookSearchResult {
+function scoreCandidate(query: string, candidate: CandidateScore, weights?: SearchWeights): BookSearchResult {
   const exactBoost = calculateExactBoost(query, candidate.book);
   const hasSemantic = candidate.semanticScore > 0;
+  const w = weights ?? { keyword: 0.45, semantic: 0.35, metadata: 0.10, exact: 0.07, content: 0.03 };
   const combinedScore = hasSemantic
-    ? candidate.keywordScore * 0.45 + candidate.semanticScore * 0.35 + candidate.book.metadataScore * 0.1 + exactBoost * 0.07 + candidate.book.contentScore * 0.03
-    : candidate.keywordScore * 0.75 + candidate.book.metadataScore * 0.15 + exactBoost * 0.1;
+    ? candidate.keywordScore * w.keyword + candidate.semanticScore * w.semantic + candidate.book.metadataScore * w.metadata + exactBoost * w.exact + candidate.book.contentScore * w.content
+    : candidate.keywordScore * (w.keyword + w.semantic * 0.86) + candidate.book.metadataScore * (w.metadata + 0.05) + exactBoost * (w.exact + 0.03);
 
   return {
     ...candidate.book,
@@ -440,6 +486,33 @@ function applyDiversityPenalty(results: BookSearchResult[]): BookSearchResult[] 
       };
     })
     .sort((a, b) => b.combinedScore - a.combinedScore || b.metadataScore - a.metadataScore || a.filename.localeCompare(b.filename));
+}
+
+function collapseEditions(results: BookSearchResult[], groupId: string): BookSearchResult[] {
+  const membership = listEditionMembershipMap(groupId);
+  if (membership.size === 0) return results;
+  const seenEditions = new Map<number, BookSearchResult>();
+  const out: BookSearchResult[] = [];
+  for (const result of results) {
+    const info = membership.get(result.id);
+    if (!info) {
+      out.push(result);
+      continue;
+    }
+    const existing = seenEditions.get(info.editionId);
+    if (!existing) {
+      const enriched: BookSearchResult = {
+        ...result,
+        editionId: info.editionId,
+        editionAlternativeBookIds: [],
+      };
+      seenEditions.set(info.editionId, enriched);
+      out.push(enriched);
+    } else {
+      existing.editionAlternativeBookIds = [...(existing.editionAlternativeBookIds ?? []), result.id];
+    }
+  }
+  return out;
 }
 
 function calculateExactBoost(query: string, book: StoredBookSearchDocument): number {
@@ -492,6 +565,9 @@ function buildSqlFilter(groupId?: string, filters?: BookSearchFilters, alias = '
   }
   if (filters?.onlyWithDescription) clauses.push(`${alias}.description IS NOT NULL AND ${alias}.description != ''`);
   if (filters?.onlyWithEmbeddings) clauses.push(`${alias}.embedding_model IS NOT NULL AND ${alias}.embedding_model != ''`);
+  if (filters?.excludeRead) {
+    clauses.push(`NOT EXISTS (SELECT 1 FROM book_user_state us WHERE us.book_id = ${alias}.id AND us.status = 'read')`);
+  }
   return { sql: clauses.length ? `AND ${clauses.join(' AND ')}` : '', params };
 }
 

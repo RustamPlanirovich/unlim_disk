@@ -174,7 +174,92 @@ function initDb(database: Database.Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_book_search_eval_group ON book_search_eval_queries(group_id, updated_at);
+
+    CREATE TABLE IF NOT EXISTS book_user_state (
+      book_id INTEGER PRIMARY KEY,
+      status TEXT NOT NULL DEFAULT 'unread',
+      rating INTEGER,
+      notes TEXT,
+      read_at INTEGER,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_book_user_state_status ON book_user_state(status);
+
+    CREATE TABLE IF NOT EXISTS book_edition_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      group_id TEXT NOT NULL,
+      canonical_title TEXT NOT NULL,
+      canonical_author TEXT,
+      member_count INTEGER NOT NULL DEFAULT 0,
+      primary_book_id INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_edition_groups_group ON book_edition_groups(group_id);
+
+    CREATE TABLE IF NOT EXISTS book_edition_members (
+      edition_id INTEGER NOT NULL,
+      book_id INTEGER NOT NULL,
+      similarity REAL NOT NULL,
+      PRIMARY KEY (edition_id, book_id),
+      FOREIGN KEY (edition_id) REFERENCES book_edition_groups(id) ON DELETE CASCADE,
+      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_edition_members_book ON book_edition_members(book_id);
+
+    CREATE TABLE IF NOT EXISTS book_recommendation_ratings (
+      recommendation_id TEXT PRIMARY KEY,
+      group_id TEXT NOT NULL,
+      topic TEXT NOT NULL,
+      verdict TEXT NOT NULL,
+      score INTEGER,
+      notes TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_book_rec_ratings_group ON book_recommendation_ratings(group_id, updated_at);
   `);
+}
+
+const DEFAULT_SEARCH_WEIGHTS: SearchWeights = {
+  keyword: 0.45,
+  semantic: 0.35,
+  metadata: 0.10,
+  exact: 0.07,
+  content: 0.03,
+};
+
+export interface SearchWeights {
+  keyword: number;
+  semantic: number;
+  metadata: number;
+  exact: number;
+  content: number;
+}
+
+export interface BookUserState {
+  bookId: number;
+  status: 'unread' | 'reading' | 'read' | 'skipped';
+  rating: number | null;
+  notes: string;
+  readAt: number | null;
+  updatedAt: number;
+}
+
+export interface EditionGroupRow {
+  id: number;
+  groupId: string;
+  canonicalTitle: string;
+  canonicalAuthor: string;
+  memberCount: number;
+  primaryBookId: number | null;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export function getBookSearchDb(): Database.Database {
@@ -813,6 +898,468 @@ function rowToBookSearchEvalQuery(row: any): BookSearchEvalQuery {
     query: String(row.query || ''),
     expectedBookIds: parseJsonNumberArray(row.expected_ids_json),
     manualRating: row.manual_rating == null ? null : Number(row.manual_rating),
+    createdAt: Number(row.created_at) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+  };
+}
+
+export function getSearchWeights(groupId: string): SearchWeights {
+  const database = getBookSearchDb();
+  const row = database.prepare('SELECT value FROM book_search_meta WHERE key = ?').get(`weights:${groupId}`) as { value: string } | undefined;
+  if (!row) return { ...DEFAULT_SEARCH_WEIGHTS };
+  try {
+    const parsed = JSON.parse(row.value) as Partial<SearchWeights>;
+    return {
+      keyword: clampWeight(parsed.keyword, DEFAULT_SEARCH_WEIGHTS.keyword),
+      semantic: clampWeight(parsed.semantic, DEFAULT_SEARCH_WEIGHTS.semantic),
+      metadata: clampWeight(parsed.metadata, DEFAULT_SEARCH_WEIGHTS.metadata),
+      exact: clampWeight(parsed.exact, DEFAULT_SEARCH_WEIGHTS.exact),
+      content: clampWeight(parsed.content, DEFAULT_SEARCH_WEIGHTS.content),
+    };
+  } catch {
+    return { ...DEFAULT_SEARCH_WEIGHTS };
+  }
+}
+
+export function setSearchWeights(groupId: string, weights: Partial<SearchWeights>): SearchWeights {
+  const merged: SearchWeights = {
+    keyword: clampWeight(weights.keyword, DEFAULT_SEARCH_WEIGHTS.keyword),
+    semantic: clampWeight(weights.semantic, DEFAULT_SEARCH_WEIGHTS.semantic),
+    metadata: clampWeight(weights.metadata, DEFAULT_SEARCH_WEIGHTS.metadata),
+    exact: clampWeight(weights.exact, DEFAULT_SEARCH_WEIGHTS.exact),
+    content: clampWeight(weights.content, DEFAULT_SEARCH_WEIGHTS.content),
+  };
+  setBookSearchMeta(`weights:${groupId}`, JSON.stringify(merged));
+  return merged;
+}
+
+export function getDefaultSearchWeights(): SearchWeights {
+  return { ...DEFAULT_SEARCH_WEIGHTS };
+}
+
+function clampWeight(value: unknown, fallback: number): number {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.max(0, Math.min(1, numeric));
+}
+
+export function getBookUserState(bookId: number): BookUserState | null {
+  const database = getBookSearchDb();
+  const row = database.prepare(`
+    SELECT book_id, status, rating, notes, read_at, updated_at
+    FROM book_user_state
+    WHERE book_id = ?
+  `).get(bookId) as any;
+  if (!row) return null;
+  return rowToBookUserState(row);
+}
+
+export function listBookUserStates(bookIds: number[]): BookUserState[] {
+  if (bookIds.length === 0) return [];
+  const database = getBookSearchDb();
+  const placeholders = bookIds.map(() => '?').join(',');
+  const rows = database.prepare(`
+    SELECT book_id, status, rating, notes, read_at, updated_at
+    FROM book_user_state
+    WHERE book_id IN (${placeholders})
+  `).all(...bookIds) as any[];
+  return rows.map(rowToBookUserState);
+}
+
+export function setBookUserState(input: {
+  bookId: number;
+  status?: BookUserState['status'];
+  rating?: number | null;
+  notes?: string;
+}): BookUserState {
+  const database = getBookSearchDb();
+  const existing = getBookUserState(input.bookId);
+  const status = input.status ?? existing?.status ?? 'unread';
+  const rating = input.rating === undefined ? existing?.rating ?? null : input.rating;
+  const notes = input.notes === undefined ? existing?.notes ?? '' : input.notes;
+  const now = Date.now();
+  const readAt = status === 'read' ? (existing?.readAt ?? now) : (status === 'unread' ? null : existing?.readAt ?? null);
+  database.prepare(`
+    INSERT INTO book_user_state (book_id, status, rating, notes, read_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(book_id) DO UPDATE SET
+      status = excluded.status,
+      rating = excluded.rating,
+      notes = excluded.notes,
+      read_at = excluded.read_at,
+      updated_at = excluded.updated_at
+  `).run(input.bookId, status, rating, notes, readAt, now);
+  return getBookUserState(input.bookId)!;
+}
+
+export function listReadBookIds(groupId: string): number[] {
+  const database = getBookSearchDb();
+  const rows = database.prepare(`
+    SELECT us.book_id AS book_id
+    FROM book_user_state us
+    JOIN books b ON b.id = us.book_id
+    WHERE us.status = 'read' AND b.group_id = ?
+  `).all(groupId) as Array<{ book_id: number }>;
+  return rows.map(row => Number(row.book_id));
+}
+
+function rowToBookUserState(row: any): BookUserState {
+  return {
+    bookId: Number(row.book_id),
+    status: (row.status as BookUserState['status']) || 'unread',
+    rating: row.rating == null ? null : Number(row.rating),
+    notes: String(row.notes || ''),
+    readAt: row.read_at == null ? null : Number(row.read_at),
+    updatedAt: Number(row.updated_at) || 0,
+  };
+}
+
+export function clearEditionGroups(groupId: string): number {
+  const database = getBookSearchDb();
+  return database.prepare('DELETE FROM book_edition_groups WHERE group_id = ?').run(groupId).changes;
+}
+
+export function createEditionGroup(input: {
+  groupId: string;
+  canonicalTitle: string;
+  canonicalAuthor: string;
+  members: Array<{ bookId: number; similarity: number }>;
+  primaryBookId: number;
+}): number {
+  if (input.members.length === 0) return 0;
+  const database = getBookSearchDb();
+  const now = Date.now();
+  const result = database.prepare(`
+    INSERT INTO book_edition_groups (group_id, canonical_title, canonical_author, member_count, primary_book_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(input.groupId, input.canonicalTitle, input.canonicalAuthor, input.members.length, input.primaryBookId, now, now);
+  const editionId = Number(result.lastInsertRowid);
+  const insertMember = database.prepare(`
+    INSERT INTO book_edition_members (edition_id, book_id, similarity)
+    VALUES (?, ?, ?)
+  `);
+  database.transaction((members: typeof input.members) => {
+    for (const member of members) insertMember.run(editionId, member.bookId, member.similarity);
+  })(input.members);
+  return editionId;
+}
+
+export function listEditionGroups(groupId: string): Array<EditionGroupRow & { memberBookIds: number[] }> {
+  const database = getBookSearchDb();
+  const rows = database.prepare(`
+    SELECT id, group_id, canonical_title, canonical_author, member_count, primary_book_id, created_at, updated_at
+    FROM book_edition_groups
+    WHERE group_id = ?
+    ORDER BY member_count DESC, id DESC
+  `).all(groupId) as any[];
+  if (rows.length === 0) return [];
+  const memberRows = database.prepare(`
+    SELECT edition_id, book_id
+    FROM book_edition_members
+    WHERE edition_id IN (${rows.map(() => '?').join(',')})
+  `).all(...rows.map(row => Number(row.id))) as Array<{ edition_id: number; book_id: number }>;
+  const byEdition = new Map<number, number[]>();
+  for (const member of memberRows) {
+    const list = byEdition.get(Number(member.edition_id)) ?? [];
+    list.push(Number(member.book_id));
+    byEdition.set(Number(member.edition_id), list);
+  }
+  return rows.map(row => ({
+    id: Number(row.id),
+    groupId: String(row.group_id),
+    canonicalTitle: String(row.canonical_title || ''),
+    canonicalAuthor: String(row.canonical_author || ''),
+    memberCount: Number(row.member_count) || 0,
+    primaryBookId: row.primary_book_id == null ? null : Number(row.primary_book_id),
+    createdAt: Number(row.created_at) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+    memberBookIds: byEdition.get(Number(row.id)) ?? [],
+  }));
+}
+
+export function listEditionMembershipMap(groupId: string): Map<number, { editionId: number; primaryBookId: number | null }> {
+  const database = getBookSearchDb();
+  const rows = database.prepare(`
+    SELECT m.book_id AS book_id, g.id AS edition_id, g.primary_book_id AS primary_book_id
+    FROM book_edition_members m
+    JOIN book_edition_groups g ON g.id = m.edition_id
+    WHERE g.group_id = ?
+  `).all(groupId) as Array<{ book_id: number; edition_id: number; primary_book_id: number | null }>;
+  const map = new Map<number, { editionId: number; primaryBookId: number | null }>();
+  for (const row of rows) {
+    map.set(Number(row.book_id), {
+      editionId: Number(row.edition_id),
+      primaryBookId: row.primary_book_id == null ? null : Number(row.primary_book_id),
+    });
+  }
+  return map;
+}
+
+export interface ExtendedBookSearchStats extends BookSearchStats {
+  booksWithoutAuthor: number;
+  booksWithoutDescription: number;
+  booksWithoutTags: number;
+  editionGroupCount: number;
+  duplicateBookCount: number;
+  readBookCount: number;
+  ratedBookCount: number;
+}
+
+export function getExtendedBookSearchStats(
+  groupId: string,
+  activeEmbeddingModel = '',
+  activeEmbeddingDimensions: number | null = null,
+): ExtendedBookSearchStats {
+  const base = getBookSearchStats(groupId, activeEmbeddingModel, activeEmbeddingDimensions);
+  const database = getBookSearchDb();
+  const extra = database.prepare(`
+    SELECT
+      SUM(CASE WHEN author IS NULL OR author = '' THEN 1 ELSE 0 END) AS booksWithoutAuthor,
+      SUM(CASE WHEN description IS NULL OR description = '' THEN 1 ELSE 0 END) AS booksWithoutDescription,
+      SUM(CASE WHEN tags_json IS NULL OR tags_json = '' OR tags_json = '[]' THEN 1 ELSE 0 END) AS booksWithoutTags
+    FROM books
+    WHERE deleted_at IS NULL AND group_id = ?
+  `).get(groupId) as { booksWithoutAuthor: number | null; booksWithoutDescription: number | null; booksWithoutTags: number | null };
+  const editionRow = database.prepare(`
+    SELECT
+      COUNT(*) AS editionGroupCount,
+      COALESCE(SUM(MAX(member_count - 1, 0)), 0) AS duplicateBookCount
+    FROM book_edition_groups
+    WHERE group_id = ?
+  `).get(groupId) as { editionGroupCount: number | null; duplicateBookCount: number | null };
+  const userStateRow = database.prepare(`
+    SELECT
+      SUM(CASE WHEN us.status = 'read' THEN 1 ELSE 0 END) AS readBookCount,
+      SUM(CASE WHEN us.rating IS NOT NULL THEN 1 ELSE 0 END) AS ratedBookCount
+    FROM book_user_state us
+    JOIN books b ON b.id = us.book_id
+    WHERE b.group_id = ?
+  `).get(groupId) as { readBookCount: number | null; ratedBookCount: number | null };
+
+  return {
+    ...base,
+    booksWithoutAuthor: Number(extra.booksWithoutAuthor) || 0,
+    booksWithoutDescription: Number(extra.booksWithoutDescription) || 0,
+    booksWithoutTags: Number(extra.booksWithoutTags) || 0,
+    editionGroupCount: Number(editionRow.editionGroupCount) || 0,
+    duplicateBookCount: Number(editionRow.duplicateBookCount) || 0,
+    readBookCount: Number(userStateRow.readBookCount) || 0,
+    ratedBookCount: Number(userStateRow.ratedBookCount) || 0,
+  };
+}
+
+export function listBooksByGroupForDedup(groupId: string): Array<{ id: number; title: string; titleNormalized: string; authorNormalized: string; metadataScore: number; updatedAt: number }> {
+  const database = getBookSearchDb();
+  const rows = database.prepare(`
+    SELECT id, title, title_normalized, author_normalized, metadata_score, updated_at
+    FROM books
+    WHERE group_id = ? AND deleted_at IS NULL
+  `).all(groupId) as any[];
+  return rows.map(row => ({
+    id: Number(row.id),
+    title: String(row.title || ''),
+    titleNormalized: String(row.title_normalized || ''),
+    authorNormalized: String(row.author_normalized || ''),
+    metadataScore: Number(row.metadata_score) || 0,
+    updatedAt: Number(row.updated_at) || 0,
+  }));
+}
+
+export function getCachedSearchMeta(key: string): { value: string; updatedAt: number } | null {
+  const database = getBookSearchDb();
+  const row = database.prepare('SELECT value, updated_at FROM book_search_meta WHERE key = ?').get(key) as { value: string; updated_at: number } | undefined;
+  if (!row) return null;
+  return { value: String(row.value), updatedAt: Number(row.updated_at) };
+}
+
+export function setSearchMetaValue(key: string, value: string): void {
+  setBookSearchMeta(key, value);
+}
+
+export function applyPartialBookMetadata(input: {
+  bookId: number;
+  fields: Partial<Pick<BookSearchDocument, 'title' | 'author' | 'year' | 'language' | 'description' | 'category' | 'tags'>>;
+  fillEmptyOnly?: boolean;
+}): { updated: boolean; book: StoredBookSearchDocument | null } {
+  const database = getBookSearchDb();
+  const row = database.prepare(`
+    SELECT b.*, COALESCE(et.first_pages, '') AS extracted_text
+    FROM books b
+    LEFT JOIN book_extracted_text et ON et.book_id = b.id
+    WHERE b.id = ?
+  `).get(input.bookId) as any;
+  if (!row) return { updated: false, book: null };
+  const current = rowToBookSearchDocument(row);
+  const fillOnly = input.fillEmptyOnly !== false;
+
+  const next: BookSearchDocument = {
+    ...current,
+    title: pickField(current.title, input.fields.title, fillOnly),
+    author: pickField(current.author, input.fields.author, fillOnly),
+    year: pickField(current.year, input.fields.year, fillOnly),
+    language: pickField(current.language, input.fields.language, fillOnly),
+    description: pickField(current.description, input.fields.description, fillOnly),
+    category: pickField(current.category, input.fields.category, fillOnly),
+    tags: pickArrayField(current.tags, input.fields.tags, fillOnly),
+  };
+
+  if (
+    next.title === current.title
+    && next.author === current.author
+    && next.year === current.year
+    && next.language === current.language
+    && next.description === current.description
+    && next.category === current.category
+    && JSON.stringify(next.tags) === JSON.stringify(current.tags)
+  ) {
+    return { updated: false, book: current };
+  }
+
+  next.metadataScore = computeMetadataScore(next);
+  upsertBookSearchDocuments([next]);
+  const refreshed = database.prepare(`
+    SELECT b.*, COALESCE(et.first_pages, '') AS extracted_text
+    FROM books b
+    LEFT JOIN book_extracted_text et ON et.book_id = b.id
+    WHERE b.id = ?
+  `).get(input.bookId) as any;
+  return { updated: true, book: refreshed ? rowToBookSearchDocument(refreshed) : null };
+}
+
+function pickField(current: string, candidate: string | undefined, fillOnly: boolean): string {
+  const trimmed = (candidate || '').trim();
+  if (!trimmed) return current;
+  if (fillOnly && current.trim()) return current;
+  return trimmed.slice(0, 4000);
+}
+
+function pickArrayField(current: string[], candidate: string[] | undefined, fillOnly: boolean): string[] {
+  if (!Array.isArray(candidate) || candidate.length === 0) return current;
+  if (fillOnly && current.length > 0) return current;
+  const cleaned = [...new Set(candidate.map(item => String(item || '').trim()).filter(Boolean))].slice(0, 32);
+  return cleaned.length > 0 ? cleaned : current;
+}
+
+export function computeMetadataScore(doc: Pick<BookSearchDocument, 'filename' | 'title' | 'author' | 'description' | 'tags' | 'year' | 'extractedText'>): number {
+  let score = 0;
+  if (doc.filename) score += 0.10;
+  if (doc.title && doc.title.trim()) score += 0.20;
+  if (doc.author && doc.author.trim()) score += 0.20;
+  if (doc.description && doc.description.trim()) score += 0.25;
+  if (doc.tags && doc.tags.length > 0) score += 0.15;
+  if (doc.year && doc.year.trim()) score += 0.05;
+  if (doc.extractedText && doc.extractedText.trim()) score += 0.20;
+  return Math.min(1, score);
+}
+
+export interface RecommendationRating {
+  recommendationId: string;
+  groupId: string;
+  topic: string;
+  verdict: 'helpful' | 'partial' | 'not_helpful';
+  score: number | null;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RecommendationRatingsSummary {
+  totalRatings: number;
+  helpfulCount: number;
+  partialCount: number;
+  notHelpfulCount: number;
+  averageScore: number | null;
+}
+
+export function setRecommendationRating(input: {
+  recommendationId: string;
+  groupId: string;
+  topic: string;
+  verdict: RecommendationRating['verdict'];
+  score?: number | null;
+  notes?: string;
+}): RecommendationRating {
+  const database = getBookSearchDb();
+  const now = Date.now();
+  const score = input.score == null ? null : Math.max(1, Math.min(5, Math.round(input.score)));
+  const notes = (input.notes ?? '').slice(0, 4000);
+  database.prepare(`
+    INSERT INTO book_recommendation_ratings (recommendation_id, group_id, topic, verdict, score, notes, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(recommendation_id) DO UPDATE SET
+      verdict = excluded.verdict,
+      score = excluded.score,
+      notes = excluded.notes,
+      updated_at = excluded.updated_at
+  `).run(input.recommendationId, input.groupId, input.topic.slice(0, 500), input.verdict, score, notes, now, now);
+  return getRecommendationRating(input.recommendationId)!;
+}
+
+export function getRecommendationRating(recommendationId: string): RecommendationRating | null {
+  const database = getBookSearchDb();
+  const row = database.prepare(`
+    SELECT recommendation_id, group_id, topic, verdict, score, notes, created_at, updated_at
+    FROM book_recommendation_ratings
+    WHERE recommendation_id = ?
+  `).get(recommendationId) as any;
+  if (!row) return null;
+  return rowToRecommendationRating(row);
+}
+
+export function listRecommendationRatings(groupId: string, recommendationIds?: string[]): RecommendationRating[] {
+  const database = getBookSearchDb();
+  if (recommendationIds && recommendationIds.length > 0) {
+    const placeholders = recommendationIds.map(() => '?').join(',');
+    const rows = database.prepare(`
+      SELECT recommendation_id, group_id, topic, verdict, score, notes, created_at, updated_at
+      FROM book_recommendation_ratings
+      WHERE group_id = ? AND recommendation_id IN (${placeholders})
+    `).all(groupId, ...recommendationIds) as any[];
+    return rows.map(rowToRecommendationRating);
+  }
+  const rows = database.prepare(`
+    SELECT recommendation_id, group_id, topic, verdict, score, notes, created_at, updated_at
+    FROM book_recommendation_ratings
+    WHERE group_id = ?
+    ORDER BY updated_at DESC
+  `).all(groupId) as any[];
+  return rows.map(rowToRecommendationRating);
+}
+
+export function deleteRecommendationRating(recommendationId: string): boolean {
+  const database = getBookSearchDb();
+  return database.prepare('DELETE FROM book_recommendation_ratings WHERE recommendation_id = ?').run(recommendationId).changes > 0;
+}
+
+export function getRecommendationRatingsSummary(groupId: string): RecommendationRatingsSummary {
+  const database = getBookSearchDb();
+  const row = database.prepare(`
+    SELECT
+      COUNT(*) AS totalRatings,
+      SUM(CASE WHEN verdict = 'helpful' THEN 1 ELSE 0 END) AS helpfulCount,
+      SUM(CASE WHEN verdict = 'partial' THEN 1 ELSE 0 END) AS partialCount,
+      SUM(CASE WHEN verdict = 'not_helpful' THEN 1 ELSE 0 END) AS notHelpfulCount,
+      AVG(CASE WHEN score IS NOT NULL THEN score ELSE NULL END) AS averageScore
+    FROM book_recommendation_ratings
+    WHERE group_id = ?
+  `).get(groupId) as { totalRatings: number; helpfulCount: number | null; partialCount: number | null; notHelpfulCount: number | null; averageScore: number | null };
+  return {
+    totalRatings: Number(row.totalRatings) || 0,
+    helpfulCount: Number(row.helpfulCount) || 0,
+    partialCount: Number(row.partialCount) || 0,
+    notHelpfulCount: Number(row.notHelpfulCount) || 0,
+    averageScore: row.averageScore == null ? null : Math.round(Number(row.averageScore) * 100) / 100,
+  };
+}
+
+function rowToRecommendationRating(row: any): RecommendationRating {
+  return {
+    recommendationId: String(row.recommendation_id),
+    groupId: String(row.group_id),
+    topic: String(row.topic || ''),
+    verdict: (row.verdict as RecommendationRating['verdict']) || 'partial',
+    score: row.score == null ? null : Number(row.score),
+    notes: String(row.notes || ''),
     createdAt: Number(row.created_at) || 0,
     updatedAt: Number(row.updated_at) || 0,
   };

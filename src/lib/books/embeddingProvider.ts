@@ -21,6 +21,8 @@ export interface EmbeddingResult {
 
 export interface EmbeddingProvider {
   createEmbedding(input: EmbeddingRequest): Promise<EmbeddingResult | null>;
+  createEmbeddings(inputs: EmbeddingRequest[]): Promise<Array<EmbeddingResult | null>>;
+  maxBatchSize: number;
 }
 
 export interface EmbeddingProviderConfig {
@@ -86,34 +88,49 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
 export function createEmbeddingProvider(): EmbeddingProvider {
   const config = getEmbeddingProviderConfig();
   if (config.mode === 'hash') {
+    const dimensions = config.dimensions || HASH_EMBEDDING_DIMENSIONS;
+    const createOne = async (input: EmbeddingRequest): Promise<EmbeddingResult> => {
+      const content = buildEmbeddingContent(input);
+      return {
+        model: config.model,
+        dimensions,
+        vector: createHashEmbedding(content, dimensions),
+        contentHash: contentHash(content),
+      };
+    };
     return {
+      maxBatchSize: 256,
       async createEmbedding(input) {
-        const content = buildEmbeddingContent(input);
-        return {
-          model: config.model,
-          dimensions: config.dimensions || HASH_EMBEDDING_DIMENSIONS,
-          vector: createHashEmbedding(content, HASH_EMBEDDING_DIMENSIONS),
-          contentHash: contentHash(content),
-        };
+        return createOne(input);
+      },
+      async createEmbeddings(inputs) {
+        return Promise.all(inputs.map(createOne));
       },
     };
   }
 
   if (config.mode === 'remote') {
+    const apiUrl = process.env['BOOK_EMBEDDINGS_API_URL'] || '';
+    const batchSize = parsePositiveInt(process.env['BOOK_EMBEDDINGS_BATCH_SIZE'], 64);
+    const callApi = async (contents: string[]): Promise<Float32Array[]> => {
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: buildEmbeddingHeaders(),
+        body: JSON.stringify({ model: config.model, input: contents }),
+      });
+      if (!response.ok) {
+        const details = await response.text().catch(() => '');
+        throw new Error(`Embedding request failed: ${response.status} ${details.slice(0, 240)}`);
+      }
+      const data = await response.json();
+      return parseEmbeddingVectors(data, contents.length);
+    };
     return {
+      maxBatchSize: batchSize,
       async createEmbedding(input) {
         const content = buildEmbeddingContent(input);
-        const response = await fetch(process.env['BOOK_EMBEDDINGS_API_URL'] || '', {
-          method: 'POST',
-          headers: buildEmbeddingHeaders(),
-          body: JSON.stringify({ model: config.model, input: content }),
-        });
-        if (!response.ok) {
-          const details = await response.text().catch(() => '');
-          throw new Error(`Embedding request failed: ${response.status} ${details.slice(0, 240)}`);
-        }
-        const data = await response.json();
-        const vector = parseEmbeddingVector(data);
+        const [vector] = await callApi([content]);
+        if (!vector) throw new Error('Embedding response did not contain a vector');
         return {
           model: config.model,
           dimensions: vector.length,
@@ -121,12 +138,31 @@ export function createEmbeddingProvider(): EmbeddingProvider {
           contentHash: contentHash(content),
         };
       },
+      async createEmbeddings(inputs) {
+        if (inputs.length === 0) return [];
+        const contents = inputs.map(input => buildEmbeddingContent(input));
+        const vectors = await callApi(contents);
+        return contents.map((content, index) => {
+          const vector = vectors[index];
+          if (!vector) return null;
+          return {
+            model: config.model,
+            dimensions: vector.length,
+            vector,
+            contentHash: contentHash(content),
+          };
+        });
+      },
     };
   }
 
   return {
+    maxBatchSize: 1,
     async createEmbedding() {
       return null;
+    },
+    async createEmbeddings(inputs) {
+      return inputs.map(() => null);
     },
   };
 }
@@ -176,6 +212,33 @@ function parseEmbeddingVector(data: any): Float32Array {
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new Error('Embedding response did not contain a vector');
   }
+  return toFloat32(raw);
+}
+
+function parseEmbeddingVectors(data: any, expected: number): Float32Array[] {
+  const list: any[] = Array.isArray(data?.data) ? data.data : Array.isArray(data?.embeddings) ? data.embeddings : null;
+  if (!Array.isArray(list)) {
+    return [parseEmbeddingVector(data)];
+  }
+  const sorted = [...list].sort((a, b) => {
+    const ai = typeof a?.index === 'number' ? a.index : 0;
+    const bi = typeof b?.index === 'number' ? b.index : 0;
+    return ai - bi;
+  });
+  const vectors: Float32Array[] = sorted.map(item => {
+    const raw = item?.embedding ?? item;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      throw new Error('Embedding response did not contain a vector');
+    }
+    return toFloat32(raw);
+  });
+  if (vectors.length !== expected) {
+    throw new Error(`Embedding response returned ${vectors.length} vectors, expected ${expected}`);
+  }
+  return vectors;
+}
+
+function toFloat32(raw: any[]): Float32Array {
   const vector = new Float32Array(raw.length);
   for (let i = 0; i < raw.length; i++) {
     const value = Number(raw[i]);
@@ -183,6 +246,12 @@ function parseEmbeddingVector(data: any): Float32Array {
     vector[i] = value;
   }
   return vector;
+}
+
+function parsePositiveInt(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.min(2048, Math.floor(parsed));
 }
 
 function createHashEmbedding(content: string, dimensions: number): Float32Array {
