@@ -4,6 +4,7 @@ import { getActiveGroupId } from '@/lib/groups/storage';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { getItemById } from '@/lib/diskIndex/db';
 import { createLogger } from '@/lib/logger';
+import { loadPromptSettings } from '@/lib/books/promptSettings';
 
 export const dynamic = 'force-dynamic';
 
@@ -178,7 +179,7 @@ export async function POST(req: Request) {
         messages: [
           {
             role: 'system',
-            content: 'Extract book metadata. Return only JSON with keys filename, author, year, description, tags. tags must be short Russian or English topic labels.',
+            content: loadPromptSettings().fileMetadata.system,
           },
           {
             role: 'user',

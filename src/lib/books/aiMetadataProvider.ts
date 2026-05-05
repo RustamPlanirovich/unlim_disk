@@ -1,4 +1,5 @@
 import { createLogger } from '@/lib/logger';
+import { loadPromptSettings } from './promptSettings';
 
 const logger = createLogger('ai-metadata-provider');
 
@@ -39,7 +40,7 @@ export async function enrichBookMetadata(input: BookEnrichmentInput): Promise<Bo
     body: JSON.stringify({
       model,
       messages: [
-        { role: 'system', content: 'Ты — библиотечный редактор. Возвращаешь только JSON.' },
+        { role: 'system', content: loadPromptSettings().aiMetadata.system },
         { role: 'user', content: prompt },
       ],
       temperature: 0.2,
@@ -97,18 +98,8 @@ function buildPrompt(input: BookEnrichmentInput): string {
     input.extractedText ? `Фрагмент текста: ${input.extractedText.slice(0, 1500)}` : '',
   ].filter(Boolean).join('\n');
 
-  return [
-    'Сгенерируй недостающие метаданные книги. Если данных мало — верни пустые поля.',
-    'Верни строго JSON со схемой:',
-    '{ "description": string, "tags": string[], "category": string, "language": string }',
-    'description: 2–4 предложения о книге, без цитат и markdown.',
-    'tags: 3–8 коротких тегов (одно-два слова).',
-    'category: одна короткая категория (например "Программирование", "Психология").',
-    'language: ISO-код языка книги ("ru", "en", ...).',
-    'Не выдумывай факты. Если не уверен — оставь поле пустой строкой или пустым массивом.',
-    '',
-    sections,
-  ].join('\n');
+  const userTemplate = loadPromptSettings().aiMetadata.user;
+  return `${userTemplate}\n\n${sections}`;
 }
 
 function parseJsonObject(value: string): Record<string, unknown> {

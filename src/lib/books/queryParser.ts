@@ -1,4 +1,5 @@
 import { getCachedSearchMeta, setSearchMetaValue } from './searchDb';
+import { loadPromptSettings } from './promptSettings';
 
 export interface ParsedQuery {
   query: string;
@@ -75,7 +76,7 @@ export async function expandQueryWithLlm(query: string): Promise<{ expandedQuery
     body: JSON.stringify({
       model,
       messages: [
-        { role: 'system', content: 'Ты помогаешь книжному поиску. Возвращаешь только JSON.' },
+        { role: 'system', content: loadPromptSettings().queryExpand.system },
         { role: 'user', content: buildExpandPrompt(query) },
       ],
       temperature: 0.2,
@@ -101,10 +102,6 @@ export async function expandQueryWithLlm(query: string): Promise<{ expandedQuery
 }
 
 function buildExpandPrompt(query: string): string {
-  return [
-    `Запрос пользователя: "${query}"`,
-    'Расширь его синонимами и смежными темами на русском и английском.',
-    'Верни JSON: { "expandedQuery": "строка с ключевыми словами через пробел", "synonyms": ["..."] }',
-    'Не выдумывай авторов и конкретные книги. Только темы и термины.',
-  ].join('\n');
+  const template = loadPromptSettings().queryExpand.user;
+  return template.replace('{{query}}', query);
 }

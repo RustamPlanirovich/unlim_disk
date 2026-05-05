@@ -12,6 +12,7 @@ import {
   type SavedStudyPlan,
 } from '@/lib/books/recommendationStorage';
 import { createLogger } from '@/lib/logger';
+import { loadPromptSettings } from '@/lib/books/promptSettings';
 
 export const dynamic = 'force-dynamic';
 
@@ -216,15 +217,11 @@ async function buildRecommendation(groupId: string, topic: string) {
   const shortlist = await loadBooksForAi(groupId, topic);
   const books = shortlist.books;
   const knownIds = new Set(books.map(book => book.id));
+  const prompts = loadPromptSettings();
   const response = await callDeepSeek([
     {
       role: 'system',
-      content: [
-        'You are a rigorous learning curator. Use only the provided shortlisted book metadata.',
-        'Return JSON with keys: title, pitch, answer, mustHaveRationale, books, learningPath, practiceTasks, selfCheck, reasons.',
-        'books is an array of objects: bookId, priority, section, why, useFor, checkYourself, keyQuestions.',
-        'Write in Russian. Explain why each selected book is needed and how to use it. Do not invent book ids.',
-      ].join(' '),
+      content: prompts.recommendation.system,
     },
     {
       role: 'user',
@@ -289,14 +286,11 @@ function normalizeStudyPlan(value: Record<string, any>, allowedIds: Set<number>)
 async function buildStudyPlan(groupId: string, recommendation: SavedBookRecommendation) {
   const selectedIds = new Set(recommendation.books.length ? recommendation.books.map(book => book.bookId) : recommendation.bookIds);
   const selectedBooks = loadBooksForAiByIds(groupId, selectedIds);
+  const prompts = loadPromptSettings();
   const response = await callDeepSeek([
     {
       role: 'system',
-      content: [
-        'Create a practical study plan from selected books only. Return JSON with keys title, duration, phases, rules, checkpoints.',
-        'Each phase must include title, duration, bookIds, goal, tasks, selfCheck. Write in Russian.',
-        'Explain how to study, in what order, and how the learner should test themselves.',
-      ].join(' '),
+      content: prompts.studyPlan.system,
     },
     {
       role: 'user',
@@ -320,14 +314,11 @@ async function reviewUserBook(groupId: string, recommendation: SavedBookRecommen
   const selectedIds = new Set(recommendation.books.map(book => book.bookId));
   const selectedBooks = loadBooksForAiByIds(groupId, selectedIds);
 
+  const prompts = loadPromptSettings();
   const response = await callDeepSeek([
     {
       role: 'system',
-      content: [
-        'Decide whether a user-added book belongs in the must-have list for the topic.',
-        'Return JSON: approved boolean, reason string, why string, useFor string, checkYourself string, keyQuestions array.',
-        'Approve only if the book materially improves the learning path. Write in Russian.',
-      ].join(' '),
+      content: prompts.reviewBook.system,
     },
     {
       role: 'user',

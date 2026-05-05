@@ -1,4 +1,5 @@
 import type { BookSearchResult } from './searchService';
+import { loadPromptSettings } from './promptSettings';
 
 export function isLlmRerankerEnabled(): boolean {
   return Boolean(process.env['DEEPSEEK_API_KEY']);
@@ -26,7 +27,7 @@ export async function rerankWithLlm(query: string, results: BookSearchResult[], 
       body: JSON.stringify({
         model,
         messages: [
-          { role: 'system', content: 'Ты переоцениваешь релевантность книг по запросу. Возвращаешь только JSON.' },
+          { role: 'system', content: loadPromptSettings().reranker.system },
           { role: 'user', content: buildRerankPrompt(query, items) },
         ],
         temperature: 0.1,
@@ -70,11 +71,7 @@ export async function rerankWithLlm(query: string, results: BookSearchResult[], 
 }
 
 function buildRerankPrompt(query: string, items: Array<{ id: number; title: string; author: string; snippet: string }>): string {
-  return [
-    `Запрос: ${query}`,
-    'Оцени каждую книгу от 0 до 1 по релевантности запросу. 0 = не подходит, 1 = идеально.',
-    'Верни JSON: { "scores": [{ "id": <number>, "score": <number 0..1> }, ...] }',
-    'Книги:',
-    ...items.map(item => `- id=${item.id} | ${item.title} — ${item.author || 'автор не указан'}${item.snippet ? ` | ${item.snippet}` : ''}`),
-  ].join('\n');
+  const bookLines = items.map(item => `- id=${item.id} | ${item.title} — ${item.author || 'автор не указан'}${item.snippet ? ` | ${item.snippet}` : ''}`).join('\n');
+  const template = loadPromptSettings().reranker.user;
+  return template.replace('{{query}}', query).replace('{{books}}', bookLines);
 }

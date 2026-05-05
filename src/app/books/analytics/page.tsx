@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
 import BookReaderModal from "@/components/books/BookReaderModal";
+import PromptSettingsModal from "@/components/books/PromptSettingsModal";
 import type { BookItem } from "@/lib/books/types";
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES } from "@/lib/books/types";
 import { formatSize } from "@/lib/files/formatters";
@@ -289,6 +290,7 @@ export default function BookAnalyticsPage() {
   const [error, setError] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [promptSettingsOpen, setPromptSettingsOpen] = useState(false);
 
   const booksById = useMemo(() => new Map(books.map(book => [book.id, book])), [books]);
   const selectedRecommendation = useMemo(
@@ -1155,6 +1157,9 @@ export default function BookAnalyticsPage() {
                   <button onClick={() => generateRecommendation()} disabled={generatingId !== null}>
                     <Sparkles size={16} /> {generatingId === "new" ? "Анализ..." : "Сделать подборку"}
                   </button>
+                  <button onClick={() => setPromptSettingsOpen(true)} title="Настройки промтов" style={{ flexShrink: 0 }}>
+                    <Menu size={16} /> Промты
+                  </button>
                 </div>
               </section>
               {renderSearchDiagnostics()}
@@ -1238,6 +1243,7 @@ export default function BookAnalyticsPage() {
       )}
 
       {readerContext && <BookReaderModal book={readerContext} onClose={() => setReaderContext(null)} />}
+      {promptSettingsOpen && <PromptSettingsModal onClose={() => setPromptSettingsOpen(false)} />}
 
       <nav className={styles["mobileBottomNav"]}>
         <Link href="/" className={styles["mobileNavItem"]}><HardDrive size={22} /><span>Диск</span></Link>

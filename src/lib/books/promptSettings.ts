@@ -1,0 +1,131 @@
+import fs from 'fs';
+import path from 'path';
+
+const SETTINGS_PATH = path.join(process.cwd(), 'data', 'prompt-settings.json');
+
+export interface PromptSettings {
+  recommendation: {
+    system: string;
+  };
+  studyPlan: {
+    system: string;
+  };
+  reviewBook: {
+    system: string;
+  };
+  queryExpand: {
+    system: string;
+    user: string;
+  };
+  aiMetadata: {
+    system: string;
+    user: string;
+  };
+  reranker: {
+    system: string;
+    user: string;
+  };
+  fileMetadata: {
+    system: string;
+  };
+}
+
+export const DEFAULT_PROMPTS: PromptSettings = {
+  recommendation: {
+    system: [
+      'You are a rigorous learning curator. Use only the provided shortlisted book metadata.',
+      'Return JSON with keys: title, pitch, answer, mustHaveRationale, books, learningPath, practiceTasks, selfCheck, reasons.',
+      'books is an array of objects: bookId, priority, section, why, useFor, checkYourself, keyQuestions.',
+      'Write in Russian. Explain why each selected book is needed and how to use it. Do not invent book ids.',
+    ].join(' '),
+  },
+  studyPlan: {
+    system: [
+      'Create a practical study plan from selected books only. Return JSON with keys title, duration, phases, rules, checkpoints.',
+      'Each phase must include title, duration, bookIds, goal, tasks, selfCheck. Write in Russian.',
+      'Explain how to study, in what order, and how the learner should test themselves.',
+    ].join(' '),
+  },
+  reviewBook: {
+    system: [
+      'Decide whether a user-added book belongs in the must-have list for the topic.',
+      'Return JSON: approved boolean, reason string, why string, useFor string, checkYourself string, keyQuestions array.',
+      'Approve only if the book materially improves the learning path. Write in Russian.',
+    ].join(' '),
+  },
+  queryExpand: {
+    system: 'Ты помогаешь книжному поиску. Возвращаешь только JSON.',
+    user: [
+      'Запрос пользователя: "{{query}}"',
+      'Расширь его синонимами и смежными темами на русском и английском.',
+      'Верни JSON: { "expandedQuery": "строка с ключевыми словами через пробел", "synonyms": ["..."] }',
+      'Не выдумывай авторов и конкретные книги. Только темы и термины.',
+    ].join('\n'),
+  },
+  aiMetadata: {
+    system: 'Ты — библиотечный редактор. Возвращаешь только JSON.',
+    user: [
+      'Сгенерируй недостающие метаданные книги. Если данных мало — верни пустые поля.',
+      'Верни строго JSON со схемой:',
+      '{ "description": string, "tags": string[], "category": string, "language": string }',
+      'description: 2–4 предложения о книге, без цитат и markdown.',
+      'tags: 3–8 коротких тегов (одно-два слова).',
+      'category: одна короткая категория (например "Программирование", "Психология").',
+      'language: ISO-код языка книги ("ru", "en", ...).',
+      'Не выдумывай факты. Если не уверен — оставь поле пустой строкой или пустым массивом.',
+    ].join('\n'),
+  },
+  reranker: {
+    system: 'Ты переоцениваешь релевантность книг по запросу. Возвращаешь только JSON.',
+    user: [
+      'Запрос: {{query}}',
+      'Оцени каждую книгу от 0 до 1 по релевантности запросу. 0 = не подходит, 1 = идеально.',
+      'Верни JSON: { "scores": [{ "id": <number>, "score": <number 0..1> }, ...] }',
+      'Книги:',
+      '{{books}}',
+    ].join('\n'),
+  },
+  fileMetadata: {
+    system: 'Extract book metadata. Return only JSON with keys filename, author, year, description, tags. tags must be short Russian or English topic labels.',
+  },
+};
+
+let cached: PromptSettings | null = null;
+
+export function loadPromptSettings(): PromptSettings {
+  if (cached) return cached;
+  try {
+    const raw = fs.readFileSync(SETTINGS_PATH, 'utf-8');
+    const saved = JSON.parse(raw) as Partial<PromptSettings>;
+    cached = deepMerge(DEFAULT_PROMPTS, saved);
+    return cached;
+  } catch {
+    return DEFAULT_PROMPTS;
+  }
+}
+
+export function savePromptSettings(settings: PromptSettings): void {
+  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(settings, null, 2), 'utf-8');
+  cached = settings;
+}
+
+export function resetPromptSettings(): PromptSettings {
+  try {
+    fs.unlinkSync(SETTINGS_PATH);
+  } catch {}
+  cached = null;
+  return DEFAULT_PROMPTS;
+}
+
+function deepMerge<T extends object>(base: T, override: Partial<T>): T {
+  const result = { ...base };
+  for (const key in override) {
+    const val = override[key];
+    if (val && typeof val === 'object' && !Array.isArray(val) && typeof base[key] === 'object') {
+      (result as any)[key] = deepMerge((base as any)[key], val as any);
+    } else if (val !== undefined && val !== null && val !== '') {
+      (result as any)[key] = val;
+    }
+  }
+  return result;
+}
