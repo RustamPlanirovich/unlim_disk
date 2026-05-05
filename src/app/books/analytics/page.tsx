@@ -8,14 +8,21 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronRight,
+  Database,
+  Download,
   FilePlus2,
+  FileText,
   Folder,
   HardDrive,
   ListChecks,
   Menu,
+  Pause,
+  Play,
   RefreshCw,
   Search,
   Sparkles,
+  Square,
+  Trash2,
   X,
 } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
@@ -69,9 +76,82 @@ interface SavedBookRecommendation {
   practiceTasks: string[];
   selfCheck: string[];
   studyPlan?: SavedStudyPlan;
+  retrievalDiagnostics?: SavedRetrievalDiagnostics;
   createdAt: number;
   updatedAt: number;
   sourceBookCount: number;
+}
+
+interface SavedRetrievalDiagnostics {
+  topic: string;
+  totalBookCount: number;
+  retrievedCandidateCount: number;
+  shortlistedBookCount: number;
+  semanticEnabled: boolean;
+  generatedAt: number;
+  topCandidates: SavedRetrievalCandidate[];
+}
+
+interface SavedRetrievalCandidate {
+  bookId: number;
+  filename: string;
+  searchScore: number;
+  matchReason: string[];
+}
+
+interface SearchIndexStats {
+  dbSizeBytes: number;
+  totalBooks: number;
+  booksWithDescription: number;
+  booksWithEmbeddings: number;
+  booksWithExtractedText: number;
+  activeEmbeddingModel: string;
+  staleEmbeddingRows: number;
+  pendingJobs: number;
+  runningJobs: number;
+  failedJobs: number;
+  averageSearchLatencyMs: number | null;
+  p95SearchLatencyMs: number | null;
+  searchLatencySamples: number;
+  lastRebuildAt: number | null;
+}
+
+interface SearchIndexWorkerStatus {
+  running: boolean;
+  paused: boolean;
+  processing: boolean;
+  lastTickAt: number | null;
+  lastProcessed: number;
+  lastCompleted: number;
+  lastFailed: number;
+  lastError: string;
+}
+
+interface SearchEvalSetSummary {
+  queryCount: number;
+  evaluatedQueryCount: number;
+  expectedBookCount: number;
+}
+
+interface SearchEvalRunResult {
+  queryCount: number;
+  evaluatedQueryCount: number;
+  expectedBookCount: number;
+  recallAt20: number | null;
+  recallAt50: number | null;
+  noMetadataTop20: number;
+  durationMs: number;
+}
+
+interface SearchDiagnosticResult {
+  id: number;
+  filename: string;
+  author: string;
+  year: string;
+  path: string;
+  combinedScore: number;
+  keywordScore: number;
+  semanticScore: number;
 }
 
 interface FolderItem {
@@ -127,6 +207,7 @@ function normalizeRecommendation(raw: Partial<SavedBookRecommendation>): SavedBo
   if (typeof raw.answer === "string") normalized.answer = raw.answer;
   if (typeof raw.mustHaveRationale === "string") normalized.mustHaveRationale = raw.mustHaveRationale;
   if (raw.studyPlan) normalized.studyPlan = raw.studyPlan;
+  if (raw.retrievalDiagnostics) normalized.retrievalDiagnostics = raw.retrievalDiagnostics;
   return normalized;
 }
 
@@ -144,6 +225,16 @@ export default function BookAnalyticsPage() {
   const [selectedRecommendationId, setSelectedRecommendationId] = useState<string | null>(null);
   const [pickerPath, setPickerPath] = useState("/");
   const [pickerSearch, setPickerSearch] = useState("");
+  const [indexStats, setIndexStats] = useState<SearchIndexStats | null>(null);
+  const [indexBusy, setIndexBusy] = useState(false);
+  const [diagnosticQuery, setDiagnosticQuery] = useState("маркетинг");
+  const [diagnosticResults, setDiagnosticResults] = useState<SearchDiagnosticResult[]>([]);
+  const [diagnosticLoading, setDiagnosticLoading] = useState(false);
+  const [workerStatus, setWorkerStatus] = useState<SearchIndexWorkerStatus | null>(null);
+  const [indexAction, setIndexAction] = useState<string | null>(null);
+  const [evalSet, setEvalSet] = useState<SearchEvalSetSummary | null>(null);
+  const [evalResult, setEvalResult] = useState<SearchEvalRunResult | null>(null);
+  const [evalBusy, setEvalBusy] = useState(false);
   const [error, setError] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -188,6 +279,7 @@ export default function BookAnalyticsPage() {
       setDiskItems(allItems);
       setBooks(allBooks);
       setRecommendations((recommendationData.recommendations || []).map(normalizeRecommendation));
+      refreshIndexStats();
     } catch {
       setError("Не удалось загрузить аналитику");
     } finally {
@@ -213,6 +305,99 @@ export default function BookAnalyticsPage() {
     const normalized = normalizeRecommendation(next);
     setRecommendations(prev => [normalized, ...prev.filter(item => item.id !== normalized.id)]);
     if (pickerFor?.id === normalized.id) setPickerFor(normalized);
+  };
+
+  const refreshIndexStats = async () => {
+    try {
+      const res = await fetch("/api/books/search-index");
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setIndexStats(data.stats || null);
+        setWorkerStatus(data.worker || null);
+        setEvalSet(data.evalSet || null);
+      }
+    } catch {}
+  };
+
+  const runIndexAction = async (action: string, params = "") => {
+    if (indexBusy || indexAction) return;
+    setIndexBusy(true);
+    setIndexAction(action);
+    setError("");
+    try {
+      const res = await fetch(`/api/books/search-index?action=${action}${params}`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Не удалось выполнить действие с индексом");
+      setIndexStats(data.stats || null);
+      if (data.evalSet) setEvalSet(data.evalSet);
+      if (data.worker) setWorkerStatus(data.worker);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось выполнить действие с индексом");
+    } finally {
+      setIndexBusy(false);
+      setIndexAction(null);
+    }
+  };
+
+  const saveDiagnosticAsEval = async () => {
+    const query = diagnosticQuery.trim();
+    const expectedBookIds = diagnosticResults.map(result => result.id);
+    if (!query || expectedBookIds.length === 0 || evalBusy) return;
+    setEvalBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/books/search-index?action=save-eval-query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, expectedBookIds }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Не удалось сохранить эталон");
+      setEvalSet(data.evalSet || null);
+      setIndexStats(data.stats || null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось сохранить эталон");
+    } finally {
+      setEvalBusy(false);
+    }
+  };
+
+  const runQualityEval = async () => {
+    if (evalBusy) return;
+    setEvalBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/books/search-index?action=run-eval", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Не удалось посчитать качество");
+      setEvalResult(data.evalResult || null);
+      setEvalSet(data.evalSet || null);
+      setIndexStats(data.stats || null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось посчитать качество");
+    } finally {
+      setEvalBusy(false);
+    }
+  };
+
+  const runDiagnosticSearch = async () => {
+    const query = diagnosticQuery.trim();
+    if (!query || diagnosticLoading) return;
+    setDiagnosticLoading(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/books/search?q=${encodeURIComponent(query)}&limit=5`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Не удалось выполнить поиск");
+      setDiagnosticResults(Array.isArray(data.results) ? data.results : []);
+      if (typeof data.indexedBookCount === "number") {
+        setIndexStats(prev => prev ? { ...prev, totalBooks: data.indexedBookCount } : prev);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось выполнить поиск");
+    } finally {
+      setDiagnosticLoading(false);
+    }
   };
 
   const generateRecommendation = async (existing?: SavedBookRecommendation) => {
@@ -299,11 +484,131 @@ export default function BookAnalyticsPage() {
     return new Date(value).toLocaleString([], { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   };
 
+  const formatLatency = (value: number | null | undefined) => {
+    if (typeof value !== "number") return "нет данных";
+    return `${value} мс`;
+  };
+
+  const formatRecall = (value: number | null | undefined) => {
+    if (typeof value !== "number") return "нет данных";
+    return `${Math.round(value * 100)}%`;
+  };
+
   const openPicker = (recommendation: SavedBookRecommendation) => {
     setPickerFor(recommendation);
     setPickerPath("/");
     setPickerSearch("");
   };
+
+  const renderSearchDiagnostics = () => (
+    <section className={styles["diagnostics"]}>
+      <div className={styles["diagnosticTop"]}>
+        <div>
+          <h2>Индекс поиска</h2>
+          <p>{indexStats ? `${indexStats.totalBooks} книг · ${indexStats.booksWithDescription} с описанием · ${indexStats.booksWithExtractedText} с текстом · ${indexStats.booksWithEmbeddings} с embeddings` : "Статистика индекса недоступна"}</p>
+        </div>
+        <div className={styles["cardActions"]}>
+          <button className={styles["iconBtn"]} onClick={refreshIndexStats} title="Обновить статистику" aria-label="Обновить статистику">
+            <RefreshCw size={16} />
+          </button>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("rebuild")} disabled={indexBusy}>
+            <RefreshCw size={16} className={indexAction === "rebuild" ? styles["spin"] : ""} /> {indexAction === "rebuild" ? "Индекс..." : "Rebuild"}
+          </button>
+        </div>
+      </div>
+
+      {indexStats && (
+        <div className={styles["diagnosticStats"]}>
+          <span>очередь {indexStats.pendingJobs}</span>
+          <span>в работе {indexStats.runningJobs}</span>
+          <span>ошибки {indexStats.failedJobs}</span>
+          <span>avg {formatLatency(indexStats.averageSearchLatencyMs)}</span>
+          <span>p95 {formatLatency(indexStats.p95SearchLatencyMs)}</span>
+          <span>замеров {indexStats.searchLatencySamples}</span>
+          <span>rebuild {indexStats.lastRebuildAt ? formatDate(indexStats.lastRebuildAt) : "нет данных"}</span>
+          {indexStats.activeEmbeddingModel && <span>model {indexStats.activeEmbeddingModel}</span>}
+          {indexStats.staleEmbeddingRows > 0 && <span>stale embeddings {indexStats.staleEmbeddingRows}</span>}
+          {evalSet && <span>eval {evalSet.evaluatedQueryCount}/{evalSet.queryCount}</span>}
+          <span>{formatSize(indexStats.dbSizeBytes)}</span>
+        </div>
+      )}
+
+      <div className={styles["qualityPanel"]}>
+        <div className={styles["qualityStats"]}>
+          <strong>Quality eval</strong>
+          <span>{evalSet ? `${evalSet.queryCount} запросов · ${evalSet.expectedBookCount} эталонных книг` : "набор не создан"}</span>
+          {evalResult && <em>recall@20 {formatRecall(evalResult.recallAt20)} · recall@50 {formatRecall(evalResult.recallAt50)} · без metadata top20 {evalResult.noMetadataTop20}</em>}
+        </div>
+        <div className={styles["workerActions"]}>
+          <button className={styles["indexButton"]} onClick={saveDiagnosticAsEval} disabled={evalBusy || diagnosticResults.length === 0}>
+            <CheckCircle2 size={16} /> Эталон
+          </button>
+          <button className={styles["indexButton"]} onClick={runQualityEval} disabled={evalBusy || !evalSet || evalSet.evaluatedQueryCount === 0}>
+            <ListChecks size={16} /> {evalBusy ? "Считаю..." : "Eval"}
+          </button>
+        </div>
+      </div>
+
+      <div className={styles["workerPanel"]}>
+        <div className={styles["workerStatus"]}>
+          <strong>{workerStatus?.running ? workerStatus.paused ? "Worker на паузе" : workerStatus.processing ? "Worker обрабатывает" : "Worker запущен" : "Worker остановлен"}</strong>
+          <span>
+            {workerStatus?.lastTickAt ? `тик ${formatDate(workerStatus.lastTickAt)}` : "тик ещё не выполнялся"}
+            {workerStatus ? ` · ok ${workerStatus.lastCompleted} · fail ${workerStatus.lastFailed}` : ""}
+          </span>
+          {workerStatus?.lastError && <em>{workerStatus.lastError}</em>}
+        </div>
+        <div className={styles["workerActions"]}>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-embeddings", "&limit=1000")} disabled={indexBusy}>
+            <Database size={16} /> Embeddings
+          </button>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("enqueue-extract-text", "&limit=200")} disabled={indexBusy}>
+            <FileText size={16} /> Extract
+          </button>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("cleanup-embeddings")} disabled={indexBusy || !indexStats?.staleEmbeddingRows}>
+            <Trash2 size={16} /> Cleanup
+          </button>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("export-db")} disabled={indexBusy}>
+            <Download size={16} /> Export
+          </button>
+          <button className={styles["iconBtn"]} onClick={() => runIndexAction("start-worker")} disabled={indexBusy || workerStatus?.running === true} title="Запустить worker" aria-label="Запустить worker">
+            <Play size={16} />
+          </button>
+          <button className={styles["iconBtn"]} onClick={() => runIndexAction("pause-worker")} disabled={indexBusy || workerStatus?.running !== true || workerStatus?.paused === true} title="Пауза worker" aria-label="Пауза worker">
+            <Pause size={16} />
+          </button>
+          <button className={styles["iconBtn"]} onClick={() => runIndexAction("resume-worker")} disabled={indexBusy || workerStatus?.running !== true || workerStatus?.paused !== true} title="Продолжить worker" aria-label="Продолжить worker">
+            <Play size={16} />
+          </button>
+          <button className={styles["iconBtn"]} onClick={() => runIndexAction("stop-worker")} disabled={indexBusy || workerStatus?.running !== true} title="Остановить worker" aria-label="Остановить worker">
+            <Square size={16} />
+          </button>
+        </div>
+      </div>
+
+      <div className={styles["diagnosticSearch"]}>
+        <div className={styles["diagnosticInput"]}>
+          <Search size={16} />
+          <input value={diagnosticQuery} onChange={e => setDiagnosticQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") runDiagnosticSearch(); }} placeholder="Тестовый поиск" />
+        </div>
+        <button className={styles["indexButton"]} onClick={runDiagnosticSearch} disabled={diagnosticLoading}>
+          <Search size={16} /> {diagnosticLoading ? "Поиск..." : "Найти"}
+        </button>
+      </div>
+
+      {diagnosticResults.length > 0 && (
+        <div className={styles["diagnosticResults"]}>
+          {diagnosticResults.map(result => (
+            <div key={result.id} className={styles["diagnosticResult"]}>
+              <strong>{result.filename}</strong>
+              <span>{[result.author, result.year, result.path].filter(Boolean).join(" · ")}</span>
+              <small>{result.combinedScore.toFixed(3)} · kw {result.keywordScore.toFixed(3)} · sem {result.semanticScore.toFixed(3)}</small>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
 
   const pickerItems = useMemo(() => {
     const items = childrenByPath.get(pickerPath) || [];
@@ -377,6 +682,7 @@ export default function BookAnalyticsPage() {
       .map(item => ({ entry: item, book: booksById.get(item.bookId) }))
       .filter((item): item is { entry: SavedRecommendedBook; book: BookItem } => Boolean(item.book));
     const approvedCount = recommendation.books.filter(item => item.aiStatus !== "rejected").length;
+    const retrieval = recommendation.retrievalDiagnostics;
 
     return (
       <article className={styles["detailPage"]}>
@@ -400,6 +706,11 @@ export default function BookAnalyticsPage() {
             <div className={styles["meta"]}>
               {recommendation.topic} · обновлено {formatDate(recommendation.updatedAt)} · AI просмотрел книг: {recommendation.sourceBookCount}
             </div>
+            {retrieval && (
+              <div className={styles["meta"]}>
+                retrieval: {retrieval.shortlistedBookCount}/{retrieval.retrievedCandidateCount} кандидатов · {retrieval.semanticEnabled ? "semantic on" : "keyword only"} · {formatDate(retrieval.generatedAt)}
+              </div>
+            )}
           </div>
           <div className={styles["detailCounters"]}>
             <span>{approvedCount} книг</span>
@@ -530,18 +841,21 @@ export default function BookAnalyticsPage() {
 
         <div className={styles["content"]}>
           {!selectedRecommendation && (
-            <section className={styles["compose"]}>
-              <div>
-                <h2>Новая must-have подборка</h2>
-                <p>AI смотрит индексированную библиотеку, выбирает обязательные книги и объясняет порядок изучения.</p>
-              </div>
-              <div className={styles["controls"]}>
-                <input value={topic} onChange={e => setTopic(e.target.value)} onKeyDown={e => { if (e.key === "Enter") generateRecommendation(); }} placeholder="Например: системный дизайн, переговоры, маркетинг B2B" />
-                <button onClick={() => generateRecommendation()} disabled={generatingId !== null}>
-                  <Sparkles size={16} /> {generatingId === "new" ? "Анализ..." : "Сделать подборку"}
-                </button>
-              </div>
-            </section>
+            <>
+              <section className={styles["compose"]}>
+                <div>
+                  <h2>Новая must-have подборка</h2>
+                  <p>AI смотрит индексированную библиотеку, выбирает обязательные книги и объясняет порядок изучения.</p>
+                </div>
+                <div className={styles["controls"]}>
+                  <input value={topic} onChange={e => setTopic(e.target.value)} onKeyDown={e => { if (e.key === "Enter") generateRecommendation(); }} placeholder="Например: системный дизайн, переговоры, маркетинг B2B" />
+                  <button onClick={() => generateRecommendation()} disabled={generatingId !== null}>
+                    <Sparkles size={16} /> {generatingId === "new" ? "Анализ..." : "Сделать подборку"}
+                  </button>
+                </div>
+              </section>
+              {renderSearchDiagnostics()}
+            </>
           )}
 
           {error && <div className={styles["error"]}>{error}</div>}

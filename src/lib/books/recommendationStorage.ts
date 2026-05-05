@@ -18,6 +18,7 @@ export interface SavedBookRecommendation {
   practiceTasks: string[];
   selfCheck: string[];
   studyPlan?: SavedStudyPlan;
+  retrievalDiagnostics?: SavedRetrievalDiagnostics;
   createdAt: number;
   updatedAt: number;
   sourceBookCount: number;
@@ -53,6 +54,23 @@ export interface SavedStudyPlanPhase {
   selfCheck: string[];
 }
 
+export interface SavedRetrievalDiagnostics {
+  topic: string;
+  totalBookCount: number;
+  retrievedCandidateCount: number;
+  shortlistedBookCount: number;
+  semanticEnabled: boolean;
+  generatedAt: number;
+  topCandidates: SavedRetrievalCandidate[];
+}
+
+export interface SavedRetrievalCandidate {
+  bookId: number;
+  filename: string;
+  searchScore: number;
+  matchReason: string[];
+}
+
 function sanitizeGroupId(groupId: string): string {
   return groupId.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
@@ -83,6 +101,8 @@ function normalizeRecommendation(groupId: string, value: Partial<SavedBookRecomm
   if (typeof value.pitch === 'string') normalized.pitch = value.pitch;
   if (typeof value.answer === 'string') normalized.answer = value.answer;
   if (typeof value.mustHaveRationale === 'string') normalized.mustHaveRationale = value.mustHaveRationale;
+  const retrievalDiagnostics = normalizeRetrievalDiagnostics(value.retrievalDiagnostics);
+  if (retrievalDiagnostics) normalized.retrievalDiagnostics = retrievalDiagnostics;
   const studyPlan = normalizeStudyPlan(value.studyPlan);
   if (studyPlan) normalized.studyPlan = studyPlan;
   return normalized;
@@ -161,6 +181,38 @@ function normalizeStudyPlanPhase(value: unknown): SavedStudyPlanPhase | undefine
   if (typeof raw.duration === 'string') phase.duration = raw.duration;
   if (typeof raw.goal === 'string') phase.goal = raw.goal;
   return phase;
+}
+
+function normalizeRetrievalDiagnostics(value: unknown): SavedRetrievalDiagnostics | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Partial<SavedRetrievalDiagnostics>;
+  const topCandidates = Array.isArray(raw.topCandidates)
+    ? raw.topCandidates.map(normalizeRetrievalCandidate).filter((candidate): candidate is SavedRetrievalCandidate => Boolean(candidate)).slice(0, 20)
+    : [];
+  const topic = typeof raw.topic === 'string' ? raw.topic.trim().slice(0, 500) : '';
+  if (!topic && topCandidates.length === 0) return undefined;
+  return {
+    topic,
+    totalBookCount: Math.max(0, Math.floor(Number(raw.totalBookCount) || 0)),
+    retrievedCandidateCount: Math.max(0, Math.floor(Number(raw.retrievedCandidateCount) || 0)),
+    shortlistedBookCount: Math.max(0, Math.floor(Number(raw.shortlistedBookCount) || 0)),
+    semanticEnabled: raw.semanticEnabled === true,
+    generatedAt: Number(raw.generatedAt) || Date.now(),
+    topCandidates,
+  };
+}
+
+function normalizeRetrievalCandidate(value: unknown): SavedRetrievalCandidate | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Partial<SavedRetrievalCandidate>;
+  const bookId = Number(raw.bookId);
+  if (!Number.isFinite(bookId)) return undefined;
+  return {
+    bookId,
+    filename: typeof raw.filename === 'string' ? raw.filename.trim().slice(0, 500) : '',
+    searchScore: Math.max(0, Number(raw.searchScore) || 0),
+    matchReason: normalizeStringArray(raw.matchReason, 8),
+  };
 }
 
 export function loadBookRecommendations(groupId: string): SavedBookRecommendation[] {

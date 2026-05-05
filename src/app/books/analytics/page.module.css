@@ -71,6 +71,7 @@
 .compose,
 .card,
 .compactCard,
+.diagnostics,
 .detailPage,
 .filePicker {
   background: var(--neu-surface);
@@ -88,9 +89,17 @@
   margin-bottom: 18px;
 }
 
+.diagnostics {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  margin-bottom: 18px;
+}
+
 .compose h2,
 .card h2,
 .compactCard h2,
+.diagnostics h2,
 .filePicker h2 {
   margin: 0 0 4px;
   color: var(--md-sys-color-on-surface);
@@ -98,11 +107,13 @@
 
 .compose h2,
 .card h2,
-.compactCard h2 {
+.compactCard h2,
+.diagnostics h2 {
   font-size: 1.02rem;
 }
 
 .compose p,
+.diagnostics p,
 .summaryBlock p,
 .studyPlanPanel p,
 .filePicker p {
@@ -117,6 +128,7 @@
 }
 
 .controls input,
+.diagnosticInput input,
 .pickerSearch input {
   min-width: 0;
   flex: 1;
@@ -130,12 +142,14 @@
 }
 
 .controls input:focus,
+.diagnosticInput input:focus,
 .pickerSearch input:focus {
   outline: none;
   border-color: color-mix(in srgb, var(--md-sys-color-primary) 64%, transparent);
 }
 
 .controls button,
+.indexButton,
 .studyPlanPanel button,
 .iconBtn,
 .pathButton,
@@ -146,6 +160,7 @@
 }
 
 .controls button,
+.indexButton,
 .studyPlanPanel button {
   min-height: 42px;
   padding: 0 14px;
@@ -160,12 +175,154 @@
 }
 
 .controls button:disabled,
+.indexButton:disabled,
 .studyPlanPanel button:disabled,
 .iconBtn:disabled,
 .pathButton:disabled,
 .fileRow:disabled {
   opacity: 0.62;
   cursor: default;
+}
+
+.diagnosticTop,
+.diagnosticSearch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.diagnosticStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.diagnosticStats span {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 30%, transparent);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 82%, transparent);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.workerPanel {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 18%, transparent);
+}
+
+.qualityPanel {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-tertiary-container) 18%, transparent);
+}
+
+.workerStatus {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.qualityStats {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.workerStatus strong,
+.workerStatus span,
+.workerStatus em,
+.qualityStats strong,
+.qualityStats span,
+.qualityStats em {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workerStatus strong,
+.qualityStats strong {
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.9rem;
+}
+
+.workerStatus span,
+.qualityStats span {
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 74%, transparent);
+  font-size: 0.78rem;
+}
+
+.workerStatus em,
+.qualityStats em {
+  color: color-mix(in srgb, var(--md-sys-color-primary) 88%, var(--md-sys-color-on-surface));
+  font-size: 0.78rem;
+  font-style: normal;
+}
+
+.workerStatus em {
+  color: var(--md-sys-color-error);
+}
+
+.workerActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.diagnosticInput {
+  min-width: min(420px, 100%);
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.diagnosticResults {
+  display: grid;
+  gap: 6px;
+}
+
+.diagnosticResult {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.2fr) minmax(160px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 18%, transparent);
+}
+
+.diagnosticResult strong,
+.diagnosticResult span,
+.diagnosticResult small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diagnosticResult strong {
+  font-size: 0.86rem;
+}
+
+.diagnosticResult span,
+.diagnosticResult small {
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 72%, transparent);
+  font-size: 0.78rem;
 }
 
 .error {
@@ -759,8 +916,30 @@
     flex-direction: column;
   }
 
-  .controls button {
+  .controls button,
+  .indexButton {
     width: 100%;
+  }
+
+  .diagnosticTop,
+  .diagnosticSearch,
+  .workerPanel,
+  .qualityPanel {
+    align-items: stretch;
+    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+
+  .diagnosticTop .cardActions {
+    align-self: stretch;
+  }
+
+  .workerActions {
+    justify-content: stretch;
+  }
+
+  .diagnosticResult {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .card {

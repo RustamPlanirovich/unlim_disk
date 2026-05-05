@@ -16,10 +16,13 @@ import {
   setDiskMeta,
 } from './db';
 import { purgeExpired } from './operations';
+import { syncBookSearchIndex } from '@/lib/books/indexer';
+import { createLogger } from '@/lib/logger';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const INDEX_CAPTION = JSON.stringify({ type: 'disk-index-db' });
 const INDEX_FILENAME = 'disk.db';
+const logger = createLogger('disk-index-storage');
 
 function sanitizeGroupId(groupId: string): string {
   return groupId.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -211,6 +214,7 @@ export async function backupCurrentDiskDb(groupId: string): Promise<void> {
 export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<void> {
   const rows = diskIndexToRows(groupId, index);
   replaceGroupItems(groupId, rows);
+  syncBookSearchIndexBestEffort(groupId);
   setCachedDiskIndex(groupId, index);
   await backupDbToTelegram(groupId);
 }
@@ -357,7 +361,19 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
   }
 
   replaceGroupItems(groupId, Object.values(index.items).flat());
+  syncBookSearchIndexBestEffort(groupId);
   setCachedDiskIndex(groupId, index);
   await backupDbToTelegram(groupId);
   return index;
+}
+
+function syncBookSearchIndexBestEffort(groupId: string): void {
+  try {
+    syncBookSearchIndex(groupId);
+  } catch (error) {
+    logger.warn('Book search index sync failed after disk index replace', {
+      groupId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }

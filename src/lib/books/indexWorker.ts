@@ -1,0 +1,157 @@
+import { createLogger } from '@/lib/logger';
+import { WorkerLease } from '@/lib/state/lease';
+import { processBookIndexJobs } from './indexer';
+
+const logger = createLogger('book-index-worker');
+const POLL_INTERVAL_MS = 2_000;
+const JOB_BATCH_SIZE = 10;
+
+export interface BookIndexWorkerStatus {
+  running: boolean;
+  paused: boolean;
+  processing: boolean;
+  lastTickAt: number | null;
+  lastProcessed: number;
+  lastCompleted: number;
+  lastFailed: number;
+  lastError: string;
+}
+
+export interface BookIndexWorkerAutostartResult {
+  enabled: boolean;
+  reason: string;
+  status: BookIndexWorkerStatus;
+}
+
+class BookIndexWorker {
+  private readonly lease = new WorkerLease('book-index-worker');
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private running = false;
+  private paused = false;
+  private processing = false;
+  private lastTickAt: number | null = null;
+  private lastProcessed = 0;
+  private lastCompleted = 0;
+  private lastFailed = 0;
+  private lastError = '';
+
+  start(): BookIndexWorkerStatus {
+    if (this.running) return this.getStatus();
+    if (!this.lease.acquire()) {
+      logger.info('Another process holds the book-index-worker lease');
+      return this.getStatus();
+    }
+
+    this.running = true;
+    this.paused = false;
+    this.timer = setInterval(() => {
+      this.tick().catch((error: unknown) => {
+        this.lastError = error instanceof Error ? error.message : String(error);
+        logger.error('Worker tick failed', { message: this.lastError });
+      });
+    }, POLL_INTERVAL_MS);
+    if (typeof this.timer.unref === 'function') this.timer.unref();
+    this.tick().catch((error: unknown) => {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      logger.error('Initial worker tick failed', { message: this.lastError });
+    });
+    logger.info('Started');
+    return this.getStatus();
+  }
+
+  stop(): BookIndexWorkerStatus {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    this.running = false;
+    this.processing = false;
+    this.lease.release();
+    logger.info('Stopped');
+    return this.getStatus();
+  }
+
+  pause(): BookIndexWorkerStatus {
+    this.paused = true;
+    logger.info('Paused');
+    return this.getStatus();
+  }
+
+  resume(): BookIndexWorkerStatus {
+    this.paused = false;
+    logger.info('Resumed');
+    if (this.running) {
+      this.tick().catch((error: unknown) => {
+        this.lastError = error instanceof Error ? error.message : String(error);
+      });
+    }
+    return this.getStatus();
+  }
+
+  getStatus(): BookIndexWorkerStatus {
+    return {
+      running: this.running,
+      paused: this.paused,
+      processing: this.processing,
+      lastTickAt: this.lastTickAt,
+      lastProcessed: this.lastProcessed,
+      lastCompleted: this.lastCompleted,
+      lastFailed: this.lastFailed,
+      lastError: this.lastError,
+    };
+  }
+
+  private async tick(): Promise<void> {
+    if (!this.running || this.paused || this.processing) return;
+    this.processing = true;
+    this.lastTickAt = Date.now();
+    try {
+      const result = await processBookIndexJobs(JOB_BATCH_SIZE);
+      this.lastProcessed = result.processed;
+      this.lastCompleted = result.completed;
+      this.lastFailed = result.failed;
+      this.lastError = result.disabled ? 'Embedding provider disabled' : '';
+      if (result.processed > 0) {
+        logger.info('Processed jobs', {
+          processed: result.processed,
+          completed: result.completed,
+          failed: result.failed,
+          disabled: result.disabled,
+        });
+      }
+    } finally {
+      this.processing = false;
+    }
+  }
+}
+
+const worker = new BookIndexWorker();
+
+export function getBookIndexWorker(): BookIndexWorker {
+  return worker;
+}
+
+export function shouldAutostartBookIndexWorker(): boolean {
+  const value = process.env['BOOK_INDEX_WORKER_AUTOSTART']?.trim().toLowerCase();
+  if (value === '1' || value === 'true' || value === 'yes' || value === 'on') return true;
+  if (value === '0' || value === 'false' || value === 'no' || value === 'off') return false;
+  return process.env['NODE_ENV'] === 'production';
+}
+
+export function autostartBookIndexWorker(): BookIndexWorkerAutostartResult {
+  const workerInstance = getBookIndexWorker();
+  if (!shouldAutostartBookIndexWorker()) {
+    return {
+      enabled: false,
+      reason: 'disabled',
+      status: workerInstance.getStatus(),
+    };
+  }
+
+  const status = workerInstance.start();
+  return {
+    enabled: status.running,
+    reason: status.running ? 'started' : 'lease-unavailable',
+    status,
+  };
+}

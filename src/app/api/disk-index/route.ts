@@ -4,6 +4,7 @@ import { updateFileMetadata } from '@/lib/diskIndex/db';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 import { createLogger } from '@/lib/logger';
+import { syncBookSearchIndex, syncBookSearchIndexForIds } from '@/lib/books/indexer';
 
 const logger = createLogger('disk-index');
 
@@ -29,6 +30,7 @@ export async function POST(req: Request) {
     if (searchParams.get('action') === 'rebuild') {
       const groupId = getActiveGroupId();
       const index = await rebuildDiskIndex(groupId);
+      syncBookSearchIndex(groupId);
       return NextResponse.json({ success: true, buckets: Object.keys(index.items).length });
     }
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
@@ -53,6 +55,7 @@ export async function PATCH(req: Request) {
 
     const groupId = getActiveGroupId();
     updateFileMetadata(groupId, ids, update);
+    syncBookSearchIndexForIds(groupId, ids);
     invalidateDiskIndexCache(groupId);
     const index = await loadDiskIndex(groupId);
     const idSet = new Set(ids);

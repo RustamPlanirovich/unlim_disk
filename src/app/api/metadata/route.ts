@@ -7,6 +7,7 @@ import { getActiveGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
 import { updateFileMetadata } from "@/lib/diskIndex/db";
 import { invalidateDiskIndexCache } from "@/lib/diskIndex/storage";
+import { syncBookSearchIndexForIds } from "@/lib/books/indexer";
 
 const logger = createLogger('metadata');
 
@@ -80,6 +81,7 @@ export async function POST(req: Request) {
     }
 
     updateFileMetadata(groupId, idsToUpdate, sanitizedMetadata);
+    syncBookSearchIndexForIds(groupId, idsToUpdate);
     invalidateDiskIndexCache(groupId);
 
     return NextResponse.json({ success: true });

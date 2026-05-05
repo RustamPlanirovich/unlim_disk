@@ -46117,3 +46117,15 @@
 {"ts":"2026-05-04T16:27:59.118Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
 {"ts":"2026-05-04T16:27:59.120Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
 {"ts":"2026-05-04T16:27:59.580Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-05-04T16:35:25.093Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-04T16:35:25.144Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-04T16:35:25.401Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-04T16:35:25.683Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-04T16:35:25.683Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-04T16:35:26.143Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-05-05T01:47:50.214Z","level":"info","module":"book-index-worker","message":"Started"}
+{"ts":"2026-05-05T01:47:58.415Z","level":"info","module":"book-index-worker","message":"Stopped"}
+{"ts":"2026-05-05T03:18:31.440Z","level":"info","module":"instrumentation","message":"Book index worker autostart checked","meta":{"enabled":false,"reason":"disabled","running":false}}
+{"ts":"2026-05-05T03:18:56.573Z","level":"info","module":"book-index-worker","message":"Started"}
+{"ts":"2026-05-05T03:19:59.016Z","level":"info","module":"book-index-worker","message":"Paused"}
+{"ts":"2026-05-05T03:20:03.607Z","level":"info","module":"book-index-worker","message":"Resumed"}

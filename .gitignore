@@ -30,6 +30,13 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# local runtime databases
+data/book-search.db
+data/book-search.db-*
+data/backups/
+data/*.db-shm
+data/*.db-wal
+
 # env files (can opt-in for committing if needed)
 .env*
 

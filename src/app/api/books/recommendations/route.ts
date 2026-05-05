@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { getActiveGroupId } from '@/lib/groups/storage';
-import { loadDiskIndex } from '@/lib/diskIndex/storage';
+import { getItemById } from '@/lib/diskIndex/db';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES } from '@/lib/books/types';
+import { findRecommendationCandidates } from '@/lib/books/searchService';
 import {
   loadBookRecommendations,
   saveBookRecommendation,
   type SavedBookRecommendation,
   type SavedRecommendedBook,
+  type SavedRetrievalDiagnostics,
   type SavedStudyPlan,
 } from '@/lib/books/recommendationStorage';
 import { createLogger } from '@/lib/logger';
@@ -14,16 +16,19 @@ import { createLogger } from '@/lib/logger';
 export const dynamic = 'force-dynamic';
 
 const logger = createLogger('books-recommendations');
-const MAX_BOOKS_FOR_PROMPT = 1800;
+const MAX_RECOMMENDATION_CANDIDATES = 80;
 
 interface BookForAi {
   id: number;
   filename: string;
+  title: string;
   author: string;
   year: string;
   path: string;
   description: string;
   tags: string[];
+  searchScore: number;
+  matchReason: string[];
 }
 
 function isBook(item: any): boolean {
@@ -67,22 +72,72 @@ function toBookForAi(item: any): BookForAi {
   return {
     id: Number(item.id),
     filename: String(item.filename || ''),
+    title: cleanString(item.title, 240) || String(item.filename || '').replace(/\.[^.]+$/, ''),
     author: cleanString(item.author, 160),
     year: cleanString(item.year, 40),
     path: cleanString(item.path, 240),
     description: cleanString(item.description, 900),
     tags: Array.isArray(item.tags) ? item.tags.map((tag: unknown) => cleanString(tag, 64)).filter(Boolean).slice(0, 12) : [],
+    searchScore: Number(item.combinedScore) || 0,
+    matchReason: cleanStringArray(item.matchReason, 8, 60),
   };
 }
 
-async function loadBooksForAi(): Promise<BookForAi[]> {
-  const index = await loadDiskIndex(getActiveGroupId());
-  return Object.values(index.items)
-    .flat()
-    .filter(isBook)
+interface BooksForAiShortlist {
+  books: BookForAi[];
+  indexedBookCount: number;
+  candidateCount: number;
+  diagnostics: SavedRetrievalDiagnostics;
+}
+
+async function loadBooksForAi(groupId: string, topic: string): Promise<BooksForAiShortlist> {
+  const result = await findRecommendationCandidates(topic, {
+    groupId,
+    limit: MAX_RECOMMENDATION_CANDIDATES,
+    candidateLimit: 500,
+  });
+  const books = result.results
     .map(toBookForAi)
-    .filter(book => Number.isFinite(book.id) && book.filename)
-    .slice(0, MAX_BOOKS_FOR_PROMPT);
+    .filter(book => Number.isFinite(book.id) && book.filename);
+  return {
+    books,
+    indexedBookCount: result.indexedBookCount,
+    candidateCount: result.candidateCount,
+    diagnostics: {
+      topic: topic.trim(),
+      totalBookCount: result.indexedBookCount,
+      retrievedCandidateCount: result.candidateCount,
+      shortlistedBookCount: books.length,
+      semanticEnabled: books.some(book => book.matchReason.includes('semantic')),
+      generatedAt: Date.now(),
+      topCandidates: books.slice(0, 20).map(book => ({
+        bookId: book.id,
+        filename: book.filename,
+        searchScore: book.searchScore,
+        matchReason: book.matchReason,
+      })),
+    },
+  };
+}
+
+function loadBookForAiById(groupId: string, bookId: number): BookForAi | null {
+  const item = getItemById(groupId, bookId);
+  if (!item || !isBook(item)) return null;
+  const book = toBookForAi(item);
+  if (!Number.isFinite(book.id) || !book.filename) return null;
+  return book;
+}
+
+function loadBooksForAiByIds(groupId: string, bookIds: Iterable<number>): BookForAi[] {
+  const seen = new Set<number>();
+  const books: BookForAi[] = [];
+  for (const bookId of bookIds) {
+    if (!Number.isFinite(bookId) || seen.has(bookId)) continue;
+    seen.add(bookId);
+    const book = loadBookForAiById(groupId, bookId);
+    if (book) books.push(book);
+  }
+  return books;
 }
 
 async function callDeepSeek(messages: Array<{ role: 'system' | 'user'; content: string }>, temperature = 0.25) {
@@ -157,14 +212,15 @@ function mergeRecommendedBooks(base: SavedRecommendedBook[], additions: SavedRec
   return Array.from(byId.values()).sort((a, b) => a.priority - b.priority);
 }
 
-async function buildRecommendation(topic: string) {
-  const books = await loadBooksForAi();
+async function buildRecommendation(groupId: string, topic: string) {
+  const shortlist = await loadBooksForAi(groupId, topic);
+  const books = shortlist.books;
   const knownIds = new Set(books.map(book => book.id));
   const response = await callDeepSeek([
     {
       role: 'system',
       content: [
-        'You are a rigorous learning curator. Use only the provided book database metadata.',
+        'You are a rigorous learning curator. Use only the provided shortlisted book metadata.',
         'Return JSON with keys: title, pitch, answer, mustHaveRationale, books, learningPath, practiceTasks, selfCheck, reasons.',
         'books is an array of objects: bookId, priority, section, why, useFor, checkYourself, keyQuestions.',
         'Write in Russian. Explain why each selected book is needed and how to use it. Do not invent book ids.',
@@ -172,7 +228,17 @@ async function buildRecommendation(topic: string) {
     },
     {
       role: 'user',
-      content: JSON.stringify({ topic: topic.trim(), databaseBookCount: books.length, books }),
+      content: JSON.stringify({
+        topic: topic.trim(),
+        totalBookCount: shortlist.indexedBookCount,
+        candidateCount: books.length,
+        retrieval: {
+          keywordQuery: topic.trim(),
+          semanticEnabled: books.some(book => book.matchReason.includes('semantic')),
+          retrievedCandidateCount: shortlist.candidateCount,
+        },
+        books,
+      }),
     },
   ], 0.25);
   if (response.error) return response;
@@ -192,7 +258,8 @@ async function buildRecommendation(topic: string) {
   return {
     generated,
     recommendedBooks: recommendedBooks.length ? recommendedBooks : fallbackBooks,
-    sourceBookCount: books.length,
+    sourceBookCount: shortlist.indexedBookCount,
+    retrievalDiagnostics: shortlist.diagnostics,
   };
 }
 
@@ -219,10 +286,9 @@ function normalizeStudyPlan(value: Record<string, any>, allowedIds: Set<number>)
   };
 }
 
-async function buildStudyPlan(recommendation: SavedBookRecommendation) {
-  const books = await loadBooksForAi();
+async function buildStudyPlan(groupId: string, recommendation: SavedBookRecommendation) {
   const selectedIds = new Set(recommendation.books.length ? recommendation.books.map(book => book.bookId) : recommendation.bookIds);
-  const selectedBooks = books.filter(book => selectedIds.has(book.id));
+  const selectedBooks = loadBooksForAiByIds(groupId, selectedIds);
   const response = await callDeepSeek([
     {
       role: 'system',
@@ -249,12 +315,10 @@ async function buildStudyPlan(recommendation: SavedBookRecommendation) {
   return { studyPlan: normalizeStudyPlan(response.parsed || {}, selectedIds) };
 }
 
-async function reviewUserBook(recommendation: SavedBookRecommendation, bookId: number) {
-  const books = await loadBooksForAi();
-  const target = books.find(book => book.id === bookId);
-  if (!target) return { error: NextResponse.json({ error: 'Book not found' }, { status: 404 }) };
+async function reviewUserBook(groupId: string, recommendation: SavedBookRecommendation, target: BookForAi) {
+  const bookId = target.id;
   const selectedIds = new Set(recommendation.books.map(book => book.bookId));
-  const selectedBooks = books.filter(book => selectedIds.has(book.id));
+  const selectedBooks = loadBooksForAiByIds(groupId, selectedIds);
 
   const response = await callDeepSeek([
     {
@@ -314,7 +378,7 @@ export async function POST(req: Request) {
       if (!body.id) return NextResponse.json({ error: 'id required' }, { status: 400 });
       const recommendation = loadBookRecommendations(groupId).find(item => item.id === body.id);
       if (!recommendation) return NextResponse.json({ error: 'Recommendation not found' }, { status: 404 });
-      const result = await buildStudyPlan(recommendation);
+      const result = await buildStudyPlan(groupId, recommendation);
       if ('error' in result) return result.error;
       const saved = saveBookRecommendation(groupId, { ...recommendation, studyPlan: result.studyPlan, updatedAt: Date.now() });
       return NextResponse.json(saved);
@@ -324,6 +388,8 @@ export async function POST(req: Request) {
       if (!body.id || !Number.isInteger(body.bookId)) return NextResponse.json({ error: 'id and bookId required' }, { status: 400 });
       const recommendation = loadBookRecommendations(groupId).find(item => item.id === body.id);
       if (!recommendation) return NextResponse.json({ error: 'Recommendation not found' }, { status: 404 });
+      const target = loadBookForAiById(groupId, Number(body.bookId));
+      if (!target) return NextResponse.json({ error: 'Book not found' }, { status: 404 });
       const pendingBook: SavedRecommendedBook = {
         bookId: Number(body.bookId),
         priority: recommendation.books.length + 1,
@@ -338,7 +404,7 @@ export async function POST(req: Request) {
         bookIds: mergeRecommendedBooks(recommendation.books, [pendingBook]).map(book => book.bookId),
         updatedAt: Date.now(),
       });
-      const result = await reviewUserBook(pendingRecommendation, Number(body.bookId));
+      const result = await reviewUserBook(groupId, pendingRecommendation, target);
       if ('error' in result) return result.error;
       const nextBooks = result.reviewedBook.aiStatus === 'approved'
         ? mergeRecommendedBooks(pendingRecommendation.books, [result.reviewedBook])
@@ -356,7 +422,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'topic required' }, { status: 400 });
     }
 
-    const result = await buildRecommendation(body.topic);
+    const result = await buildRecommendation(groupId, body.topic);
     if ('error' in result) return result.error;
 
     const now = Date.now();
@@ -380,6 +446,7 @@ export async function POST(req: Request) {
       createdAt: previous?.createdAt || now,
       updatedAt: now,
       sourceBookCount: result.sourceBookCount || 0,
+      retrievalDiagnostics: result.retrievalDiagnostics,
     };
 
     const saved = saveBookRecommendation(groupId, nextRecommendation);
