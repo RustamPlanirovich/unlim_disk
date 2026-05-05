@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getActiveGroupId } from '@/lib/groups/storage';
-import { enqueueAiMetadataJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
+import { cancelPendingJobsByType, enqueueAiMetadataJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
 import { getBookIndexWorker } from '@/lib/books/indexWorker';
 import { getEmbeddingProviderConfig } from '@/lib/books/embeddingProvider';
 import { cleanupStaleBookEmbeddings, exportBookSearchDbSnapshot, getBookSearchEvalSetSummary, getDefaultSearchWeights, getExtendedBookSearchStats, getSearchWeights, listEditionGroups, setSearchWeights, upsertBookSearchEvalQuery } from '@/lib/books/searchDb';
@@ -69,6 +69,11 @@ export async function POST(req: Request) {
       });
     }
 
+    if (action === 'cancel-embeddings') {
+      cancelPendingJobsByType('embedding');
+      return NextResponse.json({ success: true, stats: getSearchStats(groupId), durationMs: Date.now() - startedAt });
+    }
+
     if (action === 'enqueue-extract-text') {
       const queuedExtractTextJobs = enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('limit'), 200));
       return NextResponse.json({
@@ -79,6 +84,11 @@ export async function POST(req: Request) {
         evalSet: getBookSearchEvalSetSummary(groupId),
         durationMs: Date.now() - startedAt,
       });
+    }
+
+    if (action === 'cancel-extract-text') {
+      cancelPendingJobsByType('extract-text');
+      return NextResponse.json({ success: true, stats: getSearchStats(groupId), durationMs: Date.now() - startedAt });
     }
 
     if (action === 'enqueue-metadata') {
@@ -93,6 +103,11 @@ export async function POST(req: Request) {
       });
     }
 
+    if (action === 'cancel-metadata') {
+      cancelPendingJobsByType('extract-metadata');
+      return NextResponse.json({ success: true, stats: getSearchStats(groupId), durationMs: Date.now() - startedAt });
+    }
+
     if (action === 'enqueue-ai-metadata') {
       const queuedAiMetadataJobs = enqueueAiMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
       return NextResponse.json({
@@ -103,6 +118,11 @@ export async function POST(req: Request) {
         evalSet: getBookSearchEvalSetSummary(groupId),
         durationMs: Date.now() - startedAt,
       });
+    }
+
+    if (action === 'cancel-ai-metadata') {
+      cancelPendingJobsByType('ai-metadata');
+      return NextResponse.json({ success: true, stats: getSearchStats(groupId), durationMs: Date.now() - startedAt });
     }
 
     if (action === 'rebuild-editions') {

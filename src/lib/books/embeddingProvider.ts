@@ -113,11 +113,19 @@ export function createEmbeddingProvider(): EmbeddingProvider {
     const apiUrl = process.env['BOOK_EMBEDDINGS_API_URL'] || '';
     const batchSize = parsePositiveInt(process.env['BOOK_EMBEDDINGS_BATCH_SIZE'], 64);
     const callApi = async (contents: string[]): Promise<Float32Array[]> => {
-      const response = await fetch(apiUrl, {
-        method: 'POST',
-        headers: buildEmbeddingHeaders(),
-        body: JSON.stringify({ model: config.model, input: contents }),
-      });
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 60_000);
+      let response: Response;
+      try {
+        response = await fetch(apiUrl, {
+          method: 'POST',
+          headers: buildEmbeddingHeaders(),
+          body: JSON.stringify({ model: config.model, input: contents }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
       if (!response.ok) {
         const details = await response.text().catch(() => '');
         throw new Error(`Embedding request failed: ${response.status} ${details.slice(0, 240)}`);
@@ -202,7 +210,7 @@ export function isEmbeddingProviderEnabled(): boolean {
 
 function buildEmbeddingHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const apiKey = process.env['BOOK_EMBEDDINGS_API_KEY'];
+  const apiKey = process.env['BOOK_EMBEDDINGS_API_KEY'] || process.env['DEEPSEEK_API_KEY'];
   if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
   return headers;
 }

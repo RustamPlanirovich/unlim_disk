@@ -125,10 +125,16 @@ class BookIndexWorker {
   }
 }
 
-const worker = new BookIndexWorker();
+declare global {
+  // eslint-disable-next-line no-var
+  var __bookIndexWorker: BookIndexWorker | undefined;
+}
 
 export function getBookIndexWorker(): BookIndexWorker {
-  return worker;
+  if (!globalThis.__bookIndexWorker) {
+    globalThis.__bookIndexWorker = new BookIndexWorker();
+  }
+  return globalThis.__bookIndexWorker;
 }
 
 export function shouldAutostartBookIndexWorker(): boolean {

@@ -250,9 +250,26 @@ export function enqueueAiMetadataJobs(groupId: string, limit = 500): number {
   return queued;
 }
 
+export function cancelPendingJobsByType(type: string): number {
+  const database = getBookSearchDb();
+  const result = database.prepare(`DELETE FROM book_index_jobs WHERE type = ? AND status = 'pending'`).run(type);
+  return result.changes;
+}
+
+const STUCK_JOB_TIMEOUT_MS = 5 * 60 * 1000;
+
 export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResult> {
   const database = getBookSearchDb();
   const now = Date.now();
+
+  // Reset jobs stuck in 'running' state (e.g. from a crashed/restarted worker)
+  database.prepare(`
+    UPDATE book_index_jobs
+    SET status = 'pending', run_after = 0
+    WHERE status = 'running'
+      AND updated_at < ?
+  `).run(now - STUCK_JOB_TIMEOUT_MS);
+
   const jobs = database.prepare(`
     SELECT id, book_id, type, attempts
     FROM book_index_jobs
