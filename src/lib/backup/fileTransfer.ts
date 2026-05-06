@@ -1,6 +1,6 @@
 import { Api } from 'telegram';
 import { CustomFile } from 'telegram/client/uploads';
-import { addItem } from '@/lib/diskIndex/operations';
+import { addItem, removeItems } from '@/lib/diskIndex/operations';
 import { findBackupTargetItem } from '@/lib/diskIndex/db';
 import { assertGroupCanAcceptUpload } from '@/lib/groups/limits';
 import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
@@ -70,7 +70,11 @@ function buildSingleFileMetadata(file: DiskIndexFileItem): string {
 }
 
 function buildChunkMetadata(file: DiskIndexFileItem, uploadId: string, chunkIndex: number, totalChunks: number): string {
-  return JSON.stringify(cleanMetadataObject({
+  return JSON.stringify(buildChunkMetadataObj(file, uploadId, chunkIndex, totalChunks));
+}
+
+function buildChunkMetadataObj(file: DiskIndexFileItem, uploadId: string, chunkIndex: number, totalChunks: number): Record<string, unknown> {
+  return cleanMetadataObject({
     filename: file.filename,
     originalFilename: file.filename,
     path: file.path,
@@ -86,7 +90,7 @@ function buildChunkMetadata(file: DiskIndexFileItem, uploadId: string, chunkInde
     category: file.category,
     tags: file.tags,
     isBroken: file.isBroken,
-  }));
+  });
 }
 
 function sameArray(a?: string[], b?: string[]): boolean {
@@ -180,6 +184,8 @@ async function syncMetadataToTarget(
   const totalChunks = ids.length;
   const messages = await client.getMessages(targetGroupId, { ids });
 
+  let needsReplace = false;
+
   for (let index = 0; index < messages.length; index++) {
     const msg = messages[index];
     if (!msg?.id) continue;
@@ -200,11 +206,84 @@ async function syncMetadataToTarget(
       }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (message.includes('MESSAGE_EDIT_TIME_EXPIRED')) {
+        needsReplace = true;
+        break;
+      }
       if (!message.includes('MESSAGE_NOT_MODIFIED')) throw error;
     }
   }
 
+  if (needsReplace) {
+    await replaceMessagesWithUpdatedCaptions(client, source, sourceGroupId, targetGroupId, target, ids, totalChunks);
+    return;
+  }
+
   addItem(targetGroupId, withSyncedMetadata(target, source, sourceGroupId));
+}
+
+async function replaceMessagesWithUpdatedCaptions(
+  client: any,
+  source: DiskIndexFileItem,
+  sourceGroupId: string,
+  targetGroupId: string,
+  target: DiskIndexFileItem,
+  targetIds: number[],
+  totalChunks: number,
+): Promise<void> {
+  const existingMessages = await client.getMessages(targetGroupId, { ids: targetIds });
+  const newIds: number[] = [];
+
+  for (let index = 0; index < targetIds.length; index++) {
+    const targetMsgId = targetIds[index];
+    if (targetMsgId === undefined) throw new Error(`Missing target message id at index ${index}`);
+
+    const existingMsg = existingMessages[index];
+    let existingParsed: any = {};
+    try {
+      if (existingMsg?.message) existingParsed = JSON.parse(existingMsg.message);
+    } catch {}
+
+    const uploadId = existingParsed.uploadId || `replaced-${Date.now()}`;
+    const caption = target.isChunked
+      ? JSON.stringify(buildChunkMetadataObj(source, uploadId, index, totalChunks))
+      : buildSingleFileMetadata(source);
+
+    let newMsgId: number;
+    try {
+      newMsgId = await forwardWithCaption(client, targetGroupId, targetGroupId, targetMsgId, caption);
+    } catch {
+      const msg = existingMsg;
+      if (!msg || !msg.media) throw new Error(`Message ${targetMsgId} not found or has no media`);
+      const downloaded = await client.downloadMedia(msg, {}) as Buffer | null;
+      if (!downloaded) throw new Error(`Download failed for message ${targetMsgId}`);
+      const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
+      const partName = totalChunks > 1 ? `${source.filename}.part${index}` : source.filename;
+      const customFile = new CustomFile(partName, buffer.length, '', buffer);
+      const fileHandle = await client.uploadFile({ file: customFile, workers: 4, maxBufferSize: buffer.length + 1 });
+      const sent = await client.sendFile(targetGroupId, {
+        file: fileHandle,
+        caption,
+        forceDocument: true,
+        attributes: [new Api.DocumentAttributeFilename({ fileName: partName })],
+      });
+      newMsgId = (sent as any).id as number;
+    }
+
+    newIds.push(newMsgId);
+  }
+
+  await client.deleteMessages(targetGroupId, targetIds, { revoke: true });
+  removeItems(targetGroupId, [target.id]);
+
+  const firstId = newIds[0];
+  if (firstId === undefined) throw new Error('No new message ids after replace');
+
+  addItem(targetGroupId, {
+    ...withSyncedMetadata(target, source, sourceGroupId),
+    id: firstId,
+    ...(target.isChunked ? { isChunked: true, chunkIds: newIds } : {}),
+  });
 }
 
 /**

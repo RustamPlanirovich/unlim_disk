@@ -156,52 +156,52 @@ export default function PromptSettingsModal({ onClose }: Props) {
   };
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.modal} onClick={e => e.stopPropagation()}>
-        <div className={styles.header}>
+    <div className={styles["overlay"]} onClick={onClose}>
+      <div className={styles["modal"]} onClick={e => e.stopPropagation()}>
+        <div className={styles["header"]}>
           <div>
-            <h2 className={styles.title}>Настройки промтов</h2>
-            <p className={styles.subtitle}>Кастомизация системных промтов для всех AI-функций</p>
+            <h2 className={styles["title"]}>Настройки промтов</h2>
+            <p className={styles["subtitle"]}>Кастомизация системных промтов для всех AI-функций</p>
           </div>
-          <button className={styles.closeBtn} onClick={onClose} aria-label="Закрыть"><X size={18} /></button>
+          <button className={styles["closeBtn"]} onClick={onClose} aria-label="Закрыть"><X size={18} /></button>
         </div>
 
-        {loading && <div className={styles.loading}>Загрузка...</div>}
-        {error && <div className={styles.errorBanner}>{error}</div>}
+        {loading && <div className={styles["loading"]}>Загрузка...</div>}
+        {error && <div className={styles["errorBanner"]}>{error}</div>}
 
         {settings && (
-          <div className={styles.body}>
+          <div className={styles["body"]}>
             {SECTIONS.map(section => {
               const isOpen = expanded === section.key;
               return (
-                <div key={section.key} className={styles.section}>
+                <div key={section.key} className={styles["section"]}>
                   <button
-                    className={styles.sectionHeader}
+                    className={styles["sectionHeader"]}
                     onClick={() => setExpanded(isOpen ? "" : section.key)}
                   >
-                    <span className={styles.sectionToggle}>
+                    <span className={styles["sectionToggle"]}>
                       {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                     </span>
-                    <span className={styles.sectionLabel}>{section.label}</span>
-                    <span className={styles.sectionDesc}>{section.description}</span>
+                    <span className={styles["sectionLabel"]}>{section.label}</span>
+                    <span className={styles["sectionDesc"]}>{section.description}</span>
                   </button>
 
                   {isOpen && (
-                    <div className={styles.fields}>
+                    <div className={styles["fields"]}>
                       {section.fields.map(field => {
                         const value = (settings as any)[section.key]?.[field.key] ?? "";
                         const defaultValue = (defaults as any)?.[section.key]?.[field.key] ?? "";
                         const isModified = value !== defaultValue;
                         return (
-                          <div key={field.key} className={styles.field}>
-                            <div className={styles.fieldHeader}>
-                              <label className={styles.fieldLabel}>
+                          <div key={field.key} className={styles["field"]}>
+                            <div className={styles["fieldHeader"]}>
+                              <label className={styles["fieldLabel"]}>
                                 {field.label}
-                                {isModified && <span className={styles.modifiedBadge}>изменён</span>}
+                                {isModified && <span className={styles["modifiedBadge"]}>изменён</span>}
                               </label>
                               {isModified && (
                                 <button
-                                  className={styles.resetFieldBtn}
+                                  className={styles["resetFieldBtn"]}
                                   onClick={() => handleResetField(section.key, field.key)}
                                   title="Сбросить к умолчанию"
                                 >
@@ -210,7 +210,7 @@ export default function PromptSettingsModal({ onClose }: Props) {
                               )}
                             </div>
                             <textarea
-                              className={styles.textarea}
+                              className={styles["textarea"]}
                               value={value}
                               onChange={e => handleChange(section.key, field.key, e.target.value)}
                               rows={field.key === "user" ? 8 : 5}
@@ -227,13 +227,13 @@ export default function PromptSettingsModal({ onClose }: Props) {
           </div>
         )}
 
-        <div className={styles.footer}>
-          <button className={styles.resetBtn} onClick={handleReset} disabled={saving}>
+        <div className={styles["footer"]}>
+          <button className={styles["resetBtn"]} onClick={handleReset} disabled={saving}>
             <RotateCcw size={15} /> Сбросить всё
           </button>
-          <div className={styles.footerRight}>
-            {saved && <span className={styles.savedMsg}>Сохранено</span>}
-            <button className={styles.saveBtn} onClick={handleSave} disabled={saving || loading}>
+          <div className={styles["footerRight"]}>
+            {saved && <span className={styles["savedMsg"]}>Сохранено</span>}
+            <button className={styles["saveBtn"]} onClick={handleSave} disabled={saving || loading}>
               <Save size={15} /> {saving ? "Сохранение..." : "Сохранить"}
             </button>
           </div>

@@ -59,3 +59,5 @@
 {"timestamp":1777985877640,"level":"error","event":"backup_failed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"failed","error":"400: MESSAGE_EDIT_TIME_EXPIRED (caused by messages.EditMessage)"}}
 {"timestamp":1777991087358,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
 {"timestamp":1777991183064,"level":"error","event":"backup_failed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"failed","error":"400: MESSAGE_EDIT_TIME_EXPIRED (caused by messages.EditMessage)"}}
+{"timestamp":1777991910683,"level":"info","event":"backup_started","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"running","lastProcessedIndex":0}}
+{"timestamp":1777995497689,"level":"info","event":"backup_completed","details":{"sourceGroupId":"-1003973563834","targetGroupIds":["-1005199758915"],"status":"completed","copied":1368,"skipped":25130,"failed":0}}
