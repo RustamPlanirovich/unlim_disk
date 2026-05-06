@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -188,6 +188,19 @@ interface SearchEvalRunResult {
   durationMs: number;
 }
 
+interface SearchIndexResponse {
+  stats?: SearchIndexStats | null;
+  worker?: SearchIndexWorkerStatus | null;
+  evalSet?: SearchEvalSetSummary | null;
+  weights?: SearchWeights;
+  defaultWeights?: SearchWeights;
+  error?: string;
+  queuedEmbeddingJobs?: number;
+  queuedExtractTextJobs?: number;
+  queuedMetadataJobs?: number;
+  queuedAiMetadataJobs?: number;
+}
+
 interface SearchDiagnosticResult {
   id: number;
   filename: string;
@@ -291,6 +304,8 @@ export default function BookAnalyticsPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [promptSettingsOpen, setPromptSettingsOpen] = useState(false);
+  const weightsSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const weightsAbortRef = useRef<AbortController | null>(null);
 
   const booksById = useMemo(() => new Map(books.map(book => [book.id, book])), [books]);
   const selectedRecommendation = useMemo(
@@ -361,6 +376,13 @@ export default function BookAnalyticsPage() {
   useEffect(() => { fetchData(); }, [fetchData]);
 
   useEffect(() => {
+    return () => {
+      if (weightsSaveTimerRef.current) clearTimeout(weightsSaveTimerRef.current);
+      weightsAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
     const hasPending = (indexStats?.pendingJobs ?? 0) > 0 || (indexStats?.runningJobs ?? 0) > 0;
     const workerActive = workerStatus?.running === true && workerStatus?.paused !== true;
     if (!hasPending && !workerActive) return;
@@ -386,37 +408,69 @@ export default function BookAnalyticsPage() {
     if (pickerFor?.id === normalized.id) setPickerFor(normalized);
   };
 
+  const applyIndexResponse = useCallback((data: SearchIndexResponse) => {
+    if (data.stats !== undefined) setIndexStats(data.stats);
+    if (data.worker !== undefined) setWorkerStatus(data.worker);
+    if (data.evalSet !== undefined) setEvalSet(data.evalSet);
+    if (data.weights !== undefined) setWeights(data.weights);
+    if (data.defaultWeights !== undefined) setDefaultWeights(data.defaultWeights);
+  }, []);
+
   const refreshIndexStats = async () => {
     try {
       const res = await fetch("/api/books/search-index");
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => ({})) as SearchIndexResponse;
       if (res.ok) {
-        setIndexStats(data.stats || null);
-        setWorkerStatus(data.worker || null);
-        setEvalSet(data.evalSet || null);
-        if (data.weights) setWeights(data.weights);
-        if (data.defaultWeights) setDefaultWeights(data.defaultWeights);
+        applyIndexResponse(data);
+      } else {
+        setError(data.error ?? "Не удалось обновить статистику индекса");
       }
-    } catch {}
+    } catch {
+      setError("Не удалось обновить статистику индекса");
+    }
   };
 
-  const updateWeights = async (next: SearchWeights) => {
-    setWeights(next);
+  const saveWeights = useCallback(async (next: SearchWeights) => {
+    weightsAbortRef.current?.abort();
+    const controller = new AbortController();
+    weightsAbortRef.current = controller;
     try {
-      await fetch("/api/books/search-index?action=set-weights", {
+      const res = await fetch("/api/books/search-index?action=set-weights", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(next),
+        signal: controller.signal,
       });
-    } catch {}
+      const data = await res.json().catch(() => ({})) as SearchIndexResponse;
+      if (!res.ok) throw new Error(data.error ?? "Не удалось сохранить веса поиска");
+      applyIndexResponse(data);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setError(err instanceof Error ? err.message : "Не удалось сохранить веса поиска");
+    }
+  }, [applyIndexResponse]);
+
+  const updateWeights = (next: SearchWeights) => {
+    setWeights(next);
+    setError("");
+    if (weightsSaveTimerRef.current) clearTimeout(weightsSaveTimerRef.current);
+    weightsSaveTimerRef.current = setTimeout(() => { saveWeights(next); }, 350);
   };
 
   const resetWeights = async () => {
     if (!defaultWeights) return;
+    if (weightsSaveTimerRef.current) clearTimeout(weightsSaveTimerRef.current);
+    weightsAbortRef.current?.abort();
     setWeights(defaultWeights);
+    setError("");
     try {
-      await fetch("/api/books/search-index?action=reset-weights", { method: "POST" });
-    } catch {}
+      const res = await fetch("/api/books/search-index?action=reset-weights", { method: "POST" });
+      const data = await res.json().catch(() => ({})) as SearchIndexResponse;
+      if (!res.ok) throw new Error(data.error ?? "Не удалось сбросить веса поиска");
+      applyIndexResponse(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось сбросить веса поиска");
+    }
   };
 
   const updateUserState = async (bookId: number, patch: Partial<Pick<BookUserState, "status" | "rating" | "notes">>) => {
@@ -480,19 +534,17 @@ export default function BookAnalyticsPage() {
     setError("");
     try {
       const res = await fetch(`/api/books/search-index?action=${action}${params}`, { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Не удалось выполнить действие с индексом");
-      setIndexStats(data.stats || null);
-      if (data.evalSet) setEvalSet(data.evalSet);
-      if (data.worker) setWorkerStatus(data.worker);
+      const data = await res.json().catch(() => ({})) as SearchIndexResponse;
+      if (!res.ok) throw new Error(data.error ?? "Не удалось выполнить действие с индексом");
+      applyIndexResponse(data);
 
-      if (action === "enqueue-extract-text" || action === "enqueue-embeddings") {
-        const queued = (data.queuedExtractTextJobs || 0) + (data.queuedEmbeddingJobs || 0);
+      if (action.startsWith("enqueue-")) {
+        const queued = (data.queuedExtractTextJobs ?? 0) + (data.queuedEmbeddingJobs ?? 0) + (data.queuedMetadataJobs ?? 0) + (data.queuedAiMetadataJobs ?? 0);
         if (queued > 0 && data.worker?.running !== true) {
           const startRes = await fetch(`/api/books/search-index?action=start-worker`, { method: "POST" });
-          const startData = await startRes.json().catch(() => ({}));
-          if (startData.worker) setWorkerStatus(startData.worker);
-          if (startData.stats) setIndexStats(startData.stats);
+          const startData = await startRes.json().catch(() => ({})) as SearchIndexResponse;
+          if (!startRes.ok) throw new Error(startData.error ?? "Очередь создана, но worker не запустился");
+          applyIndexResponse(startData);
         }
       }
     } catch (err) {
@@ -663,6 +715,20 @@ export default function BookAnalyticsPage() {
     return `${Math.round(value * 100)}%`;
   };
 
+  const queueActions: Array<{
+    type: string;
+    label: string;
+    enqueueAction: string;
+    cancelAction: string;
+    icon: ReactNode;
+    title?: string;
+  }> = [
+    { type: "embedding", label: "Embeddings", enqueueAction: "enqueue-embeddings", cancelAction: "cancel-embeddings", icon: <Database size={16} /> },
+    { type: "extract-text", label: "Extract", enqueueAction: "enqueue-extract-text", cancelAction: "cancel-extract-text", icon: <FileText size={16} /> },
+    { type: "extract-metadata", label: "Metadata", enqueueAction: "enqueue-metadata", cancelAction: "cancel-metadata", icon: <FilePlus2 size={16} /> },
+    { type: "ai-metadata", label: "AI metadata", enqueueAction: "enqueue-ai-metadata", cancelAction: "cancel-ai-metadata", icon: <Sparkles size={16} />, title: "DeepSeek генерирует description/tags" },
+  ];
+
   const openPicker = (recommendation: SavedBookRecommendation) => {
     setPickerFor(recommendation);
     setPickerPath("/");
@@ -769,18 +835,14 @@ export default function BookAnalyticsPage() {
           {workerStatus?.lastError && <em>{workerStatus.lastError}</em>}
         </div>
         <div className={styles["workerActions"]}>
-          <button className={`${styles["indexButton"]} ${(indexStats?.pendingByType?.["embedding"] ?? 0) > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => (indexStats?.pendingByType?.["embedding"] ?? 0) > 0 ? runIndexAction("cancel-embeddings") : runIndexAction("enqueue-embeddings", "&limit=100000")} disabled={indexBusy}>
-            <Database size={16} /> Embeddings{(indexStats?.pendingByType?.["embedding"] ?? 0) > 0 ? ` (${indexStats!.pendingByType["embedding"]})` : ""}
-          </button>
-          <button className={`${styles["indexButton"]} ${(indexStats?.pendingByType?.["extract-text"] ?? 0) > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => (indexStats?.pendingByType?.["extract-text"] ?? 0) > 0 ? runIndexAction("cancel-extract-text") : runIndexAction("enqueue-extract-text", "&limit=100000")} disabled={indexBusy}>
-            <FileText size={16} /> Extract{(indexStats?.pendingByType?.["extract-text"] ?? 0) > 0 ? ` (${indexStats!.pendingByType["extract-text"]})` : ""}
-          </button>
-          <button className={`${styles["indexButton"]} ${(indexStats?.pendingByType?.["extract-metadata"] ?? 0) > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => (indexStats?.pendingByType?.["extract-metadata"] ?? 0) > 0 ? runIndexAction("cancel-metadata") : runIndexAction("enqueue-metadata", "&limit=100000")} disabled={indexBusy}>
-            <FilePlus2 size={16} /> Metadata{(indexStats?.pendingByType?.["extract-metadata"] ?? 0) > 0 ? ` (${indexStats!.pendingByType["extract-metadata"]})` : ""}
-          </button>
-          <button className={`${styles["indexButton"]} ${(indexStats?.pendingByType?.["ai-metadata"] ?? 0) > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => (indexStats?.pendingByType?.["ai-metadata"] ?? 0) > 0 ? runIndexAction("cancel-ai-metadata") : runIndexAction("enqueue-ai-metadata", "&limit=100000")} disabled={indexBusy} title="DeepSeek генерирует description/tags">
-            <Sparkles size={16} /> AI metadata{(indexStats?.pendingByType?.["ai-metadata"] ?? 0) > 0 ? ` (${indexStats!.pendingByType["ai-metadata"]})` : ""}
-          </button>
+          {queueActions.map(action => {
+            const pending = indexStats?.pendingByType?.[action.type] ?? 0;
+            return (
+              <button key={action.type} className={`${styles["indexButton"]} ${pending > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => pending > 0 ? runIndexAction(action.cancelAction) : runIndexAction(action.enqueueAction, "&limit=100000")} disabled={indexBusy} title={action.title}>
+                {action.icon} {action.label}{pending > 0 ? ` (${pending})` : ""}
+              </button>
+            );
+          })}
           <button className={styles["indexButton"]} onClick={() => runIndexAction("rebuild-editions")} disabled={indexBusy} title="Пересобрать edition groups">
             <BookOpen size={16} /> Editions
           </button>

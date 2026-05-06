@@ -34,6 +34,13 @@ interface DiskBookRow {
   deleted_at: number | null;
 }
 
+interface BookIndexJobRow {
+  id: number;
+  book_id: number;
+  type: string;
+  attempts: number;
+}
+
 export interface BookIndexSyncResult {
   indexed: number;
   deleted: number;
@@ -94,15 +101,7 @@ export function removeBookSearchIndexItems(groupId: string, ids: number[]): numb
 }
 
 export function queueBookIndexJobs(bookId: number, types: string[] = ['fts-refresh', 'embedding']): void {
-  const database = getBookSearchDb();
-  const now = Date.now();
-  const insert = database.prepare(`
-    INSERT INTO book_index_jobs (book_id, type, status, attempts, priority, created_at, updated_at, run_after)
-    VALUES (?, ?, 'pending', 0, 100, ?, ?, 0)
-  `);
-  database.transaction((jobTypes: string[]) => {
-    for (const type of jobTypes) insert.run(bookId, type, now, now);
-  })(types);
+  for (const type of types) enqueueBookIndexJobs([bookId], type, 100);
 }
 
 export function enqueueMissingEmbeddingJobs(groupId: string, limit = 1000): number {
@@ -132,22 +131,7 @@ export function enqueueMissingEmbeddingJobs(groupId: string, limit = 1000): numb
     dimensions: embeddingConfig.dimensions,
     limit,
   }) as Array<{ id: number }>;
-  const now = Date.now();
-  const insert = database.prepare(`
-    INSERT INTO book_index_jobs (book_id, type, status, attempts, priority, created_at, updated_at, run_after)
-    SELECT ?, 'embedding', 'pending', 0, 120, ?, ?, 0
-    WHERE NOT EXISTS (
-      SELECT 1 FROM book_index_jobs
-      WHERE book_id = ?
-        AND type = 'embedding'
-        AND status IN ('pending', 'running')
-    )
-  `);
-  let queued = 0;
-  database.transaction((bookIds: number[]) => {
-    for (const bookId of bookIds) queued += insert.run(bookId, now, now, bookId).changes;
-  })(rows.map(row => row.id));
-  return queued;
+  return enqueueBookIndexJobs(rows.map(row => row.id), 'embedding', 120);
 }
 
 export function enqueueMissingExtractTextJobs(groupId: string, limit = 200): number {
@@ -162,22 +146,7 @@ export function enqueueMissingExtractTextJobs(groupId: string, limit = 200): num
     ORDER BY b.metadata_score DESC, b.updated_at DESC
     LIMIT ?
   `).all(groupId, limit) as Array<{ id: number }>;
-  const now = Date.now();
-  const insert = database.prepare(`
-    INSERT INTO book_index_jobs (book_id, type, status, attempts, priority, created_at, updated_at, run_after)
-    SELECT ?, 'extract-text', 'pending', 0, 160, ?, ?, 0
-    WHERE NOT EXISTS (
-      SELECT 1 FROM book_index_jobs
-      WHERE book_id = ?
-        AND type = 'extract-text'
-        AND status IN ('pending', 'running')
-    )
-  `);
-  let queued = 0;
-  database.transaction((bookIds: number[]) => {
-    for (const bookId of bookIds) queued += insert.run(bookId, now, now, bookId).changes;
-  })(rows.map(row => row.id));
-  return queued;
+  return enqueueBookIndexJobs(rows.map(row => row.id), 'extract-text', 160);
 }
 
 export function enqueueMissingMetadataJobs(groupId: string, limit = 500): number {
@@ -195,22 +164,7 @@ export function enqueueMissingMetadataJobs(groupId: string, limit = 500): number
     ORDER BY metadata_score ASC, updated_at DESC
     LIMIT ?
   `).all(groupId, limit) as Array<{ id: number }>;
-  const now = Date.now();
-  const insert = database.prepare(`
-    INSERT INTO book_index_jobs (book_id, type, status, attempts, priority, created_at, updated_at, run_after)
-    SELECT ?, 'extract-metadata', 'pending', 0, 150, ?, ?, 0
-    WHERE NOT EXISTS (
-      SELECT 1 FROM book_index_jobs
-      WHERE book_id = ?
-        AND type = 'extract-metadata'
-        AND status IN ('pending', 'running')
-    )
-  `);
-  let queued = 0;
-  database.transaction((bookIds: number[]) => {
-    for (const bookId of bookIds) queued += insert.run(bookId, now, now, bookId).changes;
-  })(rows.map(row => row.id));
-  return queued;
+  return enqueueBookIndexJobs(rows.map(row => row.id), 'extract-metadata', 150);
 }
 
 export function enqueueAiMetadataJobs(groupId: string, limit = 500): number {
@@ -232,21 +186,27 @@ export function enqueueAiMetadataJobs(groupId: string, limit = 500): number {
     ORDER BY b.metadata_score ASC, b.updated_at DESC
     LIMIT ?
   `).all(groupId, limit) as Array<{ id: number }>;
+  return enqueueBookIndexJobs(rows.map(row => row.id), 'ai-metadata', 200);
+}
+
+function enqueueBookIndexJobs(bookIds: number[], type: string, priority: number): number {
+  if (bookIds.length === 0) return 0;
+  const database = getBookSearchDb();
   const now = Date.now();
   const insert = database.prepare(`
     INSERT INTO book_index_jobs (book_id, type, status, attempts, priority, created_at, updated_at, run_after)
-    SELECT ?, 'ai-metadata', 'pending', 0, 200, ?, ?, 0
+    SELECT ?, ?, 'pending', 0, ?, ?, ?, 0
     WHERE NOT EXISTS (
       SELECT 1 FROM book_index_jobs
       WHERE book_id = ?
-        AND type = 'ai-metadata'
+        AND type = ?
         AND status IN ('pending', 'running')
     )
   `);
   let queued = 0;
-  database.transaction((bookIds: number[]) => {
-    for (const bookId of bookIds) queued += insert.run(bookId, now, now, bookId).changes;
-  })(rows.map(row => row.id));
+  database.transaction((ids: number[]) => {
+    for (const bookId of ids) queued += insert.run(bookId, type, priority, now, now, bookId, type).changes;
+  })(bookIds);
   return queued;
 }
 
@@ -277,7 +237,7 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
       AND run_after <= ?
     ORDER BY priority ASC, created_at ASC
     LIMIT ?
-  `).all(now, limit) as Array<{ id: number; book_id: number; type: string; attempts: number }>;
+  `).all(now, limit) as BookIndexJobRow[];
 
   const provider = createEmbeddingProvider();
   const embeddingEnabled = isEmbeddingProviderEnabled();
@@ -304,7 +264,7 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
       stmt.run(updateAt, updateAt + 60 * 60 * 1000, job.id);
     }
   } else if (embeddingJobs.length > 0) {
-    const batchSize = Math.max(1, provider.maxBatchSize || 1);
+    const batchSize = Math.max(1, provider.maxBatchSize ?? 1);
     for (let offset = 0; offset < embeddingJobs.length; offset += batchSize) {
       const slice = embeddingJobs.slice(offset, offset + batchSize);
       const result = await processEmbeddingJobBatch(provider, slice);
@@ -323,45 +283,23 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
   const remainingJobs = otherJobs.filter(job => job.type !== 'extract-text' && job.type !== 'extract-metadata' && job.type !== 'ai-metadata');
 
   if (extractTextJobs.length > 0) {
-    const concurrency = Math.max(1, Math.min(extractTextJobs.length, parsePositiveInt(process.env['BOOK_EXTRACT_TEXT_CONCURRENCY'], 4)));
-    let cursor = 0;
-    const workers = Array.from({ length: concurrency }, async () => {
-      while (true) {
-        const index = cursor++;
-        if (index >= extractTextJobs.length) return;
-        const job = extractTextJobs[index]!;
-        try {
-          await processExtractTextJob(job.book_id);
-          database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
-          completed += 1;
-        } catch (error) {
-          failed += 1;
-          markJobFailed(database, job, error);
-        }
-      }
-    });
-    await Promise.all(workers);
+    const result = await processConcurrentJobs(
+      extractTextJobs,
+      parsePositiveInt(process.env['BOOK_EXTRACT_TEXT_CONCURRENCY'], 4),
+      job => processExtractTextJob(job.book_id),
+    );
+    completed += result.completed;
+    failed += result.failed;
   }
 
   if (extractMetadataJobs.length > 0) {
-    const concurrency = Math.max(1, Math.min(extractMetadataJobs.length, parsePositiveInt(process.env['BOOK_EXTRACT_METADATA_CONCURRENCY'], 2)));
-    let cursor = 0;
-    const workers = Array.from({ length: concurrency }, async () => {
-      while (true) {
-        const index = cursor++;
-        if (index >= extractMetadataJobs.length) return;
-        const job = extractMetadataJobs[index]!;
-        try {
-          await processExtractMetadataJob(job.book_id);
-          database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
-          completed += 1;
-        } catch (error) {
-          failed += 1;
-          markJobFailed(database, job, error);
-        }
-      }
-    });
-    await Promise.all(workers);
+    const result = await processConcurrentJobs(
+      extractMetadataJobs,
+      parsePositiveInt(process.env['BOOK_EXTRACT_METADATA_CONCURRENCY'], 2),
+      job => processExtractMetadataJob(job.book_id),
+    );
+    completed += result.completed;
+    failed += result.failed;
   }
 
   if (aiMetadataJobs.length > 0) {
@@ -371,24 +309,13 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
       const updateAt = Date.now();
       for (const job of aiMetadataJobs) stmt.run(updateAt, updateAt + 60 * 60 * 1000, job.id);
     } else {
-      const concurrency = Math.max(1, Math.min(aiMetadataJobs.length, parsePositiveInt(process.env['BOOK_AI_METADATA_CONCURRENCY'], 2)));
-      let cursor = 0;
-      const workers = Array.from({ length: concurrency }, async () => {
-        while (true) {
-          const index = cursor++;
-          if (index >= aiMetadataJobs.length) return;
-          const job = aiMetadataJobs[index]!;
-          try {
-            await processAiMetadataJob(job.book_id);
-            database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
-            completed += 1;
-          } catch (error) {
-            failed += 1;
-            markJobFailed(database, job, error);
-          }
-        }
-      });
-      await Promise.all(workers);
+      const result = await processConcurrentJobs(
+        aiMetadataJobs,
+        parsePositiveInt(process.env['BOOK_AI_METADATA_CONCURRENCY'], 2),
+        job => processAiMetadataJob(job.book_id),
+      );
+      completed += result.completed;
+      failed += result.failed;
     }
   }
 
@@ -453,7 +380,8 @@ async function processEmbeddingJobBatch(
     const vectors = await provider.createEmbeddings(toEmbed.map(item => item.input));
     const ts = Date.now();
     for (let i = 0; i < toEmbed.length; i++) {
-      const item = toEmbed[i]!;
+      const item = toEmbed[i];
+      if (item === undefined) continue;
       const result = vectors[i];
       if (!result) {
         failed += 1;
@@ -472,6 +400,38 @@ async function processEmbeddingJobBatch(
     }
   }
 
+  return { completed, failed };
+}
+
+async function processConcurrentJobs(
+  jobs: BookIndexJobRow[],
+  concurrencyLimit: number,
+  handler: (job: BookIndexJobRow) => Promise<void>,
+): Promise<{ completed: number; failed: number }> {
+  if (jobs.length === 0) return { completed: 0, failed: 0 };
+  const database = getBookSearchDb();
+  const markDone = database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`);
+  const concurrency = Math.max(1, Math.min(jobs.length, concurrencyLimit));
+  let cursor = 0;
+  let completed = 0;
+  let failed = 0;
+
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (cursor < jobs.length) {
+      const job = jobs[cursor];
+      cursor += 1;
+      if (job === undefined) return;
+      try {
+        await handler(job);
+        markDone.run(Date.now(), job.id);
+        completed += 1;
+      } catch (error) {
+        failed += 1;
+        markJobFailed(database, job, error);
+      }
+    }
+  });
+  await Promise.all(workers);
   return { completed, failed };
 }
 
@@ -531,16 +491,16 @@ function buildEmbeddingInput(bookId: number): {
   return {
     input: {
       id: row.id,
-      title: row.title || '',
-      author: row.author || '',
-      year: row.year || '',
-      category: row.category || '',
+      title: row.title ?? '',
+      author: row.author ?? '',
+      year: row.year ?? '',
+      category: row.category ?? '',
       tags: parseTags(row.tags_json),
-      description: row.description || '',
-      path: row.path || '',
-      extractedText: (row.extracted_text || '').slice(0, 4000),
+      description: row.description ?? '',
+      path: row.path ?? '',
+      extractedText: (row.extracted_text ?? '').slice(0, 4000),
     },
-    embeddingHash: row.embedding_hash || '',
+    embeddingHash: row.embedding_hash ?? '',
   };
 }
 
@@ -561,8 +521,8 @@ async function processExtractTextJob(bookId: number): Promise<void> {
   if (!row) return;
 
   const chunkIds = parseNumberArray(row.chunk_ids_json);
-  const messageId = row.is_chunked && chunkIds[0] ? chunkIds[0] : row.id;
-  const extension = getBookExtension(row.filename || '');
+  const messageId = row.is_chunked === 1 && chunkIds[0] !== undefined ? chunkIds[0] : row.id;
+  const extension = getBookExtension(row.filename ?? '');
   const maxBytes = extension === 'pdf' || extension === 'djvu' || extension === 'djv' ? MAX_STRUCTURED_SAMPLE_BYTES : undefined;
   const sample = await downloadBookSample(row.group_id, messageId, maxBytes);
   const firstPages = await extractBookSampleText(sample, extension);
@@ -584,10 +544,10 @@ async function processExtractMetadataJob(bookId: number): Promise<void> {
     chunk_ids_json: string | null;
   } | undefined;
   if (!row) return;
-  const extension = getBookExtension(row.filename || '');
+  const extension = getBookExtension(row.filename ?? '');
   if (extension !== 'epub' && extension !== 'pdf' && extension !== 'fb2') return;
   const chunkIds = parseNumberArray(row.chunk_ids_json);
-  const messageId = row.is_chunked && chunkIds[0] ? chunkIds[0] : row.id;
+  const messageId = row.is_chunked === 1 && chunkIds[0] !== undefined ? chunkIds[0] : row.id;
   const sample = await downloadBookSample(row.group_id, messageId, extension === 'pdf' ? MAX_STRUCTURED_SAMPLE_BYTES : undefined);
   const metadata = await extractFileMetadata(sample, extension);
   if (Object.keys(metadata).length === 0) return;
@@ -603,16 +563,26 @@ async function processAiMetadataJob(bookId: number): Promise<void> {
     LEFT JOIN book_extracted_text et ON et.book_id = b.id
     WHERE b.id = ?
       AND b.deleted_at IS NULL
-  `).get(bookId) as any;
+  `).get(bookId) as {
+    id: number;
+    title: string | null;
+    author: string | null;
+    year: string | null;
+    description: string | null;
+    tags_json: string | null;
+    category: string | null;
+    path: string | null;
+    first_pages: string | null;
+  } | undefined;
   if (!row) return;
   const enrichment = await enrichBookMetadata({
-    title: String(row.title || ''),
-    author: String(row.author || ''),
-    year: String(row.year || ''),
-    description: String(row.description || ''),
-    category: String(row.category || ''),
-    path: String(row.path || ''),
-    extractedText: String(row.first_pages || ''),
+    title: row.title ?? '',
+    author: row.author ?? '',
+    year: row.year ?? '',
+    description: row.description ?? '',
+    category: row.category ?? '',
+    path: row.path ?? '',
+    extractedText: row.first_pages ?? '',
     tags: parseTags(row.tags_json),
   });
   if (!enrichment) return;
@@ -621,9 +591,9 @@ async function processAiMetadataJob(bookId: number): Promise<void> {
 }
 
 function isBookRow(row: DiskBookRow): boolean {
-  if (row.mime_type && BOOK_MIME_TYPES.includes(row.mime_type)) return true;
-  const ext = String(row.name || '').split('.').pop()?.toLowerCase();
-  return Boolean(ext && BOOK_EXTENSIONS.includes(ext));
+  if (row.mime_type !== null && row.mime_type !== '' && BOOK_MIME_TYPES.includes(row.mime_type)) return true;
+  const ext = row.name.split('.').pop()?.toLowerCase();
+  return ext !== undefined && BOOK_EXTENSIONS.includes(ext);
 }
 
 function rowToBookSearchDocument(row: DiskBookRow): BookSearchDocument {
@@ -674,7 +644,7 @@ function extractTitle(filename: string): string {
 function parseTags(value: unknown): string[] {
   if (typeof value !== 'string' || value.trim() === '') return [];
   try {
-    const parsed = JSON.parse(value);
+    const parsed = JSON.parse(value) as unknown;
     if (Array.isArray(parsed)) return parsed.map(tag => cleanString(tag, 80)).filter(Boolean).slice(0, 24);
   } catch {}
   return value.split(',').map(tag => tag.trim()).filter(Boolean).slice(0, 24);
@@ -683,7 +653,7 @@ function parseTags(value: unknown): string[] {
 function parseNumberArray(value: unknown): number[] {
   if (typeof value !== 'string' || value.trim() === '') return [];
   try {
-    const parsed = JSON.parse(value);
+    const parsed = JSON.parse(value) as unknown;
     if (Array.isArray(parsed)) return parsed.map(Number).filter(Number.isFinite);
   } catch {}
   return [];

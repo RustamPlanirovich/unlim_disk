@@ -22,3 +22,14 @@
 - Modify only relevant components/styles.
 - Do not rewrite unrelated layouts.
 - Keep business logic unchanged unless requested.
+
+# Review workflow
+
+For expensive model reviews:
+- Review only changed files or git diff.
+- Do not scan the entire repository unless explicitly requested.
+- First check for duplicate existing functions using search.
+- Prefer audit reports before editing.
+- For latest technology claims, verify against official docs or web sources.
+- Classify issues as P0/P1/P2.
+- Do not rewrite working code unless there is a clear reason.

@@ -50205,3 +50205,9 @@
 {"ts":"2026-05-06T08:11:20.718Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
 {"ts":"2026-05-06T08:11:21.051Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
 {"ts":"2026-05-06T08:11:21.057Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-06T09:11:30.257Z","level":"info","module":"book-index-worker","message":"Started"}
+{"ts":"2026-05-06T09:11:30.258Z","level":"info","module":"instrumentation","message":"Book index worker autostart checked","meta":{"enabled":true,"reason":"started","running":true}}
+{"ts":"2026-05-06T09:12:59.459Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":115,"failed":13,"disabled":false}}
+{"ts":"2026-05-06T09:13:58.058Z","level":"info","module":"book-index-worker","message":"Paused"}
+{"ts":"2026-05-06T09:13:59.147Z","level":"info","module":"book-index-worker","message":"Stopped"}
+{"ts":"2026-05-06T09:14:16.801Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":113,"failed":15,"disabled":false}}

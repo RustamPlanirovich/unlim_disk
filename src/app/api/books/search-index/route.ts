@@ -36,7 +36,6 @@ export async function POST(req: Request) {
     const { searchParams } = new URL(req.url);
     const action = searchParams.get('action');
     const groupId = getActiveGroupId();
-    const embeddingConfig = getEmbeddingProviderConfig();
     const startedAt = Date.now();
 
     if (action === 'rebuild') {
@@ -45,114 +44,77 @@ export async function POST(req: Request) {
       const queueExtractText = searchParams.get('extractText') === '1';
       const queuedEmbeddingJobs = queueEmbeddings ? enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('queueLimit'), 1000)) : 0;
       const queuedExtractTextJobs = queueExtractText ? enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('extractLimit'), 200)) : 0;
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         ...result,
         queuedEmbeddingJobs,
         queuedExtractTextJobs,
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        durationMs: Date.now() - startedAt,
       });
     }
 
     if (action === 'enqueue-embeddings') {
       const queuedEmbeddingJobs = enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('limit'), 1000));
-      return NextResponse.json({
-        success: true,
-        queuedEmbeddingJobs,
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        durationMs: Date.now() - startedAt,
-      });
+      return indexActionResponse(groupId, startedAt, { queuedEmbeddingJobs });
     }
 
     if (action === 'cancel-embeddings') {
-      cancelPendingJobsByType('embedding');
-      return NextResponse.json({ success: true, stats: getSearchStats(groupId), durationMs: Date.now() - startedAt });
+      const cancelledJobs = cancelPendingJobsByType('embedding');
+      return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-extract-text') {
       const queuedExtractTextJobs = enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('limit'), 200));
-      return NextResponse.json({
-        success: true,
-        queuedExtractTextJobs,
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        durationMs: Date.now() - startedAt,
-      });
+      return indexActionResponse(groupId, startedAt, { queuedExtractTextJobs });
     }
 
     if (action === 'cancel-extract-text') {
-      cancelPendingJobsByType('extract-text');
-      return NextResponse.json({ success: true, stats: getSearchStats(groupId), durationMs: Date.now() - startedAt });
+      const cancelledJobs = cancelPendingJobsByType('extract-text');
+      return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-metadata') {
       const queuedMetadataJobs = enqueueMissingMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
-      return NextResponse.json({
-        success: true,
-        queuedMetadataJobs,
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        durationMs: Date.now() - startedAt,
-      });
+      return indexActionResponse(groupId, startedAt, { queuedMetadataJobs });
     }
 
     if (action === 'cancel-metadata') {
-      cancelPendingJobsByType('extract-metadata');
-      return NextResponse.json({ success: true, stats: getSearchStats(groupId), durationMs: Date.now() - startedAt });
+      const cancelledJobs = cancelPendingJobsByType('extract-metadata');
+      return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-ai-metadata') {
       const queuedAiMetadataJobs = enqueueAiMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
-      return NextResponse.json({
-        success: true,
-        queuedAiMetadataJobs,
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        durationMs: Date.now() - startedAt,
-      });
+      return indexActionResponse(groupId, startedAt, { queuedAiMetadataJobs });
     }
 
     if (action === 'cancel-ai-metadata') {
-      cancelPendingJobsByType('ai-metadata');
-      return NextResponse.json({ success: true, stats: getSearchStats(groupId), durationMs: Date.now() - startedAt });
+      const cancelledJobs = cancelPendingJobsByType('ai-metadata');
+      return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'rebuild-editions') {
       const result = rebuildEditionGroups(groupId);
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         editions: result,
-        stats: getSearchStats(groupId),
         editionGroups: listEditionGroups(groupId).slice(0, 50),
-        durationMs: Date.now() - startedAt,
       });
     }
 
     if (action === 'set-weights') {
       const body = await req.json().catch(() => ({})) as Partial<{ keyword: number; semantic: number; metadata: number; exact: number; content: number }>;
       const weights = setSearchWeights(groupId, body);
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         weights,
         defaultWeights: getDefaultSearchWeights(),
-        stats: getSearchStats(groupId),
       });
     }
 
     if (action === 'reset-weights') {
       const weights = setSearchWeights(groupId, getDefaultSearchWeights());
-      return NextResponse.json({ success: true, weights, defaultWeights: getDefaultSearchWeights() });
+      return indexActionResponse(groupId, startedAt, { weights, defaultWeights: getDefaultSearchWeights() });
     }
 
     if (action === 'cleanup-embeddings') {
+      const embeddingConfig = getEmbeddingProviderConfig();
       if (!embeddingConfig.enabled || !embeddingConfig.model) {
         return NextResponse.json({ error: 'Embedding provider disabled' }, { status: 400 });
       }
@@ -161,38 +123,17 @@ export async function POST(req: Request) {
         activeModel: embeddingConfig.model,
         activeDimensions: embeddingConfig.dimensions,
       });
-      return NextResponse.json({
-        success: true,
-        cleanup,
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        durationMs: Date.now() - startedAt,
-      });
+      return indexActionResponse(groupId, startedAt, { cleanup });
     }
 
     if (action === 'export-db') {
       const exported = await exportBookSearchDbSnapshot();
-      return NextResponse.json({
-        success: true,
-        export: exported,
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        durationMs: Date.now() - startedAt,
-      });
+      return indexActionResponse(groupId, startedAt, { export: exported });
     }
 
     if (action === 'process-jobs') {
       const result = await processBookIndexJobs(parseLimit(searchParams.get('limit'), 20));
-      return NextResponse.json({
-        success: true,
-        ...result,
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        durationMs: Date.now() - startedAt,
-      });
+      return indexActionResponse(groupId, startedAt, result);
     }
 
     if (action === 'save-eval-query') {
@@ -203,65 +144,39 @@ export async function POST(req: Request) {
         expectedBookIds: parseExpectedBookIds(body.expectedBookIds),
         ...(typeof body.manualRating === 'number' && Number.isFinite(body.manualRating) ? { manualRating: body.manualRating } : {}),
       });
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         saved,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        durationMs: Date.now() - startedAt,
       });
     }
 
     if (action === 'run-eval') {
       const evalResult = await runBookSearchEvaluation(groupId);
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         evalResult,
-        evalSet: getBookSearchEvalSetSummary(groupId),
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        durationMs: Date.now() - startedAt,
       });
     }
 
     if (action === 'start-worker') {
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         worker: getBookIndexWorker().start(),
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
       });
     }
 
     if (action === 'stop-worker') {
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         worker: getBookIndexWorker().stop(),
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
       });
     }
 
     if (action === 'pause-worker') {
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         worker: getBookIndexWorker().pause(),
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
       });
     }
 
     if (action === 'resume-worker') {
-      return NextResponse.json({
-        success: true,
+      return indexActionResponse(groupId, startedAt, {
         worker: getBookIndexWorker().resume(),
-        stats: getSearchStats(groupId),
-        embeddings: embeddingConfig,
-        evalSet: getBookSearchEvalSetSummary(groupId),
       });
     }
 
@@ -275,6 +190,21 @@ export async function POST(req: Request) {
 function getSearchStats(groupId: string) {
   const embeddingConfig = getEmbeddingProviderConfig();
   return getExtendedBookSearchStats(groupId, embeddingConfig.model, embeddingConfig.dimensions);
+}
+
+function indexActionResponse(groupId: string, startedAt: number, extra: object = {}) {
+  const embeddingConfig = getEmbeddingProviderConfig();
+  return NextResponse.json({
+    success: true,
+    ...extra,
+    stats: getSearchStats(groupId),
+    embeddings: embeddingConfig,
+    worker: getBookIndexWorker().getStatus(),
+    evalSet: getBookSearchEvalSetSummary(groupId),
+    weights: getSearchWeights(groupId),
+    defaultWeights: getDefaultSearchWeights(),
+    durationMs: Date.now() - startedAt,
+  });
 }
 
 function parseLimit(value: string | null, fallback: number): number {
