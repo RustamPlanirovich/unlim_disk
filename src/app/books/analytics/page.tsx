@@ -1041,9 +1041,9 @@ export default function BookAnalyticsPage() {
           </div>
         </div>
 
-        <div className={styles["section"]} style={{ display: "flex", flexWrap: "wrap", gap: "12px", alignItems: "center" }}>
+        <div className={`${styles["section"]} ${styles["ratingPanel"]}`}>
           <strong>Оценка подборки:</strong>
-          <div style={{ display: "flex", gap: "6px" }}>
+          <div className={styles["ratingVerdicts"]}>
             {([
               { value: "helpful", label: "Полезно" },
               { value: "partial", label: "Частично" },
@@ -1060,13 +1060,14 @@ export default function BookAnalyticsPage() {
               </button>
             ))}
           </div>
-          <span style={{ display: "flex", gap: "2px" }}>
+          <span className={styles["ratingStars"]}>
             {[1, 2, 3, 4, 5].map(value => (
               <button
                 key={value}
                 type="button"
                 onClick={() => updateRecommendationRating(recommendation, { score: value === ratingScore ? null : value })}
-                style={{ background: "transparent", border: "none", cursor: "pointer", color: value <= ratingScore ? "#f5a623" : "#666", padding: "0 2px", fontSize: "20px" }}
+                className={styles["ratingStar"]}
+                style={{ color: value <= ratingScore ? "#f5a623" : "#666" }}
                 aria-label={`Балл ${value}`}
               >
                 ★
@@ -1077,11 +1078,11 @@ export default function BookAnalyticsPage() {
             type="text"
             placeholder="Заметка к оценке (опционально)"
             defaultValue={rating?.notes ?? ""}
+            className={styles["ratingNoteInput"]}
             onBlur={e => {
               const next = e.target.value;
               if (next !== (rating?.notes ?? "")) updateRecommendationRating(recommendation, { notes: next });
             }}
-            style={{ flex: 1, minWidth: "200px", padding: "6px 10px" }}
           />
         </div>
 

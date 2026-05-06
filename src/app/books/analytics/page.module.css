@@ -583,6 +583,8 @@
 .meta {
   color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 72%, transparent);
   font-size: 0.82rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .cardActions {
@@ -642,6 +644,49 @@
 
 .section {
   margin-top: 18px;
+}
+
+.ratingPanel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.ratingVerdicts,
+.ratingStars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ratingStars {
+  gap: 2px;
+}
+
+.ratingStar {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 20px;
+}
+
+.ratingNoteInput {
+  flex: 1;
+  min-width: 200px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--neu-border);
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+}
+
+.ratingNoteInput:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent);
 }
 
 .section h3,
@@ -812,11 +857,19 @@
 .phase h4 {
   margin: 0 0 5px;
   font-size: 0.94rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .phase p {
   margin: 8px 0;
   line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.phase small {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .empty {
@@ -1021,6 +1074,103 @@
     align-self: flex-end;
   }
 
+  .detailPage {
+    min-height: auto;
+    padding: 14px;
+  }
+
+  .detailToolbar,
+  .detailHero,
+  .sectionHeader,
+  .aiVerdict {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .detailToolbar .cardActions,
+  .detailCounters {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .detailToolbar .cardActions .iconBtn {
+    flex: 0 0 auto;
+  }
+
+  .detailCounters span {
+    width: fit-content;
+    max-width: 100%;
+  }
+
+  .books {
+    gap: 12px;
+  }
+
+  .book {
+    padding: 14px;
+  }
+
+  .bookTop {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+  }
+
+  .bookTop strong,
+  .bookTop small {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .book p,
+  .book li,
+  .aiVerdict span {
+    overflow-wrap: anywhere;
+  }
+
+  .badge {
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .ratingPanel {
+    align-items: stretch;
+  }
+
+  .ratingVerdicts,
+  .ratingStars {
+    width: 100%;
+  }
+
+  .ratingVerdicts .indexButton {
+    flex: 1 1 140px;
+  }
+
+  .ratingNoteInput {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .studyPlanPanel button {
+    width: 100%;
+  }
+
+  .phase {
+    padding: 14px;
+  }
+
+  .phase small {
+    display: block;
+    margin-top: 6px;
+  }
+
+  .phase ul {
+    padding-left: 18px;
+  }
+
   .modalOverlay {
     align-items: flex-end;
     padding: 0;
@@ -1042,10 +1192,18 @@
   }
 
   .fileRow {
-    grid-template-columns: 24px minmax(0, 1fr) auto;
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: flex-start;
   }
 
   .fileRow small {
+    grid-column: 2 / -1;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .fileRow em {
     grid-column: 2 / -1;
   }
 
@@ -1081,5 +1239,56 @@
 
   .mobileNavActive {
     color: var(--md-sys-color-primary);
+  }
+}
+
+@media (max-width: 560px) {
+  .header {
+    margin: 12px 12px 0;
+    padding: 14px 16px;
+  }
+
+  .title {
+    min-width: 0;
+  }
+
+  .title span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .compactFooter {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .compactFooter .cardActions {
+    align-self: flex-start;
+  }
+
+  .backButton {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .sectionHeader span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .filePickerHeader {
+    align-items: flex-start;
+    padding: 16px;
+  }
+
+  .filePickerToolbar {
+    padding: 12px 16px;
+  }
+
+  .currentPath {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
