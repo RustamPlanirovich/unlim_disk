@@ -138,36 +138,15 @@ export default function LibraryPage() {
   const assignCategory = async (bookId: number, category: string) => {
     const book = books.find(b => b.id === bookId);
     if (!book) return;
-    const categoryName = CATEGORIES.find(c => c.id === category)?.name;
-    const targetPath = category !== 'uncategorized' && categoryName ? `/${categoryName}` : '/';
-    if (category !== 'uncategorized' && categoryName) {
-      try {
-        const checkRes = await fetch('/api/disk-index');
-        const indexData = await checkRes.json();
-        interface IndexEntry { type: string; name?: string; path?: string; }
-        const allItems = (Object.values(indexData.items as Record<string, IndexEntry[]>).flat() as IndexEntry[]);
-        const folderExists = allItems.some(item => item.type === 'folder' && item.name === categoryName && item.path === '/');
-        if (!folderExists) {
-          await fetch('/api/create-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: categoryName, path: '/' }) });
-          await new Promise(res => setTimeout(res, 1500));
-        }
-      } catch {}
-    }
-    if (targetPath !== book.path) {
-      try {
-        await fetch('/api/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [bookId], filename: book.filename, newPath: targetPath }) });
-        await new Promise(res => setTimeout(res, 500));
-      } catch {}
-    }
-    const metaPayload = { ids: [bookId], path: targetPath, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '', tags: book.tags || [], isBroken: Boolean(book.isBroken) };
+    const metaPayload = { ids: [bookId], path: book.path, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '', tags: book.tags || [], isBroken: Boolean(book.isBroken) };
     try {
       await Promise.all([
         fetch('/api/metadata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metaPayload) }),
         fetch('/api/disk-index', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metaPayload) }),
       ]);
     } catch {}
-    setBooks(prev => prev.map(b => b.id === bookId ? { ...b, category, path: targetPath } : b));
-    if (bookDetail?.id === bookId) setBookDetail(prev => prev ? { ...prev, category, path: targetPath } : null);
+    setBooks(prev => prev.map(b => b.id === bookId ? { ...b, category } : b));
+    if (bookDetail?.id === bookId) setBookDetail(prev => prev ? { ...prev, category } : null);
   };
 
   const handleDelete = async (book: BookItem) => {

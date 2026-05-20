@@ -50239,3 +50239,55 @@
 {"ts":"2026-05-06T09:55:55.286Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":104,"failed":24,"disabled":false}}
 {"ts":"2026-05-06T09:57:01.262Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":108,"failed":20,"disabled":false}}
 {"ts":"2026-05-06T09:58:23.809Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":107,"failed":21,"disabled":false}}
+{"ts":"2026-05-06T09:59:39.370Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":121,"failed":7,"disabled":false}}
+{"ts":"2026-05-06T10:01:23.131Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":119,"failed":9,"disabled":false}}
+{"ts":"2026-05-06T10:02:27.861Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":119,"failed":9,"disabled":false}}
+{"ts":"2026-05-06T10:04:14.587Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":111,"failed":17,"disabled":false}}
+{"ts":"2026-05-06T10:06:04.790Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":106,"failed":22,"disabled":false}}
+{"ts":"2026-05-06T10:07:20.719Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":104,"failed":24,"disabled":false}}
+{"ts":"2026-05-06T10:08:40.480Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":113,"failed":15,"disabled":false}}
+{"ts":"2026-05-06T10:09:49.370Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":114,"failed":14,"disabled":false}}
+{"ts":"2026-05-06T10:11:23.677Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":111,"failed":17,"disabled":false}}
+{"ts":"2026-05-06T10:12:52.635Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":110,"failed":18,"disabled":false}}
+{"ts":"2026-05-06T10:14:11.102Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":111,"failed":17,"disabled":false}}
+{"ts":"2026-05-06T10:16:02.831Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":103,"failed":25,"disabled":false}}
+{"ts":"2026-05-06T10:17:53.335Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":109,"failed":19,"disabled":false}}
+{"ts":"2026-05-06T10:19:54.945Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":97,"failed":31,"disabled":false}}
+{"ts":"2026-05-06T10:21:56.646Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":93,"failed":35,"disabled":false}}
+{"ts":"2026-05-06T10:24:22.810Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":84,"failed":44,"disabled":false}}
+{"ts":"2026-05-06T10:26:27.879Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":88,"failed":40,"disabled":false}}
+{"ts":"2026-05-06T10:27:57.331Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":80,"failed":48,"disabled":false}}
+{"ts":"2026-05-06T10:29:28.119Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":83,"failed":45,"disabled":false}}
+{"ts":"2026-05-06T10:31:01.044Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":94,"failed":34,"disabled":false}}
+{"ts":"2026-05-06T10:32:46.241Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":87,"failed":41,"disabled":false}}
+{"ts":"2026-05-06T10:34:28.632Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":95,"failed":33,"disabled":false}}
+{"ts":"2026-05-06T10:36:15.399Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":112,"failed":16,"disabled":false}}
+{"ts":"2026-05-06T10:37:54.505Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":117,"failed":11,"disabled":false}}
+{"ts":"2026-05-06T10:39:49.084Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":115,"failed":13,"disabled":false}}
+{"ts":"2026-05-06T10:41:02.114Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":121,"failed":7,"disabled":false}}
+{"ts":"2026-05-06T10:42:53.463Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":99,"failed":29,"disabled":false}}
+{"ts":"2026-05-06T10:44:29.149Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":106,"failed":22,"disabled":false}}
+{"ts":"2026-05-06T10:45:42.919Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":105,"failed":23,"disabled":false}}
+{"ts":"2026-05-06T10:47:36.775Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":91,"failed":37,"disabled":false}}
+{"ts":"2026-05-06T10:49:38.881Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":57,"failed":71,"disabled":false}}
+{"ts":"2026-05-06T10:52:16.336Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":48,"failed":80,"disabled":false}}
+{"ts":"2026-05-06T10:52:35.547Z","level":"info","module":"book-index-worker","message":"Paused"}
+{"ts":"2026-05-06T10:52:36.462Z","level":"info","module":"book-index-worker","message":"Stopped"}
+{"ts":"2026-05-12T08:39:10.307Z","level":"info","module":"book-index-worker","message":"Started"}
+{"ts":"2026-05-12T08:39:10.309Z","level":"info","module":"instrumentation","message":"Book index worker autostart checked","meta":{"enabled":true,"reason":"started","running":true}}
+{"ts":"2026-05-12T08:41:00.015Z","level":"info","module":"UploadWorker","message":"Started"}
+{"ts":"2026-05-12T08:41:00.057Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-12T08:41:00.355Z","level":"info","module":"UploadWorker","message":"Another process holds the upload-worker lease — skipping start"}
+{"ts":"2026-05-12T08:41:00.699Z","level":"info","module":"UploadWorker","message":"Shutting down gracefully..."}
+{"ts":"2026-05-12T08:41:00.699Z","level":"info","module":"UploadWorker","message":"Shutdown complete"}
+{"ts":"2026-05-12T08:41:01.069Z","level":"info","module":"UploadWorker","message":"Stopped"}
+{"ts":"2026-05-20T21:42:47.559Z","level":"info","module":"book-index-worker","message":"Started"}
+{"ts":"2026-05-20T21:42:47.561Z","level":"info","module":"instrumentation","message":"Book index worker autostart checked","meta":{"enabled":true,"reason":"started","running":true}}
+{"ts":"2026-05-20T21:44:22.969Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":119,"failed":9,"disabled":false}}
+{"ts":"2026-05-20T21:45:16.248Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":120,"failed":8,"disabled":false}}
+{"ts":"2026-05-20T21:47:01.270Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":119,"failed":9,"disabled":false}}
+{"ts":"2026-05-20T21:47:57.788Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":117,"failed":11,"disabled":false}}
+{"ts":"2026-05-20T21:49:07.547Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":95,"failed":33,"disabled":false}}
+{"ts":"2026-05-20T21:49:25.306Z","level":"warn","module":"books-ai-metadata","message":"DeepSeek request failed","meta":{"status":402,"body":"{\"error\":{\"message\":\"Insufficient Balance\",\"type\":\"unknown_error\",\"param\":null,\"code\":\"invalid_request_error\"}}","itemId":8412,"filename":"_Волшебная_кнопка_успеха_Создай_канал_на_миллион_просмотров.epub"}}
+{"ts":"2026-05-20T21:51:03.282Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":102,"failed":26,"disabled":false}}
+{"ts":"2026-05-20T21:52:08.815Z","level":"info","module":"book-index-worker","message":"Processed jobs","meta":{"processed":128,"completed":92,"failed":36,"disabled":false}}
