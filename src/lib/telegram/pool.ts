@@ -554,11 +554,23 @@ class TelegramSessionPool {
   }
 }
 
-let poolInstance: TelegramSessionPool | null = null;
+declare global {
+  var __telegramSessionPool: TelegramSessionPool | undefined;
+}
 
+/**
+ * The pool has to be one instance per *process*, and a module-level variable is
+ * not that: the standalone build splits routes into separate chunks, each with
+ * its own copy of this module. Several pools came up, and every one of them
+ * connected a TelegramClient built from the same session string. Telegram sees
+ * one auth key on several connections and answers AUTH_KEY_DUPLICATED, leaving
+ * the session unable to finish its handshake — every request then times out and
+ * long jobs such as a backup never get past the first step. `globalThis` is
+ * shared across the chunks, same as the book index worker.
+ */
 export function getSessionPool(): TelegramSessionPool {
-  if (!poolInstance) {
-    poolInstance = new TelegramSessionPool();
+  if (!globalThis.__telegramSessionPool) {
+    globalThis.__telegramSessionPool = new TelegramSessionPool();
   }
-  return poolInstance;
+  return globalThis.__telegramSessionPool;
 }

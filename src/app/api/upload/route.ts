@@ -130,7 +130,7 @@ function groupStorageLimitResponse(error: unknown) {
 
 async function deleteUploadedMessage(client: Awaited<ReturnType<typeof getTelegramClient>>, groupId: string, msgId: number): Promise<void> {
   try {
-    await client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: [msgId] }));
+    await client.deleteMessages(groupId, [msgId], { revoke: true });
     invalidateMessageCache();
   } catch (error) {
     logUploadEvent('error', 'Failed to delete upload message during cancellation', {

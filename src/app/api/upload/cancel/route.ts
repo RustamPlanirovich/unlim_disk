@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { Api } from "telegram";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
@@ -29,7 +28,7 @@ async function deleteTelegramMessages(groupId: string, messageIds: number[]): Pr
   const client = await getTelegramClient();
   for (let i = 0; i < messageIds.length; i += DELETE_BATCH_SIZE) {
     const batch = messageIds.slice(i, i + DELETE_BATCH_SIZE);
-    await client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: batch }));
+    await client.deleteMessages(groupId, batch, { revoke: true });
   }
 }
 

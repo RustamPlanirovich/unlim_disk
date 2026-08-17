@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { Api } from "telegram";
 import { CustomFile } from "telegram/client/uploads";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getTelegramClient } from "@/lib/telegram/client";
@@ -49,12 +48,7 @@ export async function POST(req: Request) {
       forceDocument: true,
     });
 
-    await client.invoke(
-      new Api.channels.DeleteMessages({
-        channel: groupId,
-        id: [Number(id)],
-      })
-    );
+    await client.deleteMessages(groupId, [Number(id)], { revoke: true });
 
     invalidateMessageCache();
 

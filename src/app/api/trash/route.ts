@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
-import { Api } from "telegram";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getTrash, restoreItems, purgeExpired, purgeByIds } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
@@ -57,7 +56,12 @@ export async function POST(req: Request) {
       }
 
       if (telegramIds.length > 0) {
-        await client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: telegramIds }));
+        // channels.DeleteMessages only accepts channels and supergroups. A storage
+        // group may be a plain chat, where it fails with "Cannot cast InputPeerChat
+        // to any kind of InputChannel" — silently, wherever the call is wrapped in a
+        // catch, leaving the files in Telegram while the index forgets them. The
+        // high-level helper picks the right RPC for whichever kind the group is.
+        await client.deleteMessages(groupId, telegramIds, { revoke: true });
         invalidateMessageCache();
       }
 
