@@ -194,6 +194,27 @@ async function restoreDbFromTelegram(groupId: string, dbMessage?: any): Promise<
 const lastCheckedTelegram = new Map<string, number>();
 const TELEGRAM_CHECK_INTERVAL_MS = 60_000; // 1 minute cache
 
+// The freshness probe is an optimisation: the authoritative index already sits
+// in the local db. It must never be able to hold a page request open, so it is
+// bounded and its failures are throttled exactly like its successes — otherwise
+// a broken session (e.g. a revoked auth key) makes every single request pay the
+// full connect timeout, and the whole UI hangs while the data is right there.
+const TELEGRAM_CHECK_TIMEOUT_MS = 15_000;
+// Backoff after a failed probe. Longer than the success interval on purpose:
+// while Telegram is unusable every attempt costs the full timeout, and the
+// local index stays perfectly serviceable in the meantime.
+const TELEGRAM_CHECK_BACKOFF_MS = 5 * 60_000;
+const telegramCheckBackoffUntil = new Map<string, number>();
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms).unref?.()
+    ),
+  ]);
+}
+
 async function ensureDb(groupId: string): Promise<void> {
   getDb();
 
@@ -207,50 +228,58 @@ async function ensureDb(groupId: string): Promise<void> {
     return;
   }
 
+  // Same, while a previous probe is still in its failure backoff.
+  if (hasLocalIndex && now < (telegramCheckBackoffUntil.get(groupId) ?? 0)) {
+    autoPurgeExpired(groupId);
+    return;
+  }
+
   // Otherwise, we perform a check against Telegram to see if there is a newer index.
   let dbMessage: any = null;
   let clientFetched = false;
 
   try {
-    const client = await getTelegramClient();
+    dbMessage = await withTimeout((async () => {
+      const client = await getTelegramClient();
 
-    // Warm up the entity cache if the group ID is not in the client's cache.
-    // This avoids CHANNEL_INVALID errors on cold starts.
-    try {
-      await client.getEntity(groupId);
-    } catch {
-      logger.info(`Warming up entity cache for group ${groupId}...`);
-      await client.getDialogs({}).catch(() => {});
-    }
-
-    // Try fetching the latest 100 messages first (99% of the time, the index message is near the top).
-    let messages = await client.getMessages(groupId, { limit: 100 });
-    dbMessage = (messages as any[]).find(msg => {
+      // Warm up the entity cache if the group ID is not in the client's cache.
+      // This avoids CHANNEL_INVALID errors on cold starts.
       try {
-        return msg.message && JSON.parse(msg.message)?.type === 'disk-index-db';
+        await client.getEntity(groupId);
       } catch {
-        return false;
+        logger.info(`Warming up entity cache for group ${groupId}...`);
+        await client.getDialogs({}).catch(() => {});
       }
-    });
 
-    // If not found in the first 100, look in the first 1000 messages.
-    if (!dbMessage) {
-      messages = await client.getMessages(groupId, { limit: 1000 });
-      dbMessage = (messages as any[]).find(msg => {
+      const findIndexMessage = (messages: any[]) => messages.find(msg => {
         try {
           return msg.message && JSON.parse(msg.message)?.type === 'disk-index-db';
         } catch {
           return false;
         }
       });
-    }
+
+      // Try the latest 100 messages first (99% of the time the index message is
+      // near the top), then widen to 1000.
+      const recent = await client.getMessages(groupId, { limit: 100 });
+      return findIndexMessage(recent as any[])
+        ?? findIndexMessage(await client.getMessages(groupId, { limit: 1000 }) as any[])
+        ?? null;
+    })(), TELEGRAM_CHECK_TIMEOUT_MS, 'Telegram index check');
+
     clientFetched = true;
     lastCheckedTelegram.set(groupId, now);
+    telegramCheckBackoffUntil.delete(groupId);
   } catch (err) {
     logger.warn('Failed to fetch index messages from Telegram', {
       groupId,
       message: err instanceof Error ? err.message : String(err),
+      servingLocalIndex: hasLocalIndex,
     });
+    // Without a backoff the next request repeats the whole (possibly very slow)
+    // failure, so a dead session stalls every page load even though the index
+    // is sitting in the local db.
+    telegramCheckBackoffUntil.set(groupId, now + TELEGRAM_CHECK_BACKOFF_MS);
   }
 
   // If we successfully checked Telegram
