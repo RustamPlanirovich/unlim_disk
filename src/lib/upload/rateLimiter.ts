@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createLogger } from '../logger';
+import { getDataDir } from '@/lib/paths';
 
 const logger = createLogger('RateLimiter');
 
@@ -25,16 +26,19 @@ interface WaitForTokenOptions {
   maxCost?: number;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const STATE_FILE = path.join(DATA_DIR, 'rate-limiter-state.json');
 
 const DEFAULT_CAPACITY = 20;
 const DEFAULT_REFILL_RATE = 0.5; // 1 token every 2 seconds
 const MIN_REFILL_RATE = 0.1; // minimum during backoff
+const SAVE_INTERVAL_MS = 1000; // coalesce bucket writes
 
 class RateLimiter {
   private state: RateLimiterState;
   private capacity: number;
+  private savePending = false;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.capacity = DEFAULT_CAPACITY;
@@ -68,18 +72,51 @@ class RateLimiter {
     };
   }
 
+  /**
+   * Persists the bucket at most once per SAVE_INTERVAL_MS.
+   *
+   * The state changes on every token grant, so writing synchronously turned a
+   * hot path into one fsync per upload chunk. A trailing write is enough: the
+   * timer serialises whatever the state is when it fires, and a lost sub-second
+   * window only costs a few tokens after an unclean shutdown, which `loadState`
+   * refills anyway.
+   */
   private saveState(): void {
+    if (this.savePending) return;
+    this.savePending = true;
+
+    this.saveTimer = setTimeout(() => {
+      this.savePending = false;
+      this.saveTimer = null;
+      this.writeStateNow();
+    }, SAVE_INTERVAL_MS);
+
+    // Never keep the process alive just to flush the bucket.
+    this.saveTimer.unref?.();
+  }
+
+  private writeStateNow(): void {
     try {
       if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
       }
-
       const tempFile = STATE_FILE + '.tmp';
       fs.writeFileSync(tempFile, JSON.stringify(this.state, null, 2), 'utf-8');
       fs.renameSync(tempFile, STATE_FILE);
     } catch (err) {
       logger.error('Failed to save state', { message: err instanceof Error ? err.message : String(err) });
     }
+  }
+
+  /** Writes any pending state immediately. Call before a planned shutdown. */
+  flush(): void {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (!this.savePending) return;
+    this.savePending = false;
+    this.writeStateNow();
   }
 
   private refillTokens(): void {

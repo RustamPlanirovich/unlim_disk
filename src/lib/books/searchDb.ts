@@ -2,8 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
 import { float32ArrayToBuffer } from './embeddingProvider';
+import { getDataDir } from '@/lib/paths';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const DB_FILE = path.join(DATA_DIR, 'book-search.db');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 
@@ -275,6 +276,29 @@ export function getBookSearchDb(): Database.Database {
 
 export function getBookSearchDbPath(): string {
   return DB_FILE;
+}
+
+/**
+ * Truncates the write-ahead log.
+ *
+ * Continuous indexing keeps a reader open often enough that SQLite's automatic
+ * checkpoints rarely complete, and the -wal file grows without bound (it has
+ * been observed at 389 MB against a 1.4 GB database). TRUNCATE is a no-op when
+ * another connection is mid-read, so this is safe to call on a live database.
+ *
+ * Returns the size of the WAL file before the attempt, in bytes.
+ */
+export function checkpointBookSearchDb(): number {
+  const walFile = `${DB_FILE}-wal`;
+  let sizeBefore = 0;
+  try {
+    sizeBefore = fs.statSync(walFile).size;
+  } catch {
+    return 0;
+  }
+
+  getBookSearchDb().pragma('wal_checkpoint(TRUNCATE)');
+  return sizeBefore;
 }
 
 export function closeBookSearchDb(): void {

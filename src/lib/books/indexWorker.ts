@@ -1,10 +1,16 @@
 import { createLogger } from '@/lib/logger';
 import { WorkerLease } from '@/lib/state/lease';
 import { processBookIndexJobs } from './indexer';
+import { checkpointBookSearchDb } from './searchDb';
 
 const logger = createLogger('book-index-worker');
 const POLL_INTERVAL_MS = 2_000;
 const JOB_BATCH_SIZE = parsePositiveInt(process.env['BOOK_INDEX_WORKER_BATCH'], 128);
+
+/** How often the worker truncates the search database's write-ahead log. */
+const WAL_CHECKPOINT_INTERVAL_MS = 5 * 60 * 1000;
+/** Below this, a checkpoint is not worth the write amplification. */
+const WAL_CHECKPOINT_MIN_BYTES = 64 * 1024 * 1024;
 
 export interface BookIndexWorkerStatus {
   running: boolean;
@@ -30,6 +36,7 @@ class BookIndexWorker {
   private paused = false;
   private processing = false;
   private lastTickAt: number | null = null;
+  private lastWalCheckpointAt = 0;
   private lastProcessed = 0;
   private lastCompleted = 0;
   private lastFailed = 0;
@@ -121,6 +128,28 @@ class BookIndexWorker {
       }
     } finally {
       this.processing = false;
+      this.maybeCheckpointWal();
+    }
+  }
+
+  /**
+   * Keeps the search database's WAL from growing without bound. Runs between
+   * batches, never during one, so it cannot contend with an active write.
+   */
+  private maybeCheckpointWal(): void {
+    const now = Date.now();
+    if (now - this.lastWalCheckpointAt < WAL_CHECKPOINT_INTERVAL_MS) return;
+    this.lastWalCheckpointAt = now;
+
+    try {
+      const sizeBefore = checkpointBookSearchDb();
+      if (sizeBefore >= WAL_CHECKPOINT_MIN_BYTES) {
+        logger.info('Checkpointed search WAL', { sizeBeforeMb: Math.round(sizeBefore / 1024 / 1024) });
+      }
+    } catch (error) {
+      logger.warn('WAL checkpoint failed', {
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 }

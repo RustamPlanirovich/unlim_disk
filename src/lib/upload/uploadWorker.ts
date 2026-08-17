@@ -1,10 +1,12 @@
 import { getTelegramClient } from '../telegram/client';
+import { telegramPriorityStorage } from '../telegram/queue';
 import { CustomFile } from 'telegram/client/uploads';
 import { addCachedMessages } from '../telegram/messageCache';
 import { getRateLimiter } from './rateLimiter';
 import { getUploadQueue, type QueueItem } from './uploadQueue';
 import { getActiveGroupId } from '../groups/storage';
 import { addItem } from '../diskIndex/operations';
+import { dataPath } from '@/lib/paths';
 import { loadDiskIndex } from '../diskIndex/storage';
 import { logUploadEvent } from './uploadLog';
 import { getBotReceiver } from '../telegram/botReceiver';
@@ -89,7 +91,7 @@ class UploadWorker {
     while (this.isRunning && !this.isShuttingDown) {
       try {
         if (!this.isPaused) {
-          await this.processNext();
+          await telegramPriorityStorage.run('low', () => this.processNext());
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -296,7 +298,7 @@ class UploadWorker {
     const fs = await import('fs');
     const path = await import('path');
 
-    const TEMP_DIR = path.join(process.cwd(), 'data', 'temp-uploads');
+    const TEMP_DIR = dataPath('temp-uploads');
 
     if (!item.batchId) {
       throw new Error('No batchId found for queue item');
@@ -325,7 +327,7 @@ class UploadWorker {
       const fs = await import('fs');
       const path = await import('path');
 
-      const TEMP_DIR = path.join(process.cwd(), 'data', 'temp-uploads');
+      const TEMP_DIR = dataPath('temp-uploads');
 
       if (!item.batchId) return;
 
@@ -388,6 +390,7 @@ class UploadWorker {
     this.activeUploads = 0;
     this.isRunning = false;
     this.lease.release();
+    getRateLimiter().flush();
 
     logger.info('Shutdown complete');
   }
