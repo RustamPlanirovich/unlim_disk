@@ -11,6 +11,7 @@ import { isFileSystemFileEntry } from '@/lib/drive/types';
 interface UseDriveDragDropOptions {
   onFiles: (files: File[]) => void;
   itemsRef: React.MutableRefObject<DriveItem[]>;
+  disabled?: boolean;
 }
 
 const INTERNAL_MOVE_DRAG_TYPE = 'application/x-unlimidrive-items';
@@ -21,25 +22,28 @@ function isExternalFileDrag(dataTransfer: DataTransfer | null): boolean {
   return types.includes('Files') && !types.includes(INTERNAL_MOVE_DRAG_TYPE);
 }
 
-export function useDriveDragDrop({ onFiles, itemsRef }: UseDriveDragDropOptions) {
+export function useDriveDragDrop({ onFiles, itemsRef, disabled }: UseDriveDragDropOptions) {
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
 
   const handleDragEnter = useCallback((e: DragEvent) => {
+    if (disabled) return;
     if (!isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     dragCounterRef.current++;
     if (dragCounterRef.current === 1 && e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
       setIsDragging(true);
     }
-  }, []);
+  }, [disabled]);
 
   const handleDragOver = useCallback((e: DragEvent) => {
+    if (disabled) return;
     if (!isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
-  }, []);
+  }, [disabled]);
 
   const handleDragLeave = useCallback((e: DragEvent) => {
+    if (disabled) return;
     if (!isExternalFileDrag(e.dataTransfer)) return;
     e.preventDefault();
     dragCounterRef.current--;
@@ -47,9 +51,10 @@ export function useDriveDragDrop({ onFiles, itemsRef }: UseDriveDragDropOptions)
       dragCounterRef.current = 0;
       setIsDragging(false);
     }
-  }, []);
+  }, [disabled]);
 
   const handleDrop = useCallback(async (e: DragEvent) => {
+    if (disabled) return;
     if (!isExternalFileDrag(e.dataTransfer)) {
       setIsDragging(false);
       dragCounterRef.current = 0;
@@ -141,7 +146,7 @@ export function useDriveDragDrop({ onFiles, itemsRef }: UseDriveDragDropOptions)
     const allFiles = nested.flat();
     if (allFiles.length === 0) return;
     onFiles(allFiles);
-  }, [onFiles, itemsRef]);
+  }, [onFiles, itemsRef, disabled]);
 
   useEffect(() => {
     document.addEventListener('dragenter', handleDragEnter);

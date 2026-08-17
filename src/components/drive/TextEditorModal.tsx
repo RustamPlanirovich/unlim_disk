@@ -22,22 +22,24 @@ interface TextEditorModalProps {
   onDownload: () => void;
   onShare: () => void;
   onCopyLink: () => void;
+  isAdmin?: boolean;
+  canShare?: boolean;
 }
 
 export default function TextEditorModal({
   currentPath, editingTextFile, textEditorLoading, textEditorSaving, textEditorError,
   savedTextFileId, textForm, setTextForm, setSavedTextFileId, setTextEditorError,
-  onClose, onSave, onDownload, onShare, onCopyLink,
+  onClose, onSave, onDownload, onShare, onCopyLink, isAdmin = true, canShare = true,
 }: TextEditorModalProps) {
   return (
     <div className={styles['uploadOverlay']} onClick={onClose}>
       <div className={styles['textEditorModal']} onClick={e => e.stopPropagation()}>
         <div className={styles['textEditorHeader']}>
           <div>
-            <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{editingTextFile ? 'Редактировать файл' : 'Новый текстовый файл'}</h2>
+            <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{editingTextFile ? (isAdmin ? 'Редактировать файл' : 'Просмотр файла') : 'Новый текстовый файл'}</h2>
             <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
               {editingTextFile
-                ? `Редактирование: ${editingTextFile.filename || 'текстовый файл'}`
+                ? `${isAdmin ? 'Редактирование' : 'Просмотр'}: ${editingTextFile.filename || 'текстовый файл'}`
                 : `Создать .txt файл в ${currentPath === '/' ? 'корне' : currentPath}`}
             </p>
           </div>
@@ -51,14 +53,15 @@ export default function TextEditorModal({
               className={styles['inputField']}
               placeholder="заметка.txt"
               value={textForm.filename}
-              onChange={(e) => setTextForm({ ...textForm, filename: e.target.value })}
+              onChange={(e) => isAdmin && setTextForm({ ...textForm, filename: e.target.value })}
+              readOnly={!isAdmin}
             />
           </div>
 
           <div className={styles['textEditorMetaRow']}>
             <div className={styles['textEditorMetaChip']}>Путь: {editingTextFile?.path || currentPath}</div>
             <div className={styles['textEditorMetaChip']}>Размер: {new Blob([textForm.content]).size} Б</div>
-            {savedTextFileId && <div className={styles['textEditorMetaChip']}>Сохранено</div>}
+            {savedTextFileId && isAdmin && <div className={styles['textEditorMetaChip']}>Сохранено</div>}
           </div>
 
           {textEditorLoading ? (
@@ -66,19 +69,21 @@ export default function TextEditorModal({
           ) : (
             <textarea
               className={styles['textEditorTextarea']}
-              placeholder="Начните вводить текст..."
+              placeholder={isAdmin ? "Начните вводить текст..." : "Текст отсутствует"}
               value={textForm.content}
               onChange={(e) => {
+                if (!isAdmin) return;
                 setSavedTextFileId(null);
                 setTextEditorError(null);
                 setTextForm({ ...textForm, content: e.target.value });
               }}
+              readOnly={!isAdmin}
             />
           )}
 
           {textEditorError && <div className={styles['textEditorError']}>{textEditorError}</div>}
 
-          {savedTextFileId && (
+          {savedTextFileId && canShare && (
             <div className={styles['textEditorShareRow']}>
               <span className={styles['textEditorShareLabel']}>Публичная ссылка готова</span>
               <button className={styles['modalBtnSecondary']} onClick={onCopyLink}>
@@ -92,13 +97,19 @@ export default function TextEditorModal({
           <button className={styles['modalBtnSecondary']} onClick={onDownload}>
             <Download size={16} /> Скачать
           </button>
-          <button className={styles['modalBtnSecondary']} onClick={onShare}>
-            <Share2 size={16} /> Поделиться
+          {canShare && (
+            <button className={styles['modalBtnSecondary']} onClick={onShare}>
+              <Share2 size={16} /> Поделиться
+            </button>
+          )}
+          <button className={styles['modalBtnSecondary']} onClick={onClose}>
+            {isAdmin ? 'Отмена' : 'Закрыть'}
           </button>
-          <button className={styles['modalBtnSecondary']} onClick={onClose}>Отмена</button>
-          <button className={styles['modalBtn']} onClick={onSave} disabled={textEditorSaving}>
-            <Save size={16} /> {textEditorSaving ? 'Сохранение...' : 'Сохранить'}
-          </button>
+          {isAdmin && (
+            <button className={styles['modalBtn']} onClick={onSave} disabled={textEditorSaving}>
+              <Save size={16} /> {textEditorSaving ? 'Сохранение...' : 'Сохранить'}
+            </button>
+          )}
         </div>
       </div>
     </div>

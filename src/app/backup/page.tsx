@@ -7,6 +7,7 @@ import type { GroupConfig } from "@/lib/groups/types";
 import Sidebar from "@/components/Sidebar";
 import { useBackupGroups } from "@/hooks/useBackupGroups";
 import { useBackupRunner } from "@/hooks/useBackupRunner";
+import { useRebuild } from "@/contexts/RebuildContext";
 import HealthStatusCard from "@/components/backup/HealthStatusCard";
 import RecoveryWizard from "@/components/backup/RecoveryWizard";
 import GroupsSection from "@/components/backup/GroupsSection";
@@ -35,7 +36,6 @@ export default function BackupPage() {
   // Recovery wizard
   const [recoveryStep, setRecoveryStep] = useState<1 | 2 | 3>(1);
   const [recoveryMessage, setRecoveryMessage] = useState('');
-  const [rebuildingIndex, setRebuildingIndex] = useState(false);
   const [recoveryError, setRecoveryError] = useState('');
 
   // Logs
@@ -52,6 +52,7 @@ export default function BackupPage() {
 
   const groupsHook = useBackupGroups();
   const runnerHook = useBackupRunner(groupsHook.groups);
+  const { triggerRebuild, rebuilding: rebuildingIndex } = useRebuild();
 
   const fetchHealth = async () => {
     setHealthLoading(true);
@@ -73,19 +74,17 @@ export default function BackupPage() {
     finally { setLogLoading(false); }
   };
 
-  const rebuildIndex = async () => {
-    setRecoveryError(''); setRecoveryMessage(''); setRebuildingIndex(true);
+  const rebuildIndex = async (full = false) => {
+    setRecoveryError(''); setRecoveryMessage('');
     try {
-      const res = await fetch('/api/disk-index?action=rebuild', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to rebuild index');
-      setRecoveryMessage(`Index rebuilt successfully (${data.buckets ?? 0} buckets).`);
+      const result = await triggerRebuild(full);
+      setRecoveryMessage(`Index rebuilt successfully (${result.buckets ?? 0} buckets).`);
       setRecoveryStep(3);
       await Promise.all([runnerHook.fetchStatus(), groupsHook.fetchGroups()]);
     } catch (e: any) {
       setRecoveryError(e.message);
       setRecoveryStep(2);
-    } finally { setRebuildingIndex(false); }
+    }
   };
 
   useEffect(() => {

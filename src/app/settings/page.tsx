@@ -1,9 +1,27 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Settings, Save, Loader2, CheckCircle2, AlertCircle, Menu, Trash2 } from "lucide-react";
+import {
+  Settings,
+  Save,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  Menu,
+  Trash2,
+  Plus,
+  X,
+  Play,
+  Pause,
+  QrCode,
+  PhoneCall,
+  Lock,
+  RefreshCw,
+  Clock,
+} from "lucide-react";
 import styles from "./page.module.css";
 import Sidebar from "@/components/Sidebar";
+import QRCode from "qrcode";
 
 interface SettingsData {
   botToken: string;
@@ -16,6 +34,46 @@ interface Group {
   id: string;
   name: string;
   role: string;
+}
+
+interface SessionStats {
+  id: string;
+  phoneNumber: string | null;
+  username: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  status: string;
+  floodedUntil: number;
+  pausedUntil: number;
+  activeRequests: number;
+  totalRequests: number;
+  successfulRequests: number;
+  failedRequests: number;
+}
+
+interface ManageableUser {
+  username: string;
+  role: 'admin' | 'user';
+  allowed_paths: string;
+  can_share?: number;
+  restrict_files?: number;
+  restrict_folders?: number;
+}
+
+function getDeliveryMessage(deliveryMethod?: string): string {
+  if (deliveryMethod === 'telegram-app') {
+    return 'Telegram отправил код в приложение Telegram на другом устройстве.';
+  }
+  if (deliveryMethod === 'sms') {
+    return 'Telegram отправил код по SMS. Если SMS не пришло, подождите минуту и запросите код ещё раз.';
+  }
+  if (deliveryMethod === 'call') {
+    return 'Telegram отправит код звонком. Введите цифры из звонка.';
+  }
+  if (deliveryMethod === 'email') {
+    return 'Telegram отправил код на привязанную почту.';
+  }
+  return 'Код запрошен. Проверьте Telegram или SMS для этого номера.';
 }
 
 export default function SettingsPage() {
@@ -33,6 +91,49 @@ export default function SettingsPage() {
   const [resetConfirm, setResetConfirm] = useState<string | null>(null);
   const [resetError, setResetError] = useState('');
   const [resetDone, setResetDone] = useState<string | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutConfirm, setLogoutConfirm] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+
+  // User management states
+  const [users, setUsers] = useState<ManageableUser[]>([]);
+  const [userError, setUserError] = useState('');
+  const [editingUser, setEditingUser] = useState<string | null>(null);
+  const [editRole, setEditRole] = useState<'admin' | 'user'>('user');
+  const [editAllowedPaths, setEditAllowedPaths] = useState('');
+  const [editCanShare, setEditCanShare] = useState<boolean>(true);
+  const [editRestrictFiles, setEditRestrictFiles] = useState<boolean>(false);
+  const [editRestrictFolders, setEditRestrictFolders] = useState<boolean>(false);
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [deletingUser, setDeletingUser] = useState<string | null>(null);
+
+  // Session Pool states
+  const [sessions, setSessions] = useState<SessionStats[]>([]);
+  const [showAddSession, setShowAddSession] = useState(false);
+  const [addStep, setAddStep] = useState<"phone" | "code" | "password">("phone");
+  const [addAuthMode, setAddAuthMode] = useState<"qr" | "phone">("qr");
+  const [addPhone, setAddPhone] = useState("");
+  const [addCode, setAddCode] = useState("");
+  const [addPassword, setAddPassword] = useState("");
+  const [addLoading, setAddLoading] = useState(false);
+  const [addError, setAddError] = useState("");
+  const [addDeliveryMessage, setAddDeliveryMessage] = useState("");
+  const [qrSessionId, setQrSessionId] = useState("");
+  const [qrLink, setQrLink] = useState("");
+  const [qrImage, setQrImage] = useState("");
+  const [qrExpiresAt, setQrExpiresAt] = useState(0);
+
+  const [tempSession, setTempSession] = useState("");
+  const [phoneCodeHash, setPhoneCodeHash] = useState("");
+
+  const fetchSessions = () => {
+    fetch('/api/telegram-sessions')
+      .then(r => r.json())
+      .then((d: { sessions?: SessionStats[] }) => {
+        if (d.sessions) setSessions(d.sessions);
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     fetch('/api/settings')
@@ -43,11 +144,299 @@ export default function SettingsPage() {
         setBotReceiverEnabled(d.botReceiverEnabled);
       })
       .catch(() => setError('Failed to load settings'));
+
     fetch('/api/groups')
       .then(r => r.json())
       .then((d: { groups: Group[] }) => setGroups(d.groups))
       .catch(() => {});
+
+    fetch('/api/admin/users')
+      .then(r => {
+        if (!r.ok) throw new Error('Not authorized');
+        return r.json();
+      })
+      .then((d: { users: ManageableUser[] }) => setUsers(d.users))
+      .catch(() => {});
+
+    fetchSessions();
+    const interval = setInterval(fetchSessions, 5000);
+    return () => clearInterval(interval);
   }, []);
+
+  // QR Code generation
+  useEffect(() => {
+    if (!qrLink) {
+      setQrImage("");
+      return;
+    }
+    QRCode.toDataURL(qrLink, {
+      errorCorrectionLevel: "M",
+      margin: 1,
+      width: 180,
+      color: { dark: "#0f172a", light: "#ffffff" },
+    })
+      .then(setQrImage)
+      .catch(() => setAddError("Failed to render QR code."));
+  }, [qrLink]);
+
+  // QR status polling
+  useEffect(() => {
+    if (!qrSessionId || addAuthMode !== "qr" || !showAddSession || addStep !== "phone") return;
+
+    const interval = window.setInterval(async () => {
+      try {
+        const res = await fetch("/api/telegram-sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "qrPoll", qrSessionId }),
+        });
+        const data = await res.json();
+
+        if (res.status === 410 || data.expired) {
+          setAddError("QR-код устарел. Обновите QR-код.");
+          setQrSessionId("");
+          setQrLink("");
+          setQrExpiresAt(0);
+          return;
+        }
+
+        if (!res.ok) throw new Error(data.error);
+
+        if (data.requiresPassword) {
+          setTempSession(data.tempSession);
+          setAddStep("password");
+          return;
+        }
+
+        if (data.ok) {
+          // Success
+          setShowAddSession(false);
+          resetAddForm();
+          fetchSessions();
+        }
+      } catch (e: unknown) {
+        setAddError(e instanceof Error ? e.message : "Failed to check QR login.");
+      }
+    }, 2000);
+
+    return () => window.clearInterval(interval);
+  }, [addAuthMode, qrSessionId, showAddSession, addStep]);
+
+  const requestQrCode = async () => {
+    setAddLoading(true);
+    setAddError("");
+    try {
+      const res = await fetch("/api/telegram-sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "qrStart" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      setQrSessionId(data.qrSessionId);
+      setQrLink(data.qrLink);
+      setQrExpiresAt(data.expiresAt);
+    } catch (e: unknown) {
+      setAddError(e instanceof Error ? e.message : "Failed to create QR code.");
+    } finally {
+      setAddLoading(false);
+    }
+  };
+
+  const requestPhoneCode = async () => {
+    if (!addPhone) return;
+    setAddLoading(true);
+    setAddError("");
+    try {
+      const res = await fetch("/api/telegram-sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sendCode", phoneNumber: addPhone }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      setTempSession(data.tempSession);
+      setPhoneCodeHash(data.phoneCodeHash);
+      setAddDeliveryMessage(data.message || getDeliveryMessage(data.deliveryMethod));
+      setAddStep("code");
+    } catch (e: unknown) {
+      setAddError(e instanceof Error ? e.message : "Failed to send code.");
+    } finally {
+      setAddLoading(false);
+    }
+  };
+
+  const submitCode = async () => {
+    if (!addCode) return;
+    setAddLoading(true);
+    setAddError("");
+    try {
+      const res = await fetch("/api/telegram-sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "signIn",
+          phoneNumber: addPhone,
+          phoneCode: addCode,
+          phoneCodeHash,
+          tempSession
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      if (data.requiresPassword) {
+        setTempSession(data.tempSession);
+        setAddStep("password");
+        return;
+      }
+
+      setShowAddSession(false);
+      resetAddForm();
+      fetchSessions();
+    } catch (e: unknown) {
+      setAddError(e instanceof Error ? e.message : "Failed to sign in.");
+    } finally {
+      setAddLoading(false);
+    }
+  };
+
+  const submitPassword = async () => {
+    if (!addPassword) return;
+    setAddLoading(true);
+    setAddError("");
+    try {
+      const res = await fetch("/api/telegram-sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "checkPassword",
+          password: addPassword,
+          tempSession
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      setShowAddSession(false);
+      resetAddForm();
+      fetchSessions();
+    } catch (e: unknown) {
+      setAddError(e instanceof Error ? e.message : "Incorrect password.");
+    } finally {
+      setAddLoading(false);
+    }
+  };
+
+  const resetAddForm = () => {
+    setAddStep("phone");
+    setAddPhone("");
+    setAddCode("");
+    setAddPassword("");
+    setAddError("");
+    setAddDeliveryMessage("");
+    setQrSessionId("");
+    setQrLink("");
+    setQrImage("");
+    setQrExpiresAt(0);
+    setTempSession("");
+    setPhoneCodeHash("");
+  };
+
+  const toggleSessionPause = async (session: SessionStats) => {
+    const nextPaused = session.status !== 'paused';
+    try {
+      const res = await fetch('/api/telegram-sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'togglePause', id: session.id, paused: nextPaused }),
+      });
+      if (res.ok) fetchSessions();
+    } catch {}
+  };
+
+  const deleteSession = async (session: SessionStats) => {
+    const details = session.username ? `@${session.username}` : (session.phoneNumber || session.id);
+    if (!confirm(`Вы уверены, что хотите удалить аккаунт ${details} из пула?`)) return;
+    try {
+      const res = await fetch('/api/telegram-sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', id: session.id }),
+      });
+      if (res.ok) fetchSessions();
+    } catch {}
+  };
+
+  const startEdit = (user: ManageableUser) => {
+    setEditingUser(user.username);
+    setEditRole(user.role);
+    setEditAllowedPaths(user.allowed_paths);
+    setEditCanShare(user.can_share !== 0);
+    setEditRestrictFiles(user.restrict_files === 1);
+    setEditRestrictFolders(user.restrict_folders === 1);
+  };
+
+  const handleSaveUser = async (username: string) => {
+    setUpdatingUserId(username);
+    setUserError('');
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update',
+          username,
+          role: editRole,
+          allowedPaths: editAllowedPaths,
+          canShare: editCanShare,
+          restrictFiles: editRestrictFiles,
+          restrictFolders: editRestrictFolders
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json();
+        throw new Error(body.error || 'Failed to update user');
+      }
+      setUsers(prev => prev.map(u => u.username === username ? {
+        ...u,
+        role: editRole,
+        allowed_paths: editAllowedPaths,
+        can_share: editCanShare ? 1 : 0,
+        restrict_files: editRestrictFiles ? 1 : 0,
+        restrict_folders: editRestrictFolders ? 1 : 0
+      } : u));
+      setEditingUser(null);
+    } catch (e: unknown) {
+      setUserError(e instanceof Error ? e.message : 'Failed to update user');
+    } finally {
+      setUpdatingUserId(null);
+    }
+  };
+
+  const handleDeleteUser = async (username: string) => {
+    if (!confirm(`Вы уверены, что хотите удалить пользователя ${username}?`)) return;
+    setDeletingUser(username);
+    setUserError('');
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', username }),
+      });
+      if (!res.ok) {
+        const body = await res.json();
+        throw new Error(body.error || 'Failed to delete user');
+      }
+      setUsers(prev => prev.filter(u => u.username !== username));
+    } catch (e: unknown) {
+      setUserError(e instanceof Error ? e.message : 'Failed to delete user');
+    } finally {
+      setDeletingUser(null);
+    }
+  };
 
   const resetGroup = async (groupId: string) => {
     setResettingId(groupId);
@@ -66,6 +455,23 @@ export default function SettingsPage() {
     } finally {
       setResettingId(null);
       setResetConfirm(null);
+    }
+  };
+
+  const logout = async () => {
+    setLoggingOut(true);
+    setLogoutError('');
+    try {
+      const res = await fetch('/api/logout', { method: 'POST' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({ error: 'Logout failed' }));
+        throw new Error(body.error || 'Logout failed');
+      }
+      window.location.href = '/setup';
+    } catch (e: unknown) {
+      setLogoutError(e instanceof Error ? e.message : 'Logout failed');
+      setLoggingOut(false);
+      setLogoutConfirm(false);
     }
   };
 
@@ -108,8 +514,228 @@ export default function SettingsPage() {
         </div>
 
         <div className={styles['content']}>
+          {/* Telegram Session Pool Section */}
           <section className={styles['section']}>
-            <h2 className={styles['sectionTitle']}>Telegram Bot</h2>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+              <h2 className={styles['sectionTitle']}>Пул аккаунтов Telegram</h2>
+              {!showAddSession && (
+                <button
+                  className={styles['btnPrimary']}
+                  onClick={() => { setShowAddSession(true); void requestQrCode(); }}
+                  style={{ padding: '6px 12px', fontSize: '0.8rem', borderRadius: '6px' }}
+                >
+                  <Plus size={14} /> Добавить
+                </button>
+              )}
+            </div>
+
+            <p className={styles['hint']}>
+              Добавьте несколько аккаунтов, чтобы распределить запросы к диску, увеличить скорость и обойти rate лимиты Telegram.
+            </p>
+
+            {showAddSession && (
+              <div style={{
+                border: '1px dashed var(--neu-border)',
+                borderRadius: '8px',
+                padding: '16px',
+                background: 'var(--neu-surface)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+                boxShadow: 'var(--neu-shadow-tight)',
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>Подключение аккаунта</span>
+                  <button className={styles['btnSecondary']} onClick={() => { setShowAddSession(false); resetAddForm(); }} style={{ padding: '2px 4px', border: 0 }}>
+                    <X size={16} />
+                  </button>
+                </div>
+
+                {addError && <div className={styles['errorBox']} style={{ margin: 0 }}><AlertCircle size={14} /> {addError}</div>}
+
+                {addStep === "phone" && (
+                  <>
+                    <div className={styles['modeSwitch']} style={{ marginBottom: '8px' }}>
+                      <button
+                        type="button"
+                        className={`${styles['modeButton']} ${addAuthMode === "qr" ? styles['activeMode'] : ""}`}
+                        onClick={() => { setAddAuthMode("qr"); requestQrCode(); }}
+                      >
+                        <QrCode size={14} /> QR
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles['modeButton']} ${addAuthMode === "phone" ? styles['activeMode'] : ""}`}
+                        onClick={() => setAddAuthMode("phone")}
+                      >
+                        <PhoneCall size={14} /> Телефон
+                      </button>
+                    </div>
+
+                    {addAuthMode === "qr" && (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                        {qrImage ? (
+                          <img src={qrImage} alt="QR Code" style={{ border: '4px solid white', borderRadius: '8px' }} />
+                        ) : (
+                          <div style={{ width: '120px', height: '120px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--neu-border)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                            {addLoading ? 'Генерация...' : 'QR'}
+                          </div>
+                        )}
+                        {qrExpiresAt > 0 && (
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            Действует до {new Date(qrExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                          </div>
+                        )}
+                        <button className={styles['btnSecondary']} onClick={requestQrCode} disabled={addLoading} style={{ fontSize: '0.8rem', padding: '6px 12px' }}>
+                          <RefreshCw size={12} className={addLoading ? styles['spin'] : ''} /> Обновить QR
+                        </button>
+                      </div>
+                    )}
+
+                    {addAuthMode === "phone" && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <input
+                          className={styles['input']}
+                          type="text"
+                          placeholder="+79001234567"
+                          value={addPhone}
+                          onChange={e => setAddPhone(e.target.value)}
+                          disabled={addLoading}
+                        />
+                        <button className={styles['btnPrimary']} onClick={requestPhoneCode} disabled={addLoading || !addPhone} style={{ fontSize: '0.85rem', width: '100%', justifyContent: 'center' }}>
+                          {addLoading ? 'Отправка...' : 'Отправить код'}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {addStep === "code" && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {addDeliveryMessage && <p className={styles['hint']}>{addDeliveryMessage}</p>}
+                    <input
+                      className={styles['input']}
+                      type="text"
+                      placeholder="Код из Telegram"
+                      value={addCode}
+                      onChange={e => setAddCode(e.target.value)}
+                      disabled={addLoading}
+                    />
+                    <button className={styles['btnPrimary']} onClick={submitCode} disabled={addLoading || !addCode} style={{ fontSize: '0.85rem', width: '100%', justifyContent: 'center' }}>
+                      {addLoading ? 'Проверка...' : 'Войти'}
+                    </button>
+                  </div>
+                )}
+
+                {addStep === "password" && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <p className={styles['hint']}>Введите пароль двухэтапной проверки (2FA)</p>
+                    <input
+                      className={styles['input']}
+                      type="password"
+                      placeholder="Пароль 2FA"
+                      value={addPassword}
+                      onChange={e => setAddPassword(e.target.value)}
+                      disabled={addLoading}
+                    />
+                    <button className={styles['btnPrimary']} onClick={submitPassword} disabled={addLoading || !addPassword} style={{ fontSize: '0.85rem', width: '100%', justifyContent: 'center' }}>
+                      {addLoading ? 'Проверка...' : 'Разблокировать'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className={styles['groupResetList']}>
+              {sessions.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+                  Нет подключенных аккаунтов. Добавьте хотя бы один аккаунт для работы диска.
+                </div>
+              ) : (
+                sessions.map(s => {
+                  const now = Date.now();
+                  const remainingFloodSec = Math.ceil(Math.max(0, s.floodedUntil - now) / 1000);
+                  const isFlooded = remainingFloodSec > 0;
+                  const isPaused = s.status === 'paused';
+                  const isInvalid = s.status === 'invalid';
+
+                  let statusText = "Активен";
+                  let badgeStyle = { background: 'color-mix(in srgb, #4caf50 15%, transparent)', color: '#4caf50', border: '1px solid #4caf50' };
+
+                  if (isPaused) {
+                    statusText = "Пауза";
+                    badgeStyle = { background: 'color-mix(in srgb, #ff9800 15%, transparent)', color: '#ff9800', border: '1px solid #ff9800' };
+                  } else if (isFlooded) {
+                    statusText = `Лимит (${remainingFloodSec}с)`;
+                    badgeStyle = { background: 'color-mix(in srgb, #f44336 15%, transparent)', color: '#f44336', border: '1px solid #f44336' };
+                  } else if (isInvalid) {
+                    statusText = "Мертвая сессия";
+                    badgeStyle = { background: 'color-mix(in srgb, #7e57c2 15%, transparent)', color: '#7e57c2', border: '1px solid #7e57c2' };
+                  }
+
+                  const name = s.username ? `@${s.username}` : (s.firstName ? `${s.firstName} ${s.lastName || ''}`.trim() : 'Аккаунт');
+
+                  return (
+                    <div key={s.id} className={styles['groupResetRow']} style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px', padding: '14px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                          <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-main)' }}>{name}</span>
+                          {s.phoneNumber && <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>({s.phoneNumber})</span>}
+                          <span style={{
+                            fontSize: '0.75rem',
+                            padding: '1px 8px',
+                            borderRadius: '99px',
+                            fontWeight: 500,
+                            ...badgeStyle
+                          }}>{statusText}</span>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button
+                            className={styles['btnSecondary']}
+                            onClick={() => toggleSessionPause(s)}
+                            title={isPaused ? "Возобновить" : "Временно отправить отдыхать"}
+                            style={{ padding: '6px' }}
+                          >
+                            {isPaused ? <Play size={14} /> : <Pause size={14} />}
+                          </button>
+                          <button
+                            className={styles['btnDanger']}
+                            onClick={() => deleteSession(s)}
+                            style={{ padding: '6px' }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Client metrics stats */}
+                      <div style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(4, 1fr)',
+                        gap: '8px',
+                        background: 'color-mix(in srgb, var(--neu-bg) 60%, transparent)',
+                        padding: '8px 12px',
+                        borderRadius: '6px',
+                        fontSize: '0.78rem',
+                        color: 'var(--text-muted)',
+                        marginTop: '4px'
+                      }}>
+                        <div>Активно: <strong style={{ color: 'var(--text-main)' }}>{s.activeRequests}</strong></div>
+                        <div>Успешно: <strong style={{ color: '#4caf50' }}>{s.successfulRequests}</strong></div>
+                        <div>Ошибок: <strong style={{ color: '#f44336' }}>{s.failedRequests}</strong></div>
+                        <div>Всего: <strong style={{ color: 'var(--text-main)' }}>{s.totalRequests}</strong></div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+
+          {/* Original Telegram Bot settings */}
+          <section className={styles['section']}>
+            <h2 className={styles['sectionTitle']}>Telegram Bot Settings</h2>
 
             <div className={styles['fieldGroup']}>
               <label className={styles['label']}>
@@ -162,6 +788,133 @@ export default function SettingsPage() {
             </div>
           </section>
 
+          {users.length > 0 && (
+            <section className={styles['section']}>
+              <h2 className={styles['sectionTitle']}>Управление пользователями</h2>
+              <p className={styles['hint']}>Настройка ролей и доступных разделов (папок) для пользователей.</p>
+
+              {userError && <div className={styles['errorBox']}><AlertCircle size={16} /> {userError}</div>}
+
+              <div className={styles['groupResetList']}>
+                {users.map(user => (
+                  <div key={user.username} className={styles['groupResetRow']} style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div className={styles['groupResetInfo']}>
+                        <span className={styles['groupResetName']}>{user.username}</span>
+                        <span className={styles['groupResetRole']}>{user.role === 'admin' ? 'админ' : 'пользователь'}</span>
+                      </div>
+                      {editingUser !== user.username && (
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <button className={styles['btnSecondary']} onClick={() => startEdit(user)} style={{ padding: '4px 8px', fontSize: '0.8rem' }}>Редактировать</button>
+                          <button className={styles['btnDanger']} onClick={() => handleDeleteUser(user.username)} disabled={deletingUser === user.username} style={{ padding: '4px 8px', fontSize: '0.8rem' }}>Удалить</button>
+                        </div>
+                      )}
+                    </div>
+
+                    {editingUser === user.username ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '8px', padding: '12px', border: '1px dashed var(--neu-border)', borderRadius: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontSize: '0.85rem' }}>Роль:</span>
+                          <select
+                            value={editRole}
+                            onChange={e => setEditRole(e.target.value as 'admin' | 'user')}
+                            style={{
+                              background: 'var(--neu-surface)',
+                              border: '1px solid var(--neu-border)',
+                              borderRadius: '6px',
+                              padding: '4px 8px',
+                              color: 'var(--md-sys-color-on-surface)'
+                            }}
+                          >
+                            <option value="user">Пользователь (только чтение)</option>
+                            <option value="admin">Администратор (полный доступ)</option>
+                          </select>
+                        </div>
+
+                        <div className={styles['fieldGroup']}>
+                          <label className={styles['label']}>Разрешенные разделы</label>
+                          <input
+                            className={styles['input']}
+                            type="text"
+                            placeholder="Например: /Public, /Shared (через запятую)"
+                            value={editAllowedPaths}
+                            onChange={e => setEditAllowedPaths(e.target.value)}
+                          />
+                          <p className={styles['hint']}>Оставьте пустым для запрета доступа ко всем файлам, или укажите / для доступа ко всему диску.</p>
+                        </div>
+
+                        <div className={styles['fieldGroup']} style={{ marginTop: '8px' }}>
+                          <label className={styles['toggleLabel']} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <span>Разрешить делиться (ссылки)</span>
+                            <button
+                              className={`${styles['toggle']} ${editCanShare ? styles['toggleOn'] : ''}`}
+                              onClick={() => setEditCanShare(v => !v)}
+                              type="button"
+                              role="switch"
+                              aria-checked={editCanShare}
+                            >
+                              <span className={styles['toggleThumb']} />
+                            </button>
+                          </label>
+                        </div>
+
+                        <div className={styles['fieldGroup']} style={{ marginTop: '8px' }}>
+                          <label className={styles['toggleLabel']} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <span>Ограничить доступ к файлам (скрыть файлы)</span>
+                            <button
+                              className={`${styles['toggle']} ${editRestrictFiles ? styles['toggleOn'] : ''}`}
+                              onClick={() => setEditRestrictFiles(v => !v)}
+                              type="button"
+                              role="switch"
+                              aria-checked={editRestrictFiles}
+                            >
+                              <span className={styles['toggleThumb']} />
+                            </button>
+                          </label>
+                        </div>
+
+                        <div className={styles['fieldGroup']} style={{ marginTop: '8px' }}>
+                          <label className={styles['toggleLabel']} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <span>Ограничить доступ к папкам (скрыть папки)</span>
+                            <button
+                              className={`${styles['toggle']} ${editRestrictFolders ? styles['toggleOn'] : ''}`}
+                              onClick={() => setEditRestrictFolders(v => !v)}
+                              type="button"
+                              role="switch"
+                              aria-checked={editRestrictFolders}
+                            >
+                              <span className={styles['toggleThumb']} />
+                            </button>
+                          </label>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+                          <button
+                            className={styles['btnPrimary']}
+                            onClick={() => handleSaveUser(user.username)}
+                            disabled={updatingUserId === user.username}
+                            style={{ padding: '6px 12px', fontSize: '0.85rem' }}
+                          >
+                            {updatingUserId === user.username ? <Loader2 size={14} className={styles['spin']} /> : <Save size={14} />}
+                            Сохранить
+                          </button>
+                          <button className={styles['btnSecondary']} onClick={() => setEditingUser(null)} style={{ padding: '6px 12px', fontSize: '0.85rem' }}>Отмена</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '4px', display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+                        <span>Разделы: <strong style={{ color: 'var(--text-main)' }}>{user.allowed_paths || '(все)'}</strong></span>
+                        <span>Поделиться: <strong style={{ color: user.can_share !== 0 ? 'var(--md-sys-color-primary)' : 'var(--md-sys-color-error)' }}>{user.can_share !== 0 ? 'да' : 'нет'}</strong></span>
+                        <span>Файлы: <strong style={{ color: user.restrict_files === 1 ? 'var(--md-sys-color-error)' : 'var(--md-sys-color-primary)' }}>{user.restrict_files === 1 ? 'скрыты' : 'ок'}</strong></span>
+                        <span>Папки: <strong style={{ color: user.restrict_folders === 1 ? 'var(--md-sys-color-error)' : 'var(--md-sys-color-primary)' }}>{user.restrict_folders === 1 ? 'скрыты' : 'ок'}</strong></span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <section className={styles['section']}>
             <h2 className={styles['sectionTitle']}>Сброс дисков</h2>
             <p className={styles['hint']}>Удаляет все сообщения из Telegram-группы и очищает локальный индекс. Действие необратимо.</p>
@@ -201,6 +954,37 @@ export default function SettingsPage() {
                 </div>
               ))}
             </div>
+          </section>
+
+          <section className={styles['section']}>
+            <h2 className={styles['sectionTitle']}>Завершить сессию Telegram</h2>
+            <p className={styles['hint']}>Удаляет сохранённую сессию Telegram и cookie авторизации. После этого потребуется заново войти через страницу настройки.</p>
+
+            {logoutError && <div className={styles['errorBox']}><AlertCircle size={16} /> {logoutError}</div>}
+
+            {logoutConfirm ? (
+              <div className={styles['groupResetConfirm']}>
+                <span className={styles['groupResetConfirmText']}>Вы уверены?</span>
+                <button
+                  className={styles['btnDanger']}
+                  onClick={logout}
+                  disabled={loggingOut}
+                >
+                  {loggingOut ? <Loader2 size={14} className={styles['spin']} /> : <Trash2 size={14} />}
+                  Да, завершить
+                </button>
+                <button className={styles['btnSecondary']} onClick={() => setLogoutConfirm(false)}>Отмена</button>
+              </div>
+            ) : (
+              <button
+                className={styles['btnDanger']}
+                onClick={() => setLogoutConfirm(true)}
+                disabled={loggingOut}
+              >
+                <Trash2 size={14} />
+                Завершить сессию
+              </button>
+            )}
           </section>
         </div>
       </div>

@@ -4,8 +4,10 @@ import { ThemeProvider } from "@/contexts/ThemeContext";
 import { UploadProvider } from "@/contexts/UploadContext";
 import { DownloadProvider } from "@/contexts/DownloadContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
+import { RebuildProvider } from "@/contexts/RebuildContext";
 import UploadPanelOverlay from "@/components/upload/UploadPanelOverlay";
 import DownloadPanelOverlay from "@/components/download/DownloadPanelOverlay";
+import RebuildIndicator from "@/components/RebuildIndicator";
 
 export const metadata: Metadata = {
   title: "Unlimited Drive | Telegram Cloud",
@@ -28,15 +30,18 @@ export default function RootLayout({
     <html lang="en">
       <body>
         <ThemeProvider>
-          <NotificationProvider>
-            <UploadProvider>
-              <DownloadProvider>
-                {children}
-                <UploadPanelOverlay />
-                <DownloadPanelOverlay />
-              </DownloadProvider>
-            </UploadProvider>
-          </NotificationProvider>
+          <RebuildProvider>
+            <NotificationProvider>
+              <UploadProvider>
+                <DownloadProvider>
+                  <RebuildIndicator />
+                  {children}
+                  <UploadPanelOverlay />
+                  <DownloadPanelOverlay />
+                </DownloadProvider>
+              </UploadProvider>
+            </NotificationProvider>
+          </RebuildProvider>
         </ThemeProvider>
       </body>
     </html>

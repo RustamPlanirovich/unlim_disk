@@ -232,13 +232,15 @@ export async function GET(req: NextRequest) {
 
     // fileId mode: resolve chunk IDs from disk index (scales to 500+ chunks)
     let targetIds: number[];
+    let item: DiskIndexItem | null = null;
+
     if (fileIdParam) {
       const fileId = Number(fileIdParam);
       if (!Number.isInteger(fileId)) return new Response('Invalid params', { status: 400 });
       if (!await authorizeStreamAccess(req, groupId, [fileId])) {
         return new Response('Not authenticated', { status: 401 });
       }
-      const item = getItemById(groupId, fileId);
+      item = getItemById(groupId, fileId);
       if (!item || item.type !== 'file') return new Response('Not found', { status: 404 });
       if (item.isChunked) {
         const recoveredChunkIds = findLatestCompletedSessionChunkIds(
@@ -255,6 +257,33 @@ export async function GET(req: NextRequest) {
       if (targetIds.length === 0) return new Response('Invalid params', { status: 400 });
       if (!await authorizeStreamAccess(req, groupId, targetIds)) {
         return new Response('Not authenticated', { status: 401 });
+      }
+      const targetId = targetIds[0];
+      if (targetId === undefined) return new Response('Invalid params', { status: 400 });
+      const { getFileByAnyId } = await import("@/lib/diskIndex/db");
+      item = getFileByAnyId(groupId, targetId);
+      if (!item || item.type !== 'file') return new Response('Not found', { status: 404 });
+    }
+
+    // Now verify path access if the user is a restricted user
+    const requestSession = req.cookies.get('ud_session')?.value;
+    const cookieStore = await cookies();
+    const session = requestSession || cookieStore.get('ud_session')?.value;
+    const { getSessionData, hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
+    const sessionData = await getSessionData(session);
+    const hasLocal = hasLocalConfiguredTelegramSession(req.url);
+
+    if (!hasLocal && sessionData?.role === 'user') {
+      const { getUserByUsername, isPathAllowed } = await import("@/lib/auth/userDb");
+      const user = getUserByUsername(sessionData.username);
+      if (user && user.restrict_files === 1) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      const allowedPaths = user ? user.allowed_paths : '';
+      
+      const fileFullPath = item.path === '/' ? `/${item.filename}` : `${item.path}/${item.filename}`;
+      if (!isPathAllowed(fileFullPath, allowedPaths)) {
+        return new Response('Forbidden', { status: 403 });
       }
     }
 

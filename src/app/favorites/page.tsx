@@ -17,6 +17,16 @@ export default function FavoritesPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { pushNotice } = useNotification();
   const router = useRouter();
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    fetch('/api/auth')
+      .then(r => r.json())
+      .then(data => {
+        setIsAdmin(data.role === 'admin' || data.role === undefined);
+      })
+      .catch(() => setIsAdmin(false));
+  }, []);
 
   const fetchFavorites = useCallback(async () => {
     setLoading(true);

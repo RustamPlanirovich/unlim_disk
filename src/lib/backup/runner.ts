@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
-import { getTelegramClient } from '@/lib/telegram/client';
-import { loadDiskIndex, saveDiskIndex } from '@/lib/diskIndex/storage';
+import { getTelegramClient, isAuthKeyError, handleDeadSession } from '@/lib/telegram/client';
+import { loadDiskIndex, backupCurrentDiskDb, invalidateDiskIndexCache } from '@/lib/diskIndex/storage';
 import { logBackupEvent } from '@/lib/backupLogger';
 import { notifyBackupEvent } from '@/lib/backupNotifications';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
@@ -8,7 +8,7 @@ import { countLiveFiles, getBackupCandidateItems } from '@/lib/diskIndex/db';
 import { createLogger } from '@/lib/logger';
 import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
 import { readState, writeState, isPaused, type TargetProgress } from './state';
-import { getTargetBackupKeys, uploadFileToTarget, sleep } from './fileTransfer';
+import { getTargetBackupKeys, uploadFileToTarget, withTimeout } from './fileTransfer';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
 
 const logger = createLogger('backup');
@@ -23,10 +23,13 @@ export function normalizeGroupId(id: string): string {
   return id;
 }
 
+import { telegramPriorityStorage } from '@/lib/telegram/queue';
+
 export async function runBackup(sourceGroupId: string, targetGroupIds: string[], resumeFrom: number = 0) {
-  sourceGroupId = normalizeGroupId(sourceGroupId);
-  targetGroupIds = targetGroupIds.map(normalizeGroupId);
-  const isResume = resumeFrom > 0;
+  return telegramPriorityStorage.run('low', async () => {
+    sourceGroupId = normalizeGroupId(sourceGroupId);
+    targetGroupIds = targetGroupIds.map(normalizeGroupId);
+    const isResume = resumeFrom > 0;
 
   const state = readState()!;
   const lifecycleEventId = randomUUID();
@@ -59,13 +62,19 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
   };
 
   try {
+    state.currentFile = '1/5. Инициализация и авторизация сессии Telegram...';
+    writeState(state);
+
     const client = await getTelegramClient();
+
+    state.currentFile = '2/5. Проверка доступа к Telegram-группам...';
+    writeState(state);
 
     const allGroupIds = [sourceGroupId, ...targetGroupIds];
     for (const gid of allGroupIds) {
       let isMember = false;
       try {
-        await client.getEntity(gid);
+        await withTimeout(client.getEntity(gid), 30_000, `getEntity ${gid}`);
         isMember = true;
       } catch (err) {
         // Fallback if getEntity fails (e.g., access hash not cached)
@@ -74,7 +83,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       if (!isMember) {
         const numId = BigInt(gid.replace(/^-100/, ''));
         // Fallback to iterating dialogs without a limit until we find it
-        for await (const dialog of client.iterDialogs({})) {
+        for await (const dialog of client.iterDialogs({ limit: 500 })) {
           const eid = dialog.entity?.id;
           if (eid !== undefined && eid.toString() === numId.toString()) {
             isMember = true;
@@ -88,10 +97,16 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       }
     }
 
+    state.currentFile = '3/5. Загрузка и синхронизация индексов (disk.db)...';
+    writeState(state);
+
     await loadDiskIndex(sourceGroupId);
     for (const tgId of targetGroupIds) {
       await loadDiskIndex(tgId);
     }
+
+    state.currentFile = '4/5. Сравнение индексов и поиск кандидатов на бэкап...';
+    writeState(state);
 
     const totalSourceFiles = countLiveFiles(sourceGroupId);
     const backupCandidates: DiskIndexFileItem[] = getBackupCandidateItems(sourceGroupId, targetGroupIds)
@@ -121,6 +136,9 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
         writeState(state);
       }
     }
+
+    state.currentFile = '5/5. Анализ целевых индексов и подготовка ключей...';
+    writeState(state);
 
     const existingByTarget = new Map<string, Set<string>>();
     for (const tgId of targetGroupIds) {
@@ -177,6 +195,9 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     }
     writeState(state);
 
+    let lastHeartbeat = Date.now();
+    const HEARTBEAT_INTERVAL_MS = 60_000;
+
     for (let i = effectiveResumeFrom; i < backupCandidates.length; i++) {
       if (isPaused()) {
         pauseRun(i);
@@ -195,9 +216,8 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
 
       const file = backupCandidates[i];
       if (file === undefined) continue;
-      state.currentFile = file.filename;
+      state.currentFile = `[Копирование ${i + 1}/${backupCandidates.length}] ${file.path === '/' ? '' : file.path + '/'}${file.filename}`;
       state.lastProcessedIndex = i;
-      writeState(state);
 
       for (const td of targetData) {
         if (isPaused()) {
@@ -236,9 +256,16 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
           pauseRun(i);
           return;
         }
+      }
 
+      if ((i - effectiveResumeFrom) % 10 === 0 || i === backupCandidates.length - 1) {
         writeState(state);
-        await sleep(300);
+        lastHeartbeat = Date.now();
+      } else if (Date.now() - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
+        // Keep updated_at fresh even when individual files take a long time,
+        // so a healthy backup is never mistaken for a dead one.
+        writeState(state);
+        lastHeartbeat = Date.now();
       }
     }
 
@@ -248,8 +275,20 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     }
 
     for (const td of targetData) {
-      const finalIndex = await loadDiskIndex(td.progress.groupId);
-      await saveDiskIndex(finalIndex, td.progress.groupId);
+      state.currentFile = `Резервное копирование базы данных (disk.db) для группы ${td.progress.groupId}...`;
+      writeState(state);
+
+      // Files were already persisted into the shared disk.db via addItem()
+      // during the copy loop (which also invalidated the cache). Do NOT call
+      // saveDiskIndex here: it runs DELETE+INSERT from a possibly stale/cached
+      // index snapshot and can wipe the freshly-written target rows.
+      //
+      // Instead: drop any cached index for the target so the UI reads the live
+      // rows immediately (no forced re-index needed), then upload a fresh
+      // disk.db snapshot into the target group itself so a later restore of
+      // that group reflects the completed backup.
+      invalidateDiskIndexCache(td.progress.groupId);
+      await backupCurrentDiskDb(td.progress.groupId);
       td.progress.status = 'completed';
     }
 
@@ -266,6 +305,20 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_completed', timestamp: Date.now(), payload: completedPayload });
     notifyBackupEvent('completed', { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed }).catch(() => {});
   } catch (err: any) {
+    if (isAuthKeyError(err)) {
+      // Dead/expired session: stop immediately with a clear message instead of
+      // letting GramJS loop forever on reconnects. Drop the bad session so the
+      // user is forced to re-authenticate.
+      await handleDeadSession().catch(() => {});
+      state.status = 'failed';
+      state.errors.push('Telegram session expired or was revoked (AUTH_KEY_UNREGISTERED). Please log in again.');
+      writeState(state);
+      const authPayload = { sourceGroupId, targetGroupIds, status: state.status, error: 'AUTH_KEY_UNREGISTERED' };
+      logBackupEvent('error', 'backup_failed', authPayload);
+      insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_failed', timestamp: Date.now(), payload: authPayload });
+      notifyBackupEvent('failed', authPayload).catch(() => {});
+      return;
+    }
     const isNetwork = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.message?.includes('network');
     state.status = isNetwork ? 'interrupted' : 'failed';
     state.errors.push(err.message);
@@ -275,4 +328,5 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: isNetwork ? 'backup_interrupted' : 'backup_failed', timestamp: Date.now(), payload: failedPayload });
     notifyBackupEvent(isNetwork ? 'interrupted' : 'failed', { sourceGroupId, targetGroupIds, status: state.status, error: err.message }).catch(() => {});
   }
+  });
 }

@@ -71,6 +71,7 @@ export function readState(): BackupState | null {
 }
 
 export function writeState(state: BackupState) {
+  invalidatePausedCache();
   getStateDb().prepare(`
     INSERT INTO backup_state (
       id, status, source_group_id, target_group_ids, started_at, total, copied, skipped, failed,
@@ -119,16 +120,42 @@ export function writeState(state: BackupState) {
   });
 }
 
+let _pausedCache: boolean | null = null;
+let _pausedCacheTime = 0;
+const PAUSED_CACHE_TTL = 500;
+
+// A backup whose heartbeat (updated_at) hasn't advanced within this window is
+// considered dead (crashed process / killed dev server) and its slot can be
+// reclaimed by a new backup. Must be comfortably larger than the longest
+// expected gap between writeState() calls during a healthy backup.
+const STALE_RUNNING_MS = 30 * 60 * 1000;
+
 export function isPaused(): boolean {
+  const now = Date.now();
+  if (_pausedCache !== null && now - _pausedCacheTime < PAUSED_CACHE_TTL) {
+    return _pausedCache;
+  }
   const row = getStateDb().prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
-  return row?.status === 'paused';
+  _pausedCache = row?.status === 'paused';
+  _pausedCacheTime = now;
+  return _pausedCache;
+}
+
+export function invalidatePausedCache(): void {
+  _pausedCache = null;
+  _pausedCacheTime = 0;
 }
 
 export function claimBackupSlot(sourceGroupId: string, targetGroupIds: string[]): boolean {
   const db = getStateDb();
   return db.transaction(() => {
-    const row = db.prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
-    if (row?.status === 'running') return false;
+    const row = db.prepare(`SELECT status, updated_at FROM backup_state WHERE id = 1`).get() as { status: string; updated_at: number } | undefined;
+    // A "running" row whose heartbeat (updated_at) is older than STALE_RUNNING_MS
+    // belongs to a crashed/killed process and must not block a new backup.
+    const isStaleRunning = row?.status === 'running'
+      && typeof row.updated_at === 'number'
+      && Date.now() - row.updated_at > STALE_RUNNING_MS;
+    if (row?.status === 'running' && !isStaleRunning) return false;
     const now = Date.now();
     db.prepare(`
       INSERT INTO backup_state (
@@ -145,7 +172,8 @@ export function claimBackupSlot(sourceGroupId: string, targetGroupIds: string[])
         errors = '[]', skipped_files = '[]', failed_files = '[]', targets = '[]',
         updated_at = excluded.updated_at
         WHERE backup_state.status != 'running'
-    `).run(sourceGroupId, JSON.stringify(targetGroupIds), now, now);
+           OR backup_state.updated_at < ?
+    `).run(sourceGroupId, JSON.stringify(targetGroupIds), now, now, now - STALE_RUNNING_MS);
     const after = db.prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string };
     return after.status === 'running';
   })();

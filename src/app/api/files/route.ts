@@ -4,6 +4,7 @@ import { getActiveGroupId } from "@/lib/groups/storage";
 import { validatePath, validateSearchQuery, ValidationError } from "@/lib/core/validation";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { matchesDiskIndexSearch } from "@/lib/search/search";
+import { cookies } from "next/headers";
 
 function computeFolderStats(items: DiskIndexItem[]) {
   const folderStats = new Map<string, { fileCount: number; folderSize: number }>();
@@ -43,6 +44,34 @@ export async function GET(req: Request) {
     const targetPath = validatePath(searchParams.get('path') || '/');
     const searchQuery = validateSearchQuery(searchParams.get('search') || '');
 
+    const cookieStore = await cookies();
+    const session = cookieStore.get('ud_session')?.value;
+    const { getSessionData } = await import("@/lib/auth/session");
+    const sessionData = await getSessionData(session);
+
+    let allowedPathsStr = '/';
+    let restrictFiles = false;
+    let restrictFolders = false;
+    const { hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
+    const hasLocal = hasLocalConfiguredTelegramSession(req.url);
+
+    if (!hasLocal && sessionData?.role === 'user') {
+      const { getUserByUsername } = await import("@/lib/auth/userDb");
+      const user = getUserByUsername(sessionData.username);
+      if (user) {
+        allowedPathsStr = user.allowed_paths;
+        restrictFiles = user.restrict_files === 1;
+        restrictFolders = user.restrict_folders === 1;
+      } else {
+        allowedPathsStr = '';
+      }
+    }
+
+    const { isPathAllowed } = await import("@/lib/auth/userDb");
+    if (!isPathAllowed(targetPath, allowedPathsStr)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const groupId = searchParams.get('groupId') || getActiveGroupId();
     const index = await loadDiskIndex(groupId);
     const allItems: DiskIndexItem[] = Object.values(index.items).flat();
@@ -59,6 +88,24 @@ export async function GET(req: Request) {
       return { ...item, fileCount: stats.fileCount, folderSize: stats.folderSize };
     });
 
+    const getItemPath = (item: DiskIndexItem) => {
+      if (item.type === 'folder') {
+        return item.path === '/' ? `/${item.name}` : `${item.path}/${item.name}`;
+      } else {
+        return item.path === '/' ? `/${item.filename}` : `${item.path}/${item.filename}`;
+      }
+    };
+
+    let filteredItems = enrichedItems.filter(item => isPathAllowed(getItemPath(item), allowedPathsStr));
+
+    if (restrictFiles) {
+      filteredItems = filteredItems.filter(item => item.type !== 'file');
+    }
+
+    if (restrictFolders) {
+      filteredItems = filteredItems.filter(item => item.type !== 'folder');
+    }
+
     const allPaths = [...new Set([
       ...Object.keys(index.items),
       ...allItems
@@ -67,12 +114,16 @@ export async function GET(req: Request) {
       '/',
     ])];
 
+    const filteredPaths = restrictFolders
+      ? ['/']
+      : allPaths.filter(p => isPathAllowed(p, allowedPathsStr));
+
     const fileItems = allItems.filter(item => item.type === 'file');
     const totalSize = fileItems.reduce((sum, item) => sum + (item.size || 0), 0);
     const totalCount = allItems.length;
     const totalFileCount = fileItems.length;
 
-    return NextResponse.json({ items: enrichedItems, totalCount, totalFileCount, totalSize, allPaths });
+    return NextResponse.json({ items: filteredItems, totalCount, totalFileCount, totalSize, allPaths: filteredPaths });
   } catch (error) {
     if (error instanceof ValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });

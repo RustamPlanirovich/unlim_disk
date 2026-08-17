@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { Loader2, RotateCcw, AlertCircle } from 'lucide-react';
 import styles from '@/app/backup/page.module.css';
 
@@ -8,20 +9,34 @@ interface RecoveryWizardProps {
   message: string;
   error: string;
   rebuilding: boolean;
-  onRebuild: () => void;
+  onRebuild: (full?: boolean) => void;
   onResetStep: () => void;
 }
 
 export default function RecoveryWizard({ step, message, error, rebuilding, onRebuild, onResetStep }: RecoveryWizardProps) {
+  const [fullRebuild, setFullRebuild] = useState(false);
+
   return (
     <section className={styles['section']}>
       <div className={styles['sectionHeader']}>
         <h2>Мастер восстановления</h2>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <button className={styles['btnSecondary']} onClick={onResetStep}>Шаг {step} из 3</button>
-          <button className={styles['addBtn']} onClick={onRebuild} disabled={rebuilding}>
-            {rebuilding ? <Loader2 size={16} className={styles['spin']} /> : <RotateCcw size={16} />} Перестроить индекс
-          </button>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className={styles['btnSecondary']} onClick={onResetStep}>Шаг {step} из 3</button>
+            <button className={styles['addBtn']} onClick={() => onRebuild(fullRebuild)} disabled={rebuilding}>
+              {rebuilding ? <Loader2 size={16} className={styles['spin']} /> : <RotateCcw size={16} />} Перестроить индекс
+            </button>
+          </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', cursor: 'pointer', userSelect: 'none' }}>
+            <input
+              type="checkbox"
+              checked={fullRebuild}
+              onChange={(e) => setFullRebuild(e.target.checked)}
+              disabled={rebuilding}
+              style={{ cursor: 'pointer' }}
+            />
+            <span>С самого первого сообщения (полный индекс)</span>
+          </label>
         </div>
       </div>
 

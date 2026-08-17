@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -41,6 +42,16 @@ export default function Sidebar({
   const pathname = usePathname();
   const backup = useBackupStatus(5000, activePage !== "backup");
   const isRunning = backup.status === "running";
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    fetch('/api/auth')
+      .then(r => r.json())
+      .then(data => {
+        setIsAdmin(data.role === 'admin' || data.role === undefined);
+      })
+      .catch(() => setIsAdmin(false));
+  }, []);
 
   const isActive = (page: "drive" | "books" | "aiAnalytics" | "backup" | "settings" | "trash" | "favorites") => {
     if (activePage) return activePage === page;
@@ -88,31 +99,35 @@ export default function Sidebar({
             <HardDrive size={18} />
             {!collapsed && <span>Мой диск</span>}
           </Link>
-          <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`}>
-            <BookOpen size={18} />
-            {!collapsed && <span>Библиотека</span>}
-          </Link>
-          <Link href="/books/analytics" className={`${styles['navItem']} ${isActive("aiAnalytics") ? styles['active'] : ""}`}>
-            <Sparkles size={18} />
-            {!collapsed && <span>AI-аналитика</span>}
-          </Link>
-          <Link href="/backup" className={`${styles['navItem']} ${isActive("backup") ? styles['active'] : ""}`}>
-            <Shield size={18} />
-            {!collapsed && <span>Бэкап</span>}
-            {isRunning && (
-              <span className={styles['backupBadge']} title="Идёт резервное копирование">
-                <Loader2 size={13} className={styles['spin']} />
-              </span>
-            )}
-          </Link>
-          <Link href="/settings" className={`${styles['navItem']} ${isActive("settings") ? styles['active'] : ""}`}>
-            <Settings size={18} />
-            {!collapsed && <span>Настройки</span>}
-          </Link>
-          <Link href="/trash" className={`${styles['navItem']} ${isActive("trash") ? styles['active'] : ""}`}>
-            <Trash2 size={18} />
-            {!collapsed && <span>Корзина</span>}
-          </Link>
+          {isAdmin && (
+            <>
+              <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`}>
+                <BookOpen size={18} />
+                {!collapsed && <span>Библиотека</span>}
+              </Link>
+              <Link href="/books/analytics" className={`${styles['navItem']} ${isActive("aiAnalytics") ? styles['active'] : ""}`}>
+                <Sparkles size={18} />
+                {!collapsed && <span>AI-аналитика</span>}
+              </Link>
+              <Link href="/backup" className={`${styles['navItem']} ${isActive("backup") ? styles['active'] : ""}`}>
+                <Shield size={18} />
+                {!collapsed && <span>Бэкап</span>}
+                {isRunning && (
+                  <span className={styles['backupBadge']} title="Идёт резервное копирование">
+                    <Loader2 size={13} className={styles['spin']} />
+                  </span>
+                )}
+              </Link>
+              <Link href="/settings" className={`${styles['navItem']} ${isActive("settings") ? styles['active'] : ""}`}>
+                <Settings size={18} />
+                {!collapsed && <span>Настройки</span>}
+              </Link>
+              <Link href="/trash" className={`${styles['navItem']} ${isActive("trash") ? styles['active'] : ""}`}>
+                <Trash2 size={18} />
+                {!collapsed && <span>Корзина</span>}
+              </Link>
+            </>
+          )}
           <Link href="/favorites" className={`${styles['navItem']} ${isActive("favorites") ? styles['active'] : ""}`}>
             <Star size={18} />
             {!collapsed && <span>Избранное</span>}

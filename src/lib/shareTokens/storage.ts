@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { getStateDb } from '../state/db';
+import { getUserByUsername, isPathAllowed } from '../auth/userDb';
 
 export interface ShareToken {
   token: string;
@@ -9,6 +10,7 @@ export interface ShareToken {
   groupId: string;
   expiresAt: number;
   createdAt: number;
+  createdBy: string;
 }
 
 function rowToShareToken(row: {
@@ -19,6 +21,7 @@ function rowToShareToken(row: {
   group_id: string;
   expires_at: number;
   created_at: number;
+  created_by?: string;
 }): ShareToken {
   const shareToken: ShareToken = {
     token: row.token,
@@ -27,6 +30,7 @@ function rowToShareToken(row: {
     groupId: row.group_id,
     expiresAt: row.expires_at,
     createdAt: row.created_at,
+    createdBy: row.created_by || 'admin',
   };
   if (typeof row.file_id === 'number') {
     shareToken.fileId = row.file_id;
@@ -34,7 +38,7 @@ function rowToShareToken(row: {
   return shareToken;
 }
 
-function createToken(targetType: 'folder' | 'file', folderPath: string, groupId: string, ttlMs: number, fileId?: number): ShareToken {
+function createToken(targetType: 'folder' | 'file', folderPath: string, groupId: string, ttlMs: number, fileId?: number, createdBy = 'admin'): ShareToken {
   const database = getStateDb();
   const now = Date.now();
   const token: ShareToken = {
@@ -44,6 +48,7 @@ function createToken(targetType: 'folder' | 'file', folderPath: string, groupId:
     groupId,
     expiresAt: now + ttlMs,
     createdAt: now,
+    createdBy,
   };
   if (typeof fileId === 'number') {
     token.fileId = fileId;
@@ -52,8 +57,8 @@ function createToken(targetType: 'folder' | 'file', folderPath: string, groupId:
   const transaction = database.transaction((nextToken: ShareToken) => {
     database.prepare('DELETE FROM share_tokens WHERE expires_at <= ? OR revoked_at IS NOT NULL').run(Date.now());
     database.prepare(`
-      INSERT INTO share_tokens (token, target_type, folder_path, file_id, group_id, expires_at, created_at, revoked_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+      INSERT INTO share_tokens (token, target_type, folder_path, file_id, group_id, expires_at, created_at, created_by, revoked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
     `).run(
       nextToken.token,
       nextToken.targetType,
@@ -62,6 +67,7 @@ function createToken(targetType: 'folder' | 'file', folderPath: string, groupId:
       nextToken.groupId,
       nextToken.expiresAt,
       nextToken.createdAt,
+      nextToken.createdBy,
     );
   });
 
@@ -69,18 +75,18 @@ function createToken(targetType: 'folder' | 'file', folderPath: string, groupId:
   return token;
 }
 
-export function createShareToken(folderPath: string, groupId: string, ttlMs: number): ShareToken {
-  return createToken('folder', folderPath, groupId, ttlMs);
+export function createShareToken(folderPath: string, groupId: string, ttlMs: number, createdBy = 'admin'): ShareToken {
+  return createToken('folder', folderPath, groupId, ttlMs, undefined, createdBy);
 }
 
-export function createFileShareToken(folderPath: string, fileId: number, groupId: string, ttlMs: number): ShareToken {
-  return createToken('file', folderPath, groupId, ttlMs, fileId);
+export function createFileShareToken(folderPath: string, fileId: number, groupId: string, ttlMs: number, createdBy = 'admin'): ShareToken {
+  return createToken('file', folderPath, groupId, ttlMs, fileId, createdBy);
 }
 
 export function validateShareToken(token: string): ShareToken | null {
   const database = getStateDb();
   const row = database.prepare(`
-    SELECT token, target_type, folder_path, file_id, group_id, expires_at, created_at
+    SELECT token, target_type, folder_path, file_id, group_id, expires_at, created_at, created_by
     FROM share_tokens
     WHERE token = ? AND revoked_at IS NULL AND expires_at > ?
   `).get(token, Date.now()) as {
@@ -91,9 +97,26 @@ export function validateShareToken(token: string): ShareToken | null {
     group_id: string;
     expires_at: number;
     created_at: number;
+    created_by?: string;
   } | undefined;
 
-  return row ? rowToShareToken(row) : null;
+  if (!row) return null;
+
+  const shareToken = rowToShareToken(row);
+
+  // Validate creator's permissions
+  if (shareToken.createdBy !== 'admin') {
+    const creator = getUserByUsername(shareToken.createdBy);
+    if (!creator) return null; // Creator user was deleted
+    if (creator.role !== 'admin') {
+      if (creator.can_share !== 1) return null;
+      if (shareToken.targetType === 'file' && creator.restrict_files === 1) return null;
+      if (shareToken.targetType === 'folder' && creator.restrict_folders === 1) return null;
+      if (!isPathAllowed(shareToken.folderPath, creator.allowed_paths)) return null;
+    }
+  }
+
+  return shareToken;
 }
 
 export function revokeShareToken(token: string): void {

@@ -1,13 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addFavorite, removeFavorite, getFavoriteIds, getFavoriteItems } from "@/lib/diskIndex/db";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { getSessionData } from "@/lib/auth/session";
 
 export async function GET(req: NextRequest) {
   const groupId = req.nextUrl.searchParams.get("groupId") || getActiveGroupId();
   if (!groupId) return NextResponse.json({ items: [], ids: [] });
 
-  const ids = getFavoriteIds(groupId);
-  const rows = getFavoriteItems(groupId);
+  const cookie = req.cookies.get('ud_session')?.value;
+  const sessionData = await getSessionData(cookie);
+  const username = sessionData?.username || 'admin';
+
+  const ids = getFavoriteIds(groupId, username);
+  const rows = getFavoriteItems(groupId, username);
 
   const items = rows.map((row: any) => {
     if (row.type === "folder") {
@@ -35,8 +40,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "invalid request" }, { status: 400 });
   }
 
-  if (action === "add") addFavorite(groupId, itemId);
-  else removeFavorite(groupId, itemId);
+  const cookie = req.cookies.get('ud_session')?.value;
+  const sessionData = await getSessionData(cookie);
+  const username = sessionData?.username || 'admin';
+
+  if (action === "add") addFavorite(groupId, itemId, username);
+  else removeFavorite(groupId, itemId, username);
 
   return NextResponse.json({ ok: true });
 }

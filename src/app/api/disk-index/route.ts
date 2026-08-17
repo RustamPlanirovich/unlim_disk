@@ -1,21 +1,25 @@
 import { NextResponse } from 'next/server';
-import { backupCurrentDiskDb, invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex } from '@/lib/diskIndex/storage';
+import { invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex, queueIndexBackup } from '@/lib/diskIndex/storage';
 import { updateFileMetadata } from '@/lib/diskIndex/db';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 import { createLogger } from '@/lib/logger';
 import { syncBookSearchIndex, syncBookSearchIndexForIds } from '@/lib/books/indexer';
+import { getRebuildStatus } from '@/lib/diskIndex/rebuildStatus';
 
 const logger = createLogger('disk-index');
 
 function backupDiskDbInBackground(groupId: string): void {
-  backupCurrentDiskDb(groupId).catch(error => {
-    logger.error('Background disk DB backup failed', { message: error instanceof Error ? error.message : String(error) });
-  });
+  queueIndexBackup(groupId);
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const { searchParams } = new URL(req.url);
+    if (searchParams.get('action') === 'status') {
+      const status = getRebuildStatus();
+      return NextResponse.json(status || { rebuilding: false });
+    }
     const groupId = getActiveGroupId();
     const index = await loadDiskIndex(groupId);
     return NextResponse.json(index);
@@ -29,7 +33,8 @@ export async function POST(req: Request) {
     const { searchParams } = new URL(req.url);
     if (searchParams.get('action') === 'rebuild') {
       const groupId = getActiveGroupId();
-      const index = await rebuildDiskIndex(groupId);
+      const full = searchParams.get('full') === 'true';
+      const index = await rebuildDiskIndex(groupId, full);
       syncBookSearchIndex(groupId);
       return NextResponse.json({ success: true, buckets: Object.keys(index.items).length });
     }

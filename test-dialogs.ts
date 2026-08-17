@@ -14,11 +14,11 @@ async function main() {
 
   console.log("Connected");
   try {
-    const targetId = BigInt("-1005199758915".replace(/^-100/, ''));
+    const targetId = BigInt("-1003973563834".replace(/^-100/, ''));
     let found = false;
     // Try getEntity first
     try {
-        const entity = await client.getEntity("-1005199758915");
+        const entity = await client.getEntity("-1003973563834");
         console.log("Found entity directly:", entity.id);
         found = true;
     } catch (e) {

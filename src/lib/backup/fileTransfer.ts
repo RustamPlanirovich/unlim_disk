@@ -12,6 +12,31 @@ export async function sleep(ms: number) {
   return new Promise(r => setTimeout(r, ms));
 }
 
+/**
+ * Wrap a promise with a hard timeout so a hung Telegram/MTProto call can never
+ * block the backup forever. On timeout it rejects with an ETIMEDOUT-flagged
+ * error, which the retry logic in uploadFileToTarget treats as a transient
+ * network error.
+ */
+export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const err = new Error(`Timed out after ${ms}ms: ${label}`) as Error & { code?: string };
+      err.code = 'ETIMEDOUT';
+      reject(err);
+    }, ms);
+    promise.then(
+      value => { clearTimeout(timer); resolve(value); },
+      error => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
+// Telegram operation timeouts (ms)
+const META_CALL_TIMEOUT = 60_000;      // getMessages / getEntity / short calls
+const FORWARD_TIMEOUT = 5 * 60_000;    // server-side forward via sendFile(file: msg)
+const TRANSFER_TIMEOUT = 30 * 60_000;  // download + re-upload of a full file
+
 async function sleepUntilOrPaused(deadline: number): Promise<'paused' | 'elapsed'> {
   while (Date.now() < deadline) {
     if (isPaused()) return 'paused';
@@ -206,7 +231,11 @@ async function syncMetadataToTarget(
       }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (message.includes('MESSAGE_EDIT_TIME_EXPIRED')) {
+      if (message.includes('MESSAGE_EDIT_TIME_EXPIRED') || message.includes('MESSAGE_ID_INVALID')) {
+        if (message.includes('MESSAGE_ID_INVALID')) {
+          removeItems(targetGroupId, [target.id]);
+          throw error;
+        }
         needsReplace = true;
         break;
       }
@@ -219,7 +248,7 @@ async function syncMetadataToTarget(
     return;
   }
 
-  addItem(targetGroupId, withSyncedMetadata(target, source, sourceGroupId));
+  addItem(targetGroupId, withSyncedMetadata(target, source, sourceGroupId), { skipBookSync: true });
 }
 
 async function replaceMessagesWithUpdatedCaptions(
@@ -283,7 +312,7 @@ async function replaceMessagesWithUpdatedCaptions(
     ...withSyncedMetadata(target, source, sourceGroupId),
     id: firstId,
     ...(target.isChunked ? { isChunked: true, chunkIds: newIds } : {}),
-  });
+  }, { skipBookSync: true });
 }
 
 /**
@@ -299,14 +328,22 @@ async function forwardWithCaption(
   msgId: number,
   caption: string,
 ): Promise<number> {
-  const messages = await client.getMessages(sourceGroupId, { ids: [msgId] });
+  const messages = await withTimeout<any>(
+    client.getMessages(sourceGroupId, { ids: [msgId] }),
+    META_CALL_TIMEOUT,
+    `getMessages ${msgId}`,
+  );
   const msg = messages[0];
   if (!msg || !msg.media) throw new Error(`Message ${msgId} not found or has no media`);
 
-  const sent = await client.sendFile(targetGroupId, {
-    file: msg,
-    caption: caption,
-  });
+  const sent = await withTimeout(
+    client.sendFile(targetGroupId, {
+      file: msg,
+      caption: caption,
+    }),
+    FORWARD_TIMEOUT,
+    `forward sendFile ${msgId}`,
+  );
 
   return (sent as any).id as number;
 }
@@ -324,22 +361,38 @@ async function uploadWithCaption(
   caption: string,
   filename: string,
 ): Promise<number> {
-  const messages = await client.getMessages(sourceGroupId, { ids: [msgId] });
+  const messages = await withTimeout<any>(
+    client.getMessages(sourceGroupId, { ids: [msgId] }),
+    META_CALL_TIMEOUT,
+    `getMessages ${msgId}`,
+  );
   const msg = messages[0];
   if (!msg || !msg.media) throw new Error(`Message ${msgId} not found or has no media`);
 
-  const downloaded = await client.downloadMedia(msg, {}) as Buffer | null;
+  const downloaded = await withTimeout(
+    client.downloadMedia(msg, {}),
+    TRANSFER_TIMEOUT,
+    `downloadMedia ${msgId}`,
+  ) as Buffer | null;
   if (!downloaded) throw new Error(`Download failed for message ${msgId}`);
   const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
 
   const customFile = new CustomFile(filename, buffer.length, '', buffer);
-  const fileHandle = await client.uploadFile({ file: customFile, workers: 4, maxBufferSize: buffer.length + 1 });
-  const sent = await client.sendFile(targetGroupId, {
-    file: fileHandle,
-    caption,
-    forceDocument: true,
-    attributes: [new Api.DocumentAttributeFilename({ fileName: filename })],
-  });
+  const fileHandle = await withTimeout(
+    client.uploadFile({ file: customFile, workers: 4, maxBufferSize: buffer.length + 1 }),
+    TRANSFER_TIMEOUT,
+    `uploadFile ${filename}`,
+  );
+  const sent = await withTimeout(
+    client.sendFile(targetGroupId, {
+      file: fileHandle,
+      caption,
+      forceDocument: true,
+      attributes: [new Api.DocumentAttributeFilename({ fileName: filename })],
+    }),
+    FORWARD_TIMEOUT,
+    `sendFile ${filename}`,
+  );
   return (sent as any).id as number;
 }
 
@@ -357,9 +410,18 @@ export async function uploadFileToTarget(
 
   if (existingTarget) {
     if (hasSameBackupMetadata(file, existingTarget)) return 'skipped';
-    await syncMetadataToTarget(client, file, sourceGroupId, targetGroupId, existingTarget);
-    for (const key of getTargetBackupKeys({ ...file, sourceGroupId, sourceMessageId: file.id })) targetKeys.add(key);
-    return 'metadataUpdated';
+    try {
+      await syncMetadataToTarget(client, file, sourceGroupId, targetGroupId, existingTarget);
+      for (const key of getTargetBackupKeys({ ...file, sourceGroupId, sourceMessageId: file.id })) targetKeys.add(key);
+      return 'metadataUpdated';
+    } catch (syncErr) {
+      const syncMsg = syncErr instanceof Error ? syncErr.message : String(syncErr);
+      if (syncMsg.includes('MESSAGE_ID_INVALID') || syncMsg.includes('MESSAGE_EDIT_TIME_EXPIRED')) {
+        // stale index entry cleared, fall through to re-upload
+      } else {
+        throw syncErr;
+      }
+    }
   }
 
   try {
@@ -372,6 +434,8 @@ export async function uploadFileToTarget(
   }
 
   const MAX_RETRIES = 3;
+  const MAX_FLOOD_WAITS = 20;
+  let floodWaitCount = 0;
   let lastErr: any;
   const rateLimiter = getRateLimiter();
   const fileSizeMB = (file.size || 0) / (1024 * 1024);
@@ -439,7 +503,7 @@ export async function uploadFileToTarget(
           chunkIds: newChunkIds,
           sourceGroupId,
           sourceMessageId: file.id,
-        });
+        }, { skipBookSync: true });
         for (const key of getTargetBackupKeys(file)) targetKeys.add(key);
         return 'copied';
       }
@@ -461,18 +525,14 @@ export async function uploadFileToTarget(
         );
       }
 
-      // Fetch the forwarded / uploaded message to read server-side metadata
-      const [sent] = await client.getMessages(targetGroupId, { ids: [newMsgId] });
-      const doc = (sent as any)?.media?.document;
-
       addItem(targetGroupId, {
         id: newMsgId,
         type: 'file',
         filename: file.filename,
         path: file.path,
-        size: parseInt(doc?.size || String(file.size)),
+        size: file.size ?? 0,
         mimeType: file.mimeType,
-        date: (sent as any)?.date ?? Math.floor(Date.now() / 1000),
+        date: Math.floor(Date.now() / 1000),
         ...(file.description !== undefined ? { description: file.description } : {}),
         ...(file.author !== undefined ? { author: file.author } : {}),
         ...(file.year !== undefined ? { year: file.year } : {}),
@@ -482,7 +542,7 @@ export async function uploadFileToTarget(
         ...(file.isBroken !== undefined ? { isBroken: file.isBroken } : {}),
         sourceGroupId,
         sourceMessageId: file.id,
-      });
+      }, { skipBookSync: true });
       for (const key of getTargetBackupKeys(file)) targetKeys.add(key);
       return 'copied';
 
@@ -491,6 +551,10 @@ export async function uploadFileToTarget(
 
       const floodWaitSeconds = getFloodWaitSeconds(err);
       if (floodWaitSeconds !== null) {
+        floodWaitCount++;
+        if (floodWaitCount > MAX_FLOOD_WAITS) {
+          return { error: `Aborted after ${MAX_FLOOD_WAITS} consecutive flood-wait retries: ${err.message}` };
+        }
         const waitSec = floodWaitSeconds + 2;
         const state = readState();
         if (state) {
@@ -500,7 +564,10 @@ export async function uploadFileToTarget(
         rateLimiter.applyBackoff(waitSec);
         const sleepResult = await sleepUntilOrPaused(Date.now() + waitSec * 1000);
         if (sleepResult === 'paused') return 'paused';
-        attempt = Math.max(0, attempt - 1);
+        // A flood-wait is not a "real" attempt: retry this iteration without
+        // consuming the retry budget, but bounded by MAX_FLOOD_WAITS above so
+        // it can never loop forever.
+        attempt--;
         continue;
       }
 

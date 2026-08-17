@@ -8,38 +8,45 @@ import {
 } from './db';
 
 export { getItemsByIds };
-import { invalidateDiskIndexCache } from './storage';
+import { invalidateDiskIndexCache, queueIndexBackup } from './storage';
 
 const logger = createLogger('disk-index-operations');
 
-export function addItem(groupId: string, item: DiskIndexFileItem): void {
+export function addItem(groupId: string, item: DiskIndexFileItem, options: { skipBookSync?: boolean } = {}): void {
   upsertItems(groupId, [item]);
-  syncBookSearchIndexBestEffort(groupId, [item.id]);
+  if (!options.skipBookSync) {
+    syncBookSearchIndexBestEffort(groupId, [item.id]);
+  }
   invalidateDiskIndexCache(groupId);
+  queueIndexBackup(groupId);
 }
 
 export function addFolder(groupId: string, name: string, folderPath: string, id: number, date: number): void {
   const item: DiskIndexFolderItem = { id, type: 'folder', name, path: folderPath, date };
   addFolderRecord(groupId, item);
   invalidateDiskIndexCache(groupId);
+  queueIndexBackup(groupId);
 }
 
 export function removeItems(groupId: string, ids: number[]): void {
   deleteItems(groupId, ids);
   removeBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);
+  queueIndexBackup(groupId);
 }
 
 export function softRemoveItems(groupId: string, ids: number[]): void {
   softDeleteItems(groupId, ids, Date.now());
   removeBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);
+  queueIndexBackup(groupId);
 }
 
 export function restoreItems(groupId: string, ids: number[]): void {
   restoreItemsDb(groupId, ids);
   syncBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);
+  queueIndexBackup(groupId);
 }
 
 export function getTrash(groupId: string) {
@@ -48,15 +55,21 @@ export function getTrash(groupId: string) {
 
 export function purgeExpired(groupId: string): number[] {
   const ids = purgeExpiredItems(groupId);
-  if (ids.length > 0) removeBookSearchIndexBestEffort(groupId, ids);
-  if (ids.length > 0) invalidateDiskIndexCache(groupId);
+  if (ids.length > 0) {
+    removeBookSearchIndexBestEffort(groupId, ids);
+    invalidateDiskIndexCache(groupId);
+    queueIndexBackup(groupId);
+  }
   return ids;
 }
 
 export function purgeByIds(groupId: string, ids: number[]): void {
   purgeItemsByIds(groupId, ids);
-  if (ids.length > 0) removeBookSearchIndexBestEffort(groupId, ids);
-  if (ids.length > 0) invalidateDiskIndexCache(groupId);
+  if (ids.length > 0) {
+    removeBookSearchIndexBestEffort(groupId, ids);
+    invalidateDiskIndexCache(groupId);
+    queueIndexBackup(groupId);
+  }
 }
 
 export function getFolderChildCount(groupId: string, folderPath: string): number {
@@ -71,12 +84,14 @@ export function renameItem(groupId: string, id: number, newName: string): void {
   renameItemDb(groupId, id, newName);
   syncBookSearchIndexBestEffort(groupId, [id]);
   invalidateDiskIndexCache(groupId);
+  queueIndexBackup(groupId);
 }
 
 export function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): void {
   moveItemsDb(groupId, ids, newPath, newFilename);
   syncBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);
+  queueIndexBackup(groupId);
 }
 
 function syncBookSearchIndexBestEffort(groupId: string, ids: number[]): void {

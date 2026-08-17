@@ -4,6 +4,7 @@ import { notifyBackupEvent } from '@/lib/backupNotifications';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
 import { randomUUID } from 'crypto';
 import { getStateDb } from '@/lib/state/db';
+import { invalidatePausedCache } from '@/lib/backup/state';
 import { handleApiError } from '@/lib/api-error';
 
 export async function POST() {
@@ -20,6 +21,8 @@ export async function POST() {
     if (!changed) {
       return NextResponse.json({ error: 'No running backup to pause' }, { status: 400 });
     }
+
+    invalidatePausedCache();
 
     const payload = { status: 'paused' };
     logBackupEvent('warn', 'backup_paused', payload);

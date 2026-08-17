@@ -159,6 +159,22 @@ export default function Dashboard() {
   // Metadata form
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '', tags: '' });
 
+  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  const [canShare, setCanShare] = useState<boolean>(false);
+
+  useEffect(() => {
+    fetch('/api/auth')
+      .then(r => r.json())
+      .then(data => {
+        setIsAdmin(data.role === 'admin' || data.role === undefined);
+        setCanShare(data.canShare ?? (data.role === 'admin' || data.role === undefined));
+      })
+      .catch(() => {
+        setIsAdmin(false);
+        setCanShare(false);
+      });
+  }, []);
+
   useEffect(() => {
     fetch('/api/favorites').then(r => r.json()).then(d => {
       setFavoriteIds(new Set((d.ids || []) as number[]));
@@ -448,7 +464,7 @@ export default function Dashboard() {
       : currentPathRef.current;
     enqueueFiles(files, targetPath, selectedGroupIdRef.current);
   }, [blockUploadForBackupIfNeeded, enqueueFiles, groups, pushNotice]);
-  const { isDragging, setIsDragging } = useDriveDragDrop({ onFiles: onDroppedFiles, itemsRef });
+  const { isDragging, setIsDragging } = useDriveDragDrop({ onFiles: onDroppedFiles, itemsRef, disabled: isAdmin === false });
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -1100,16 +1116,20 @@ export default function Dashboard() {
             </div>
             <div className={styles['totalCount']}>Всего: {totalFileCount} файлов · {formatSize(totalSize)}</div>
             <ThemeToggle />
-            <button className={styles['newTextBtn']} onClick={textEditor.openTextEditor} disabled={uploadDisabled} title={backupLimitTitle}>
-              <Plus size={18} /> Новый текст
-            </button>
-            <button className={styles['newFolderBtn']} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
-              <FolderPlus size={18} /> Новая папка
-            </button>
-            <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} disabled={uploadDisabled} />
-            <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()} disabled={uploadDisabled} title={backupLimitTitle}>
-              <Upload size={18} /> Загрузить файлы
-            </button>
+            {isAdmin && (
+              <>
+                <button className={styles['newTextBtn']} onClick={textEditor.openTextEditor} disabled={uploadDisabled} title={backupLimitTitle}>
+                  <Plus size={18} /> Новый текст
+                </button>
+                <button className={styles['newFolderBtn']} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+                  <FolderPlus size={18} /> Новая папка
+                </button>
+                <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} disabled={uploadDisabled} />
+                <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()} disabled={uploadDisabled} title={backupLimitTitle}>
+                  <Upload size={18} /> Загрузить файлы
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -1251,7 +1271,6 @@ export default function Dashboard() {
                       {item.type === 'file' && (
                         <button className={styles['actionBtn']} onClick={() => handleDownload(item)} title="Скачать"><Download size={16} /></button>
                       )}
-                      <button className={styles['actionBtn']} onClick={() => openShareFolderModal(item)} title={item.type === 'file' ? 'Поделиться файлом' : 'Поделиться папкой'}><Share2 size={16} /></button>
                       <button
                         className={styles['actionBtn']}
                         onClick={() => toggleFavorite(item)}
@@ -1260,19 +1279,26 @@ export default function Dashboard() {
                       >
                         <Star size={16} fill={favoriteIds.has(item.id) ? 'currentColor' : 'none'} />
                       </button>
-                      {item.type === 'file' && (
-                        <button
-                          className={styles['actionBtn']}
-                          onClick={() => toggleBroken(item)}
-                          title={item.isBroken ? 'Снять отметку битого файла' : 'Отметить как битый файл'}
-                          style={item.isBroken ? { color: 'var(--md-sys-color-error)' } : undefined}
-                        >
-                          <AlertTriangle size={16} fill={item.isBroken ? 'currentColor' : 'none'} />
-                        </button>
+                      {(isAdmin || canShare) && (
+                        <button className={styles['actionBtn']} onClick={() => openShareFolderModal(item)} title={item.type === 'file' ? 'Поделиться файлом' : 'Поделиться папкой'}><Share2 size={16} /></button>
                       )}
-                      <button className={styles['actionBtn']} onClick={() => openMetadataModal(item)} title="Редактировать"><Info size={16} /></button>
-                      <button className={styles['actionBtn']} onClick={() => setMoveContext(item)} title="Переместить"><CornerUpRight size={16} /></button>
-                      <button className={styles['actionBtn']} onClick={() => handleDelete(item)} title="Удалить"><Trash2 size={16} /></button>
+                      {isAdmin && (
+                        <>
+                          {item.type === 'file' && (
+                            <button
+                              className={styles['actionBtn']}
+                              onClick={() => toggleBroken(item)}
+                              title={item.isBroken ? 'Снять отметку битого файла' : 'Отметить как битый файл'}
+                              style={item.isBroken ? { color: 'var(--md-sys-color-error)' } : undefined}
+                            >
+                              <AlertTriangle size={16} fill={item.isBroken ? 'currentColor' : 'none'} />
+                            </button>
+                          )}
+                          <button className={styles['actionBtn']} onClick={() => openMetadataModal(item)} title="Редактировать"><Info size={16} /></button>
+                          <button className={styles['actionBtn']} onClick={() => setMoveContext(item)} title="Переместить"><CornerUpRight size={16} /></button>
+                          <button className={styles['actionBtn']} onClick={() => handleDelete(item)} title="Удалить"><Trash2 size={16} /></button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1290,12 +1316,16 @@ export default function Dashboard() {
               <button className={styles['toolbarBtn']} onClick={selectAll} title="Выбрать все">Все ({items.length})</button>
             </div>
             <div className={styles['toolbarActions']}>
-              <button className={styles['toolbarActionBtn']} onClick={openBulkMoveModal} title="Переместить выбранные">
-                <CornerUpRight size={18} /><span>Переместить</span>
-              </button>
-              <button className={styles['toolbarActionBtn']} onClick={() => { void handleBulkDelete(); }} title="Удалить выбранные">
-                <Trash2 size={18} /><span>Удалить</span>
-              </button>
+              {isAdmin && (
+                <>
+                  <button className={styles['toolbarActionBtn']} onClick={openBulkMoveModal} title="Переместить выбранные">
+                    <CornerUpRight size={18} /><span>Переместить</span>
+                  </button>
+                  <button className={styles['toolbarActionBtn']} onClick={() => { void handleBulkDelete(); }} title="Удалить выбранные">
+                    <Trash2 size={18} /><span>Удалить</span>
+                  </button>
+                </>
+              )}
               <button className={styles['toolbarActionBtn']} onClick={handleBulkDownload} title="Скачать выбранные">
                 <Download size={18} /><span>Скачать</span>
               </button>
@@ -1349,6 +1379,8 @@ export default function Dashboard() {
           onDownload={textEditor.downloadTextDraft}
           onShare={textEditor.shareTextFile}
           onCopyLink={textEditor.copyShareLink}
+          isAdmin={isAdmin === true}
+          canShare={isAdmin === true || canShare === true}
         />
       )}
 
@@ -1433,45 +1465,51 @@ export default function Dashboard() {
 
       {fabOpen && <div className={styles['fabBackdrop']} onClick={() => setFabOpen(false)} />}
 
-      <div className={`${styles['fab']} ${fabOpen ? styles['fabOpen'] : ''}`}>
-        <div className={styles['fabOptions']}>
-          <div className={styles['fabOption']}>
-            <span className={styles['fabOptionLabel']}>Новый текст</span>
-            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnText']}`} onClick={() => { setFabOpen(false); textEditor.openTextEditor(); }} disabled={uploadDisabled} title={backupLimitTitle}>
-              <FileText size={20} />
-            </button>
+      {isAdmin && (
+        <div className={`${styles['fab']} ${fabOpen ? styles['fabOpen'] : ''}`}>
+          <div className={styles['fabOptions']}>
+            <div className={styles['fabOption']}>
+              <span className={styles['fabOptionLabel']}>Новый текст</span>
+              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnText']}`} onClick={() => { setFabOpen(false); textEditor.openTextEditor(); }} disabled={uploadDisabled} title={backupLimitTitle}>
+                <FileText size={20} />
+              </button>
+            </div>
+            <div className={styles['fabOption']}>
+              <span className={styles['fabOptionLabel']}>Новая папка</span>
+              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnFolder']}`} onClick={() => { setFabOpen(false); handleCreateFolder(); }} disabled={backupRunning}>
+                <FolderPlus size={20} />
+              </button>
+            </div>
+            <div className={styles['fabOption']}>
+              <span className={styles['fabOptionLabel']}>Загрузить файлы</span>
+              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnUpload']}`} onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }} disabled={uploadDisabled} title={backupLimitTitle}>
+                <Upload size={20} />
+              </button>
+            </div>
           </div>
-          <div className={styles['fabOption']}>
-            <span className={styles['fabOptionLabel']}>Новая папка</span>
-            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnFolder']}`} onClick={() => { setFabOpen(false); handleCreateFolder(); }} disabled={backupRunning}>
-              <FolderPlus size={20} />
-            </button>
-          </div>
-          <div className={styles['fabOption']}>
-            <span className={styles['fabOptionLabel']}>Загрузить файлы</span>
-            <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnUpload']}`} onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }} disabled={uploadDisabled} title={backupLimitTitle}>
-              <Upload size={20} />
-            </button>
-          </div>
+          <button className={styles['fabMain']} onClick={() => setFabOpen(!fabOpen)} aria-label="Действия">
+            <Plus size={24} />
+          </button>
         </div>
-        <button className={styles['fabMain']} onClick={() => setFabOpen(!fabOpen)} aria-label="Действия">
-          <Plus size={24} />
-        </button>
-      </div>
+      )}
 
       <nav className={styles['mobileBottomNav']}>
         <button className={`${styles['mobileNavItem']} ${currentPath === '/' && !searchQuery ? styles['mobileNavActive'] : ''}`} onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}>
           <HardDrive size={22} /><span>Диск</span>
         </button>
-        <Link href="/books" className={styles['mobileNavItem']}>
-          <BookOpen size={22} /><span>Библиотека</span>
-        </Link>
+        {isAdmin && (
+          <Link href="/books" className={styles['mobileNavItem']}>
+            <BookOpen size={22} /><span>Библиотека</span>
+          </Link>
+        )}
         <Link href="/favorites" className={styles['mobileNavItem']}>
           <Star size={22} /><span>Избранное</span>
         </Link>
-        <Link href="/backup" className={styles['mobileNavItem']}>
-          <Shield size={22} /><span>Бэкап</span>
-        </Link>
+        {isAdmin && (
+          <Link href="/backup" className={styles['mobileNavItem']}>
+            <Shield size={22} /><span>Бэкап</span>
+          </Link>
+        )}
         <button className={styles['mobileNavItem']} onClick={() => setMobileMenuOpen(true)}>
           <Menu size={22} /><span>Меню</span>
         </button>
