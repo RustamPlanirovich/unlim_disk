@@ -16,6 +16,7 @@ import {
 import type { GroupConfig } from "@/lib/groups/types";
 import Sidebar from "@/components/Sidebar";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
+import { useRequireSection } from "@/hooks/useSectionAccess";
 import EpubViewer from "@/components/viewers/EpubViewer";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { useUpload } from "@/contexts/UploadContext";
@@ -159,20 +160,17 @@ export default function Dashboard() {
   // Metadata form
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '', tags: '' });
 
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  // Bounces a user without the drive section to whichever tab they do have.
+  const { isAdmin, can: canSection } = useRequireSection('drive');
   const [canShare, setCanShare] = useState<boolean>(false);
 
   useEffect(() => {
     fetch('/api/auth')
       .then(r => r.json())
       .then(data => {
-        setIsAdmin(data.role === 'admin' || data.role === undefined);
         setCanShare(data.canShare ?? (data.role === 'admin' || data.role === undefined));
       })
-      .catch(() => {
-        setIsAdmin(false);
-        setCanShare(false);
-      });
+      .catch(() => setCanShare(false));
   }, []);
 
   useEffect(() => {
@@ -1500,14 +1498,16 @@ export default function Dashboard() {
         <button className={`${styles['mobileNavItem']} ${currentPath === '/' && !searchQuery ? styles['mobileNavActive'] : ''}`} onClick={() => { setCurrentPath('/'); setSearchQuery(''); }}>
           <HardDrive size={22} /><span>Диск</span>
         </button>
-        {isAdmin && (
+        {canSection('books') && (
           <Link href="/books" className={styles['mobileNavItem']}>
             <BookOpen size={22} /><span>Библиотека</span>
           </Link>
         )}
-        <Link href="/favorites" className={styles['mobileNavItem']}>
-          <Star size={22} /><span>Избранное</span>
-        </Link>
+        {canSection('favorites') && (
+          <Link href="/favorites" className={styles['mobileNavItem']}>
+            <Star size={22} /><span>Избранное</span>
+          </Link>
+        )}
         {isAdmin && (
           <Link href="/backup" className={styles['mobileNavItem']}>
             <Shield size={22} /><span>Бэкап</span>

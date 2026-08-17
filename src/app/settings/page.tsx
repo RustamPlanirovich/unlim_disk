@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import styles from "./page.module.css";
 import Sidebar from "@/components/Sidebar";
+import { parseSections, serializeSections, USER_SECTIONS, type SectionId } from "@/lib/auth/sections";
 import QRCode from "qrcode";
 
 interface SettingsData {
@@ -58,6 +59,14 @@ interface ManageableUser {
   can_share?: number;
   restrict_files?: number;
   restrict_folders?: number;
+  allowed_sections?: string;
+}
+
+/** Human-readable summary of a user's tabs for the collapsed row. */
+function sectionLabels(raw: string | undefined): string {
+  const ids = parseSections(raw);
+  if (ids.length === 0) return '(нет)';
+  return USER_SECTIONS.filter(s => ids.includes(s.id)).map(s => s.label).join(', ');
 }
 
 function getDeliveryMessage(deliveryMethod?: string): string {
@@ -101,6 +110,7 @@ export default function SettingsPage() {
   const [editingUser, setEditingUser] = useState<string | null>(null);
   const [editRole, setEditRole] = useState<'admin' | 'user'>('user');
   const [editAllowedPaths, setEditAllowedPaths] = useState('');
+  const [editSections, setEditSections] = useState<SectionId[]>([]);
   const [editCanShare, setEditCanShare] = useState<boolean>(true);
   const [editRestrictFiles, setEditRestrictFiles] = useState<boolean>(false);
   const [editRestrictFolders, setEditRestrictFolders] = useState<boolean>(false);
@@ -373,6 +383,7 @@ export default function SettingsPage() {
   const startEdit = (user: ManageableUser) => {
     setEditingUser(user.username);
     setEditRole(user.role);
+    setEditSections(parseSections(user.allowed_sections));
     setEditAllowedPaths(user.allowed_paths);
     setEditCanShare(user.can_share !== 0);
     setEditRestrictFiles(user.restrict_files === 1);
@@ -393,7 +404,8 @@ export default function SettingsPage() {
           allowedPaths: editAllowedPaths,
           canShare: editCanShare,
           restrictFiles: editRestrictFiles,
-          restrictFolders: editRestrictFolders
+          restrictFolders: editRestrictFolders,
+          allowedSections: editSections
         }),
       });
       if (!res.ok) {
@@ -406,7 +418,8 @@ export default function SettingsPage() {
         allowed_paths: editAllowedPaths,
         can_share: editCanShare ? 1 : 0,
         restrict_files: editRestrictFiles ? 1 : 0,
-        restrict_folders: editRestrictFolders ? 1 : 0
+        restrict_folders: editRestrictFolders ? 1 : 0,
+        allowed_sections: serializeSections(editSections)
       } : u));
       setEditingUser(null);
     } catch (e: unknown) {
@@ -832,7 +845,32 @@ export default function SettingsPage() {
                         </div>
 
                         <div className={styles['fieldGroup']}>
-                          <label className={styles['label']}>Разрешенные разделы</label>
+                          <label className={styles['label']}>Доступные вкладки</label>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '4px' }}>
+                            {USER_SECTIONS.map(section => (
+                              <label
+                                key={section.id}
+                                style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.85rem' }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={editSections.includes(section.id)}
+                                  onChange={e => setEditSections(prev => e.target.checked
+                                    ? [...prev, section.id]
+                                    : prev.filter(id => id !== section.id))}
+                                />
+                                <span>{section.label}</span>
+                              </label>
+                            ))}
+                          </div>
+                          <p className={styles['hint']}>
+                            Какие разделы видит пользователь в меню. Админские вкладки (бэкап, настройки, корзина, AI-аналитика) не выдаются никогда.
+                            Если не отметить ни одной, пользователь войти сможет, но разделов не увидит.
+                          </p>
+                        </div>
+
+                        <div className={styles['fieldGroup']}>
+                          <label className={styles['label']}>Разрешенные пути</label>
                           <input
                             className={styles['input']}
                             type="text"
@@ -840,7 +878,7 @@ export default function SettingsPage() {
                             value={editAllowedPaths}
                             onChange={e => setEditAllowedPaths(e.target.value)}
                           />
-                          <p className={styles['hint']}>Оставьте пустым для запрета доступа ко всем файлам, или укажите / для доступа ко всему диску.</p>
+                          <p className={styles['hint']}>Какие папки видны внутри разрешённых вкладок. Пустое поле или / — весь диск.</p>
                         </div>
 
                         <div className={styles['fieldGroup']} style={{ marginTop: '8px' }}>
@@ -903,7 +941,8 @@ export default function SettingsPage() {
                       </div>
                     ) : (
                       <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '4px', display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
-                        <span>Разделы: <strong style={{ color: 'var(--text-main)' }}>{user.allowed_paths || '(все)'}</strong></span>
+                        <span>Вкладки: <strong style={{ color: 'var(--text-main)' }}>{sectionLabels(user.allowed_sections)}</strong></span>
+                        <span>Пути: <strong style={{ color: 'var(--text-main)' }}>{user.allowed_paths || '(все)'}</strong></span>
                         <span>Поделиться: <strong style={{ color: user.can_share !== 0 ? 'var(--md-sys-color-primary)' : 'var(--md-sys-color-error)' }}>{user.can_share !== 0 ? 'да' : 'нет'}</strong></span>
                         <span>Файлы: <strong style={{ color: user.restrict_files === 1 ? 'var(--md-sys-color-error)' : 'var(--md-sys-color-primary)' }}>{user.restrict_files === 1 ? 'скрыты' : 'ок'}</strong></span>
                         <span>Папки: <strong style={{ color: user.restrict_folders === 1 ? 'var(--md-sys-color-error)' : 'var(--md-sys-color-primary)' }}>{user.restrict_folders === 1 ? 'скрыты' : 'ок'}</strong></span>

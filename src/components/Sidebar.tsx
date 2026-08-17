@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
+import { useSectionAccess } from "@/hooks/useSectionAccess";
 import type { GroupConfig } from "@/lib/groups/types";
 import styles from "./Sidebar.module.css";
 
@@ -42,16 +43,7 @@ export default function Sidebar({
   const pathname = usePathname();
   const backup = useBackupStatus(5000, activePage !== "backup");
   const isRunning = backup.status === "running";
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    fetch('/api/auth')
-      .then(r => r.json())
-      .then(data => {
-        setIsAdmin(data.role === 'admin' || data.role === undefined);
-      })
-      .catch(() => setIsAdmin(false));
-  }, []);
+  const { isAdmin, can } = useSectionAccess();
 
   const isActive = (page: "drive" | "books" | "aiAnalytics" | "backup" | "settings" | "trash" | "favorites") => {
     if (activePage) return activePage === page;
@@ -95,16 +87,20 @@ export default function Sidebar({
         </div>
 
         <div className={styles['nav']}>
-          <Link href="/" className={`${styles['navItem']} ${isActive("drive") ? styles['active'] : ""}`}>
-            <HardDrive size={18} />
-            {!collapsed && <span>Мой диск</span>}
-          </Link>
+          {can("drive") && (
+            <Link href="/" className={`${styles['navItem']} ${isActive("drive") ? styles['active'] : ""}`}>
+              <HardDrive size={18} />
+              {!collapsed && <span>Мой диск</span>}
+            </Link>
+          )}
+          {can("books") && (
+            <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`}>
+              <BookOpen size={18} />
+              {!collapsed && <span>Библиотека</span>}
+            </Link>
+          )}
           {isAdmin && (
             <>
-              <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`}>
-                <BookOpen size={18} />
-                {!collapsed && <span>Библиотека</span>}
-              </Link>
               <Link href="/books/analytics" className={`${styles['navItem']} ${isActive("aiAnalytics") ? styles['active'] : ""}`}>
                 <Sparkles size={18} />
                 {!collapsed && <span>AI-аналитика</span>}
@@ -128,10 +124,12 @@ export default function Sidebar({
               </Link>
             </>
           )}
-          <Link href="/favorites" className={`${styles['navItem']} ${isActive("favorites") ? styles['active'] : ""}`}>
-            <Star size={18} />
-            {!collapsed && <span>Избранное</span>}
-          </Link>
+          {can("favorites") && (
+            <Link href="/favorites" className={`${styles['navItem']} ${isActive("favorites") ? styles['active'] : ""}`}>
+              <Star size={18} />
+              {!collapsed && <span>Избранное</span>}
+            </Link>
+          )}
 
           {!collapsed && groups.length > 0 && onSwitchGroup && (
             <div className={styles['groupSwitcher']}>

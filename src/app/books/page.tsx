@@ -15,6 +15,7 @@ import Sidebar from "@/components/Sidebar";
 import { BookItem, BOOK_MIME_TYPES, BOOK_EXTENSIONS, CATEGORIES } from "@/lib/books/types";
 import { getItemStreamUrl } from "@/lib/drive/types";
 import { formatSize } from "@/lib/files/formatters";
+import { useRequireSection } from "@/hooks/useSectionAccess";
 import { useBookFiltering } from "@/hooks/useBookFiltering";
 import { useBookUpload } from "@/hooks/useBookUpload";
 import CategorySidebar from "@/components/books/CategorySidebar";
@@ -41,6 +42,7 @@ function cleanAiString(value: unknown): string {
 
 export default function LibraryPage() {
   const router = useRouter();
+  const { can: canSection } = useRequireSection('books');
   const [books, setBooks] = useState<BookItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -501,7 +503,7 @@ export default function LibraryPage() {
       </div>
 
       <nav className={styles['mobileBottomNav']}>
-        <Link href="/" className={styles['mobileNavItem']}><HardDrive size={22} /><span>Диск</span></Link>
+        {canSection('drive') && <Link href="/" className={styles['mobileNavItem']}><HardDrive size={22} /><span>Диск</span></Link>}
         <Link href="/books" className={`${styles['mobileNavItem']} ${styles['mobileNavActive']}`}><BookOpen size={22} /><span>Библиотека</span></Link>
         <button className={styles['mobileNavItem']} onClick={() => setMobileMenuOpen(true)}><Menu size={22} /><span>Меню</span></button>
       </nav>
