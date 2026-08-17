@@ -59,6 +59,10 @@ type ColumnPane = {
   loading: boolean;
 };
 
+// How many items each request brings back. The first page is what the user
+// waits for, so it is sized to fill a screen and no more.
+const PAGE_SIZE = 100;
+
 const BACKUP_WARN_FILE_COUNT = getPositiveIntegerEnv('NEXT_PUBLIC_BACKUP_WARN_FILE_COUNT', 5000);
 const BACKUP_FORCE_FILE_COUNT = getPositiveIntegerEnv('NEXT_PUBLIC_BACKUP_FORCE_FILE_COUNT', 8000);
 
@@ -80,6 +84,10 @@ export default function Dashboard() {
   const [items, setItems] = useState<DriveItem[]>([]);
   const [currentPath, setCurrentPath] = useState('/');
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMoreItems, setHasMoreItems] = useState(false);
+  // Guards against a scroll burst firing several requests for the same page.
+  const loadingMoreRef = useRef(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [totalCount, setTotalCount] = useState(0);
@@ -229,17 +237,28 @@ export default function Dashboard() {
   const selectedGroupIdRef = useRef(selectedGroupId);
   useEffect(() => { selectedGroupIdRef.current = selectedGroupId; }, [selectedGroupId]);
 
+  // Everything needed to ask for the next page of the folder currently shown.
+  const pageCursor = useRef({ path: '/', search: '', groupId: '', offset: 0, hasMore: false });
+
   const fetchItems = useCallback(async (targetPath: string, search: string = '', bustCache: boolean = false, groupId?: string) => {
     setLoading(true);
     try {
       const bustParam = bustCache ? '&bust=true' : '';
       const gid = groupId ?? selectedGroupIdRef.current;
       const groupParam = gid ? `&groupId=${encodeURIComponent(gid)}` : '';
-      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent(search)}${bustParam}${groupParam}`);
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent(search)}&limit=${PAGE_SIZE}&offset=0${bustParam}${groupParam}`);
       if (res.status === 401) { router.push('/setup'); return; }
       const data = await res.json();
       if (data.items) {
         setItems(data.items);
+        pageCursor.current = {
+          path: targetPath,
+          search,
+          groupId: gid ?? '',
+          offset: data.items.length,
+          hasMore: Boolean(data.hasMore),
+        };
+        setHasMoreItems(Boolean(data.hasMore));
         if (data.totalCount !== undefined) setTotalCount(data.totalCount);
         if (data.totalFileCount !== undefined) setTotalFileCount(data.totalFileCount);
         if (data.totalSize !== undefined) setTotalSize(data.totalSize);
@@ -250,6 +269,33 @@ export default function Dashboard() {
     }
     setLoading(false);
     clearSelection();
+  }, [router, pushNotice]);
+
+  // Pull the next page. Appends, so the list the user is already looking at
+  // never blinks or reorders.
+  const loadMoreItems = useCallback(async () => {
+    const cursor = pageCursor.current;
+    if (!cursor.hasMore || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const groupParam = cursor.groupId ? `&groupId=${encodeURIComponent(cursor.groupId)}` : '';
+      const res = await fetch(`/api/files?path=${encodeURIComponent(cursor.path)}&search=${encodeURIComponent(cursor.search)}&limit=${PAGE_SIZE}&offset=${cursor.offset}${groupParam}`);
+      if (res.status === 401) { router.push('/setup'); return; }
+      const data = await res.json();
+      if (data.items?.length) {
+        setItems(prev => [...prev, ...data.items]);
+        pageCursor.current = { ...cursor, offset: cursor.offset + data.items.length, hasMore: Boolean(data.hasMore) };
+      } else {
+        pageCursor.current = { ...cursor, hasMore: false };
+      }
+      setHasMoreItems(Boolean(data.hasMore));
+    } catch {
+      pushNotice('Не удалось догрузить файлы', 'error');
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
   }, [router, pushNotice]);
 
   const fetchColumnItems = useCallback(async (columnIndex: number, targetPath: string, bustCache: boolean = false, groupId?: string) => {
@@ -276,6 +322,22 @@ export default function Dashboard() {
       pushNotice(`Не удалось загрузить папку ${targetPath}`, 'error');
     }
   }, [router, pushNotice]);
+
+  // Load the next page once the end of the list comes into view. The margin
+  // starts the request before the user actually reaches the bottom, so the
+  // scroll does not stall.
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || !hasMoreItems) return;
+
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) void loadMoreItems();
+    }, { rootMargin: '400px' });
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreItems, loadMoreItems, items.length]);
 
   // Selection
   const { selectedIds, selectionMode, toggleSelection, handleItemClick, selectAll, clearSelection, handleLongPressStart, handleLongPressCancel } = useFileSelection(items);
@@ -1304,6 +1366,11 @@ export default function Dashboard() {
                   )}
                 </div>
               ))}
+              {hasMoreItems && (
+                <div ref={loadMoreSentinelRef} className={styles['loadMoreSentinel']}>
+                  {loadingMore ? 'Загрузка…' : ''}
+                </div>
+              )}
             </div>
           )}
         </div>

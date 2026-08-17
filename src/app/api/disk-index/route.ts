@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { canAccessItem, canUseSection, getAccessProfile } from '@/lib/auth/access';
-import { invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex, queueIndexBackup } from '@/lib/diskIndex/storage';
-import { updateFileMetadata } from '@/lib/diskIndex/db';
-import { getActiveGroupId } from '@/lib/groups/storage';
+import { ensureDiskIndexReady, invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex, queueIndexBackup } from '@/lib/diskIndex/storage';
+import { countGroupFiles, listGroupFiles, updateFileMetadata } from '@/lib/diskIndex/db';
+import { getActiveGroupId, loadGroups } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 import { createLogger } from '@/lib/logger';
 import { syncBookSearchIndex, syncBookSearchIndexForIds } from '@/lib/books/indexer';
@@ -32,6 +32,26 @@ export async function GET(req: NextRequest) {
     }
 
     const groupId = getActiveGroupId();
+
+    // Paged mode: hand back a slice of the group's files so a caller can paint
+    // its first screen without waiting for the whole index — forty thousand
+    // items is tens of megabytes of JSON. Opt-in, so callers that still want
+    // the full index keep the old response shape.
+    if (searchParams.get('paged') === '1') {
+      await ensureDiskIndexReady(groupId);
+
+      const limitParam = Number(searchParams.get('limit') ?? 200);
+      const offsetParam = Number(searchParams.get('offset') ?? 0);
+      const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(Math.floor(limitParam), 1000) : 200;
+      const offset = Number.isFinite(offsetParam) && offsetParam > 0 ? Math.floor(offsetParam) : 0;
+
+      const total = countGroupFiles(groupId);
+      const page = listGroupFiles(groupId, { limit, offset });
+      const items = profile.role === 'admin' ? page : page.filter(item => canAccessItem(profile, item));
+
+      return NextResponse.json({ items, offset, limit, total, hasMore: offset + page.length < total });
+    }
+
     const index = await loadDiskIndex(groupId);
 
     // The whole index used to go out verbatim. That was invisible while the
@@ -53,15 +73,38 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     if (searchParams.get('action') === 'rebuild') {
-      const groupId = getActiveGroupId();
+      // A rebuild wipes the group's rows and re-reads them from Telegram, and
+      // it can now be pointed at any group. Both are admin territory — the
+      // middleware only checks that the caller is signed in.
+      const profile = await getAccessProfile(req);
+      if (!profile) {
+        return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+      }
+      if (profile.role !== 'admin') {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+
+      // Without an explicit group only the active one can be rebuilt, which
+      // left no way to re-read a backup group — the very group whose index is
+      // most likely to have drifted from what Telegram actually holds.
+      const requestedGroupId = searchParams.get('groupId');
+      let groupId = getActiveGroupId();
+      if (requestedGroupId) {
+        const known = loadGroups().groups.some(group => group.id === requestedGroupId);
+        if (!known) {
+          return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
+        }
+        groupId = requestedGroupId;
+      }
+
       const full = searchParams.get('full') === 'true';
       const index = await rebuildDiskIndex(groupId, full);
       syncBookSearchIndex(groupId);
-      return NextResponse.json({ success: true, buckets: Object.keys(index.items).length });
+      return NextResponse.json({ success: true, groupId, buckets: Object.keys(index.items).length });
     }
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
   } catch (error) {

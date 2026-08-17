@@ -3701,3 +3701,16 @@
     width: 76px;
   }
 }
+
+/* End-of-list marker the drive observes to pull the next page. Spans the full
+   grid row so it sits below the last card rather than beside it. */
+.loadMoreSentinel {
+  grid-column: 1 / -1;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 14px;
+}

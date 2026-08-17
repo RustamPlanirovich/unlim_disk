@@ -1,40 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { loadDiskIndex } from "@/lib/diskIndex/storage";
+import { ensureDiskIndexReady } from "@/lib/diskIndex/storage";
+import {
+  countFolderItems,
+  getFolderStats,
+  getGroupTotals,
+  listAllPaths,
+  listFolderItems,
+  listGroupItems,
+} from "@/lib/diskIndex/db";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { validatePath, validateSearchQuery, ValidationError } from "@/lib/core/validation";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { matchesDiskIndexSearch } from "@/lib/search/search";
 
-function computeFolderStats(items: DiskIndexItem[]) {
-  const folderStats = new Map<string, { fileCount: number; folderSize: number }>();
-  const folders = items.filter(item => item.type === 'folder');
-  const folderPaths = new Set<string>(['/']);
+// Enough to fill any first screen; the rest streams in as the user scrolls.
+const DEFAULT_PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 1000;
 
-  for (const folder of folders) {
-    const full = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
-    folderPaths.add(full);
-  }
-
-  for (const item of items) {
-    if (item.type !== 'file') continue;
-    for (const folderPath of folderPaths) {
-      if (folderPath === '/') {
-        const root = folderStats.get('/') ?? { fileCount: 0, folderSize: 0 };
-        root.fileCount++;
-        root.folderSize += item.size || 0;
-        folderStats.set('/', root);
-        continue;
-      }
-      if (item.path === folderPath || item.path.startsWith(folderPath + '/')) {
-        const stats = folderStats.get(folderPath) ?? { fileCount: 0, folderSize: 0 };
-        stats.fileCount++;
-        stats.folderSize += item.size || 0;
-        folderStats.set(folderPath, stats);
-      }
-    }
-  }
-
-  return folderStats;
+function searchDiskIndex(groupId: string, query: string): DiskIndexItem[] {
+  return listGroupItems(groupId).filter(item => matchesDiskIndexSearch(item, query));
 }
 
 export async function GET(req: NextRequest) {
@@ -80,20 +64,17 @@ export async function GET(req: NextRequest) {
     }
 
     const groupId = searchParams.get('groupId') || getActiveGroupId();
-    const index = await loadDiskIndex(groupId);
-    const allItems: DiskIndexItem[] = Object.values(index.items).flat();
 
-    const activeItems = searchQuery
-      ? allItems.filter(item => matchesDiskIndexSearch(item, searchQuery))
-      : (index.items[targetPath] ?? []);
+    // Page size caps how much the first paint has to wait for. `limit=0` means
+    // "everything", which keeps older callers working unchanged.
+    const limitParam = Number(searchParams.get('limit') ?? DEFAULT_PAGE_SIZE);
+    const offsetParam = Number(searchParams.get('offset') ?? 0);
+    const limit = Number.isFinite(limitParam) && limitParam > 0
+      ? Math.min(Math.floor(limitParam), MAX_PAGE_SIZE)
+      : 0;
+    const offset = Number.isFinite(offsetParam) && offsetParam > 0 ? Math.floor(offsetParam) : 0;
 
-    const folderStats = computeFolderStats(allItems);
-    const enrichedItems = activeItems.map(item => {
-      if (item.type !== 'folder') return item;
-      const folderPath = item.path === '/' ? `/${item.name}` : `${item.path}/${item.name}`;
-      const stats = folderStats.get(folderPath) ?? { fileCount: 0, folderSize: 0 };
-      return { ...item, fileCount: stats.fileCount, folderSize: stats.folderSize };
-    });
+    await ensureDiskIndexReady(groupId);
 
     const getItemPath = (item: DiskIndexItem) => {
       if (item.type === 'folder') {
@@ -103,34 +84,66 @@ export async function GET(req: NextRequest) {
       }
     };
 
-    let filteredItems = enrichedItems.filter(item => isPathAllowed(getItemPath(item), allowedPathsStr));
+    const applyAcl = (items: DiskIndexItem[]) => items.filter(item => {
+      if (restrictFiles && item.type === 'file') return false;
+      if (restrictFolders && item.type === 'folder') return false;
+      return isPathAllowed(getItemPath(item), allowedPathsStr);
+    });
 
-    if (restrictFiles) {
-      filteredItems = filteredItems.filter(item => item.type !== 'file');
+    const unrestricted = !restrictFiles && !restrictFolders && allowedPathsStr === '/';
+
+    let pageItems: DiskIndexItem[];
+    let matchedCount: number;
+
+    if (searchQuery) {
+      // Search still has to consider every row, so it is read once and paged in
+      // memory. Only the requested slice is serialised into the response.
+      const matches = applyAcl(searchDiskIndex(groupId, searchQuery));
+      matchedCount = matches.length;
+      pageItems = limit > 0 ? matches.slice(offset, offset + limit) : matches.slice(offset);
+    } else if (unrestricted) {
+      // The common case: SQLite hands back exactly one page.
+      matchedCount = countFolderItems(groupId, targetPath);
+      pageItems = listFolderItems(groupId, targetPath, limit > 0 ? { limit, offset } : { offset });
+    } else {
+      // With an ACL in play the page boundaries move, so the folder is read
+      // whole — one folder, not the whole group — filtered, then sliced.
+      const visible = applyAcl(listFolderItems(groupId, targetPath));
+      matchedCount = visible.length;
+      pageItems = limit > 0 ? visible.slice(offset, offset + limit) : visible.slice(offset);
     }
 
-    if (restrictFolders) {
-      filteredItems = filteredItems.filter(item => item.type !== 'folder');
-    }
+    // Folder tiles show how much sits inside them — rolled up only for the
+    // folders actually on this page, not for every folder in the group.
+    const folderStats = getFolderStats(
+      groupId,
+      pageItems.filter(item => item.type === 'folder').map(getItemPath),
+    );
 
-    const allPaths = [...new Set([
-      ...Object.keys(index.items),
-      ...allItems
-        .filter(item => item.type === 'folder')
-        .map(item => item.path === '/' ? `/${item.name}` : `${item.path}/${item.name}`),
-      '/',
-    ])];
+    const items = pageItems.map(item => {
+      if (item.type !== 'folder') return item;
+      const folderPath = getItemPath(item);
+      const stats = folderStats.get(folderPath) ?? { fileCount: 0, folderSize: 0 };
+      return { ...item, fileCount: stats.fileCount, folderSize: stats.folderSize };
+    });
 
     const filteredPaths = restrictFolders
       ? ['/']
-      : allPaths.filter(p => isPathAllowed(p, allowedPathsStr));
+      : listAllPaths(groupId).filter(p => isPathAllowed(p, allowedPathsStr));
 
-    const fileItems = allItems.filter(item => item.type === 'file');
-    const totalSize = fileItems.reduce((sum, item) => sum + (item.size || 0), 0);
-    const totalCount = allItems.length;
-    const totalFileCount = fileItems.length;
+    const totals = getGroupTotals(groupId);
 
-    return NextResponse.json({ items: filteredItems, totalCount, totalFileCount, totalSize, allPaths: filteredPaths });
+    return NextResponse.json({
+      items,
+      totalCount: totals.totalCount,
+      totalFileCount: totals.totalFileCount,
+      totalSize: totals.totalSize,
+      allPaths: filteredPaths,
+      offset,
+      limit,
+      matchedCount,
+      hasMore: offset + items.length < matchedCount,
+    });
   } catch (error) {
     if (error instanceof ValidationError) {
       return NextResponse.json({ error: error.message }, { status: 400 });

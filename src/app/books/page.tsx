@@ -24,6 +24,9 @@ import BookDetailModal from "@/components/books/BookDetailModal";
 import BookReaderModal from "@/components/books/BookReaderModal";
 
 const BOOKS_PER_PAGE = 50;
+// Index rows fetched per request while the library fills in. Comfortably more
+// than one screen of books, so the first request already covers the first page.
+const INDEX_PAGE_SIZE = 1000;
 type AiFillState = 'success' | 'error' | null;
 
 interface AiMetadataResponse {
@@ -45,6 +48,8 @@ export default function LibraryPage() {
   const { can: canSection } = useRequireSection('books');
   const [books, setBooks] = useState<BookItem[]>([]);
   const [loading, setLoading] = useState(true);
+  // The first page is on screen while the remaining ones are still arriving.
+  const [loadingRest, setLoadingRest] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [sortBy, setSortBy] = useState<'title' | 'author' | 'year' | 'date' | 'size'>('title');
@@ -72,16 +77,40 @@ export default function LibraryPage() {
     return ext ? BOOK_EXTENSIONS.includes(ext) : false;
   }, []);
 
+  // Pulled in pages rather than as one 40k-item payload: the first page paints
+  // straight away and the rest keeps arriving behind it. Filtering and sorting
+  // stay client-side and simply see a list that grows.
   const fetchBooks = useCallback(async () => {
     setLoading(true);
+    setLoadingRest(false);
     try {
-      const res = await fetch('/api/disk-index');
-      if (res.status === 401) { router.push('/setup'); return; }
-      const index = await res.json();
-      const allItems: BookItem[] = Object.values(index.items as Record<string, BookItem[]>).flat();
-      setBooks(allItems.filter(item => item.type === 'file' && isBook(item)));
+      const collected: BookItem[] = [];
+      let offset = 0;
+      let hasMore = true;
+      let isFirstPage = true;
+
+      while (hasMore) {
+        const res = await fetch(`/api/disk-index?paged=1&limit=${INDEX_PAGE_SIZE}&offset=${offset}`);
+        if (res.status === 401) { router.push('/setup'); return; }
+        const page = await res.json();
+        const pageItems: BookItem[] = Array.isArray(page.items) ? page.items : [];
+
+        collected.push(...pageItems.filter(item => item.type === 'file' && isBook(item)));
+        setBooks([...collected]);
+
+        if (isFirstPage) {
+          // Hand the screen over as soon as there is something to show.
+          setLoading(false);
+          setLoadingRest(true);
+          isFirstPage = false;
+        }
+
+        offset += pageItems.length;
+        hasMore = Boolean(page.hasMore) && pageItems.length > 0;
+      }
     } catch {}
     setLoading(false);
+    setLoadingRest(false);
   }, [router, isBook]);
 
   useEffect(() => { fetchBooks(); }, [fetchBooks]);
@@ -414,6 +443,11 @@ export default function LibraryPage() {
           </div>
 
           <div className={styles['content']}>
+            {loadingRest && (
+              <div className={styles['loadingState']}>
+                Показаны первые {books.length} книг, остальные догружаются...
+              </div>
+            )}
             {loading ? (
               <div className={styles['loadingState']}>Загрузка библиотеки...</div>
             ) : filteredBooks.length === 0 ? (
