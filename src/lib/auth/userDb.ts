@@ -51,8 +51,16 @@ export function deleteUser(username: string): void {
 }
 
 export function isPathAllowed(path: string, allowedPathsStr: string): boolean {
+  // A blank list means "no restriction". That is what `createUser` stores by
+  // default and what the admin form submits when the paths field is left empty.
+  // This has to be checked before the split: the `includes('')` test below was
+  // unreachable, because `filter(Boolean)` had already dropped the blank entry.
+  // Such users therefore passed the check on '/' (which returns true further
+  // down) but had every individual item rejected — an empty drive.
+  if (!allowedPathsStr.trim()) return true;
+
   const allowedPaths = allowedPathsStr.split(',').map(p => p.trim()).filter(Boolean);
-  if (allowedPaths.includes('/') || allowedPaths.includes('')) {
+  if (allowedPaths.includes('/')) {
     return true;
   }
 
