@@ -1,11 +1,12 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import JSZip from "jszip";
 import { createLogger } from "@/lib/logger";
+import { checkItemAccess } from "@/lib/auth/access";
 
 const logger = createLogger('extract-cover');
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
@@ -16,14 +17,23 @@ export async function GET(req: Request) {
       return new Response("Missing params", { status: 400 });
     }
 
-    const client = await getTelegramClient();
-
     let targetIds: number[] = [];
     if (idsParam) {
       targetIds = idsParam.split(',').map(Number);
     } else if (id) {
       targetIds = [Number(id)];
     }
+
+    if (!targetIds.length || targetIds.some(tid => !Number.isInteger(tid))) {
+      return new Response("Invalid params", { status: 400 });
+    }
+
+    const access = await checkItemAccess(req, groupId, targetIds[0]!, { byAnyId: true });
+    if (!access.ok) {
+      return new Response(access.error, { status: access.status });
+    }
+
+    const client = await getTelegramClient();
 
     const messages = await client.getMessages(groupId, { ids: targetIds });
     const messageMap = new Map();

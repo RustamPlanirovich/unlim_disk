@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
+import { checkItemAccess } from "@/lib/auth/access";
 import { Buffer } from "buffer";
 
 export const dynamic = 'force-dynamic';
@@ -23,9 +24,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Invalid id" }, { status: 400 });
     }
 
-    // Since this route is NOT in PUBLIC_API_PREFIXES, 
-    // it is already protected by middleware.ts.
-    // So we know the user is authenticated.
+    // Middleware guarantees the caller is authenticated, but not that this
+    // particular file is inside their allowed paths — ids are guessable.
+    const access = await checkItemAccess(req, groupId, messageId, { byAnyId: true });
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
 
     const client = await getTelegramClient();
     const messages = await client.getMessages(groupId, { ids: [messageId] });

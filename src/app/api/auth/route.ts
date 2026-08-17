@@ -2,14 +2,62 @@ import "@/lib/env";
 import { NextRequest, NextResponse } from "next/server";
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "telegram/sessions";
-import { clearSessionCookie, hasLocalConfiguredTelegramSession, setSessionCookie, verifyAppSessionCookie } from "@/lib/auth/session";
+import { ConnectionTCPFull } from "telegram/network";
+import { PromisedNetSockets } from "telegram/extensions";
+import { clearSessionCookie, getSessionData, hasLocalConfiguredTelegramSession, setSessionCookie } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api-error";
 import { resetTelegramClient } from "@/lib/telegram/client";
-import { saveStoredTelegramSession } from "@/lib/telegram/sessionStorage";
+import { getTelegramSessionString, saveStoredTelegramSession } from "@/lib/telegram/sessionStorage";
+import { checkLoginAttempt, clearLoginAttempts, getClientKey, recordFailedLogin } from "@/lib/auth/loginThrottle";
+import { createLogger } from "@/lib/logger";
+
+const logger = createLogger('auth');
 
 const apiId = Number(process.env["TELEGRAM_API_ID"]);
 const apiHash = process.env["TELEGRAM_API_HASH"] as string;
 const QR_SESSION_TTL_MS = 1000 * 60 * 3;
+const MIN_PASSWORD_LENGTH = 8;
+
+function isSelfRegistrationEnabled(): boolean {
+  const flag = process.env['ALLOW_SELF_REGISTRATION'];
+  return flag === '1' || flag === 'true';
+}
+
+/**
+ * True when this instance has never been bound to a Telegram account.
+ *
+ * The very first login has to be possible without a session, otherwise a fresh
+ * install can never be set up. Once any session exists, the bootstrap window
+ * closes and only an admin may re-authenticate.
+ */
+async function isUnconfiguredInstance(): Promise<boolean> {
+  if (getTelegramSessionString()) return false;
+
+  try {
+    const { getStateDb } = await import("@/lib/state/db");
+    const row = getStateDb()
+      .prepare("SELECT COUNT(*) AS count FROM telegram_sessions")
+      .get() as { count: number } | undefined;
+    return (row?.count ?? 0) === 0;
+  } catch {
+    // No database yet — this is as fresh as an install gets.
+    return true;
+  }
+}
+
+async function canPerformTelegramLogin(req: NextRequest): Promise<boolean> {
+  if (hasLocalConfiguredTelegramSession(req.url)) return true;
+
+  const sessionData = await getSessionData(req.cookies.get('ud_session')?.value);
+  if (sessionData?.role === 'admin') return true;
+
+  if (await isUnconfiguredInstance()) {
+    logger.warn('Telegram login allowed in bootstrap mode (no session configured yet)');
+    return true;
+  }
+
+  return false;
+}
 
 interface QrLoginSession {
   client: TelegramClient;
@@ -35,8 +83,29 @@ function getQrLink(token: Buffer): string {
   return `tg://login?token=${token.toString('base64url')}`;
 }
 
+/**
+ * Stores a freshly obtained session.
+ *
+ * Note: this deliberately does NOT rewrite .env.local. Under `output: standalone`
+ * the server's cwd is not the directory the env file was loaded from, so the
+ * write either lands in the wrong file or silently fails. data/telegram-session.json
+ * plus the session pool are the single source of truth; TELEGRAM_SESSION in the
+ * env file is only a bootstrap seed.
+ */
 async function persistTelegramSession(session: string): Promise<void> {
   saveStoredTelegramSession(session);
+
+  // Also add to the session pool database
+  try {
+    const { getSessionPool } = await import('@/lib/telegram/pool');
+    const pool = getSessionPool();
+    await pool.addSession(session);
+  } catch (err) {
+    logger.warn('Could not add session to pool', {
+      message: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   await resetTelegramClient();
 }
 
@@ -172,16 +241,156 @@ function unauthorizedResponse(message = 'Not authenticated') {
 
 export async function GET(req: NextRequest) {
   const cookie = req.cookies.get('ud_session')?.value;
-  return NextResponse.json({ authenticated: hasLocalConfiguredTelegramSession(req.url) || (await verifyAppSessionCookie(cookie)) });
+  const hasLocal = hasLocalConfiguredTelegramSession(req.url);
+  if (hasLocal) {
+    return NextResponse.json({
+      authenticated: true,
+      role: 'admin',
+      username: 'admin',
+      canShare: true,
+      restrictFiles: false,
+      restrictFolders: false,
+      allowedPaths: '/'
+    });
+  }
+
+  const sessionData = await getSessionData(cookie);
+  if (sessionData) {
+    if (sessionData.role === 'admin') {
+      return NextResponse.json({
+        authenticated: true,
+        role: 'admin',
+        username: sessionData.username,
+        canShare: true,
+        restrictFiles: false,
+        restrictFolders: false,
+        allowedPaths: '/'
+      });
+    }
+
+    const { getUserByUsername } = await import("@/lib/auth/userDb");
+    const user = getUserByUsername(sessionData.username);
+    return NextResponse.json({
+      authenticated: true,
+      role: sessionData.role,
+      username: sessionData.username,
+      canShare: user ? user.can_share === 1 : true,
+      restrictFiles: user ? user.restrict_files === 1 : false,
+      restrictFolders: user ? user.restrict_folders === 1 : false,
+      allowedPaths: user ? user.allowed_paths : ''
+    });
+  }
+
+  return NextResponse.json({
+    authenticated: false,
+    selfRegistrationEnabled: isSelfRegistrationEnabled(),
+  });
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { action, phoneNumber, phoneCodeHash, phoneCode, password, tempSession } = body;
 
     if (action === 'logout') {
       return clearSessionCookie(NextResponse.json({ ok: true }));
+    }
+
+    if (action === 'userLogin') {
+      const { username, password: userPassword } = body;
+      if (!username || !userPassword) {
+        return NextResponse.json({ error: "Username and password are required" }, { status: 400 });
+      }
+
+      const throttleKey = `login:${getClientKey(req)}`;
+      const throttle = checkLoginAttempt(throttleKey);
+      if (!throttle.allowed) {
+        return NextResponse.json(
+          { error: "Too many failed attempts. Try again later." },
+          { status: 429, headers: { 'Retry-After': String(throttle.retryAfterSeconds) } }
+        );
+      }
+
+      const { secretsMatch, verifyPassword, needsRehash } = await import("@/lib/auth/hash");
+
+      // Check admin username/password first
+      const adminUsername = process.env['ADMIN_USERNAME'] || 'admin';
+      const adminPassword = process.env['ADMIN_PASSWORD'];
+
+      if (username.toLowerCase() === adminUsername.toLowerCase()) {
+        if (!adminPassword) {
+          logger.error('Admin login attempted but ADMIN_PASSWORD is not configured');
+          return NextResponse.json({ error: "Admin login is not configured on this server" }, { status: 503 });
+        }
+        if (!secretsMatch(String(userPassword), adminPassword)) {
+          recordFailedLogin(throttleKey);
+          return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
+        }
+        clearLoginAttempts(throttleKey);
+        const res = NextResponse.json({ ok: true, role: 'admin', username: adminUsername });
+        return setSessionCookie(res, adminUsername, 'admin');
+      }
+
+      // Check SQLite users
+      const { getUserByUsername, updateUserPassword } = await import("@/lib/auth/userDb");
+      const user = getUserByUsername(username);
+      // Same message and code for "no such user" and "wrong password" so the
+      // endpoint cannot be used to enumerate accounts.
+      if (!user || !verifyPassword(userPassword, user.password_hash)) {
+        recordFailedLogin(throttleKey);
+        return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
+      }
+
+      if (needsRehash(user.password_hash)) {
+        updateUserPassword(user.username, userPassword);
+      }
+
+      clearLoginAttempts(throttleKey);
+      const res = NextResponse.json({ ok: true, role: user.role, username: user.username });
+      return setSessionCookie(res, user.username, user.role);
+    }
+
+    if (action === 'userRegister') {
+      if (!isSelfRegistrationEnabled()) {
+        return NextResponse.json(
+          { error: "Self-registration is disabled. Ask the administrator to create an account." },
+          { status: 403 }
+        );
+      }
+
+      const { username, password: userPassword } = body;
+      if (!username || !userPassword) {
+        return NextResponse.json({ error: "Username and password are required" }, { status: 400 });
+      }
+
+      if (username.trim().length < 3 || userPassword.length < MIN_PASSWORD_LENGTH) {
+        return NextResponse.json(
+          { error: `Username must be at least 3 characters and password at least ${MIN_PASSWORD_LENGTH}` },
+          { status: 400 }
+        );
+      }
+
+      const adminUsername = process.env['ADMIN_USERNAME'] || 'admin';
+      if (username.toLowerCase() === adminUsername.toLowerCase()) {
+        return NextResponse.json({ error: "Username is reserved" }, { status: 400 });
+      }
+
+      const { getUserByUsername, createUser } = await import("@/lib/auth/userDb");
+      const existing = getUserByUsername(username);
+      if (existing) {
+        return NextResponse.json({ error: "Username already exists" }, { status: 400 });
+      }
+
+      createUser(username, userPassword);
+      return NextResponse.json({ ok: true });
+    }
+
+    // Everything below signs this server in to Telegram, which rebinds the
+    // whole disk to another account. Only an admin may do that — except on a
+    // fresh install, where there is no session and no admin yet.
+    const telegramAuthAllowed = await canPerformTelegramLogin(req);
+    if (!telegramAuthAllowed) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     if (!apiId || !apiHash) {
@@ -191,6 +400,8 @@ export async function POST(req: Request) {
     const sessionToUse = new StringSession(tempSession || "");
     const client = new TelegramClient(sessionToUse, apiId, apiHash, {
       connectionRetries: 5,
+      connection: ConnectionTCPFull,
+      networkSocket: PromisedNetSockets,
     });
 
     await client.connect();
@@ -214,6 +425,8 @@ export async function POST(req: Request) {
 
       const qrClient = new TelegramClient(new StringSession(""), apiId, apiHash, {
         connectionRetries: 5,
+        connection: ConnectionTCPFull,
+        networkSocket: PromisedNetSockets,
       });
 
       await qrClient.connect();

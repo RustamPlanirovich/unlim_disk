@@ -1,11 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { hasLocalConfiguredTelegramSession, verifyAppSessionCookie } from '@/lib/auth/session';
+import { hasLocalConfiguredTelegramSession, getSessionData } from '@/lib/auth/session';
 import { WEBDAV_SECRET, WEBDAV_SECRET_HEADER } from '@/lib/webdav/config';
 
-const PROTECTED_PATHS = ['/', '/books', '/backup'];
+const PROTECTED_PATHS = ['/', '/books', '/backup', '/settings', '/trash'];
 const AUTH_EXEMPT_PATHS = ['/setup'];
 const AUTH_EXEMPT_API_PATHS = ['/api/auth'];
-const PUBLIC_API_PREFIXES = ['/api/share/folder/', '/api/share/file/', '/api/share/text/', '/api/stream'];
+// /api/health is public so uptime monitoring can reach it; it returns only a
+// status summary to anonymous callers and full diagnostics to admins.
+const PUBLIC_API_PREFIXES = ['/api/share/folder/', '/api/share/file/', '/api/share/text/', '/api/stream', '/api/health'];
+
+const ADMIN_ONLY_PATHS = ['/books', '/backup', '/settings', '/trash'];
+const ADMIN_ONLY_API_PREFIXES = [
+  '/api/admin',
+  '/api/backup',
+  '/api/groups',
+  '/api/settings',
+  '/api/trash',
+  '/api/delete',
+  '/api/rename',
+  '/api/move',
+  '/api/create-folder',
+  '/api/create-text',
+  '/api/update-text',
+  '/api/metadata',
+  '/api/upload',
+  '/api/bulk-upload',
+  '/api/telegram-sessions'
+];
 
 function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`));
@@ -23,15 +44,16 @@ function isPublicApiPath(pathname: string): boolean {
   return PUBLIC_API_PREFIXES.some(path => pathname === path || pathname.startsWith(path));
 }
 
+function isAdminOnlyPath(pathname: string): boolean {
+  return ADMIN_ONLY_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`));
+}
+
+function isAdminOnlyApiPath(pathname: string): boolean {
+  return ADMIN_ONLY_API_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
+}
+
 /**
  * Returns true when the request carries a valid WebDAV shared secret.
- *
- * The WebDAV server is a trusted local process (127.0.0.1, same user).
- * It authenticates via a symmetric secret in the X-WebDAV-Secret header
- * instead of forwarding user session cookies across process boundaries.
- *
- * The check is intentionally skipped when WEBDAV_SECRET is not configured
- * so that a missing env var never accidentally opens a backdoor.
  */
 function isWebDAVRequest(req: NextRequest): boolean {
   if (!WEBDAV_SECRET) return false;
@@ -46,6 +68,11 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
+  const session = req.cookies.get('ud_session')?.value;
+  const sessionData = await getSessionData(session);
+  const isAuthenticated = hasServerSession || sessionData !== null;
+  const isAdmin = hasServerSession || sessionData?.role === 'admin';
+
   if (pathname.startsWith('/api')) {
     if (isPublicApiPath(pathname)) {
       return NextResponse.next();
@@ -56,23 +83,32 @@ export async function middleware(req: NextRequest) {
       return NextResponse.next();
     }
 
-    const session = req.cookies.get('ud_session')?.value;
-    if (!hasServerSession && !(await verifyAppSessionCookie(session))) {
+    if (!isAuthenticated) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
+
+    if (isAdminOnlyApiPath(pathname) && !isAdmin) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     return NextResponse.next();
   }
 
   if (!isProtectedPath(pathname)) return NextResponse.next();
 
-  const session = req.cookies.get('ud_session')?.value;
-  if (hasServerSession || (await verifyAppSessionCookie(session))) {
-    return NextResponse.next();
+  if (!isAuthenticated) {
+    const url = req.nextUrl.clone();
+    url.pathname = '/setup';
+    return NextResponse.redirect(url);
   }
 
-  const url = req.nextUrl.clone();
-  url.pathname = '/setup';
-  return NextResponse.redirect(url);
+  if (isAdminOnlyPath(pathname) && !isAdmin) {
+    const url = req.nextUrl.clone();
+    url.pathname = '/';
+    return NextResponse.redirect(url);
+  }
+
+  return NextResponse.next();
 }
 
 export const config = {

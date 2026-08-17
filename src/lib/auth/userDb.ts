@@ -1,0 +1,75 @@
+import { getStateDb } from '../state/db';
+import { hashPassword } from './hash';
+
+export interface UserRow {
+  username: string;
+  password_hash: string;
+  role: 'admin' | 'user';
+  allowed_paths: string;
+  can_share: number;
+  restrict_files: number;
+  restrict_folders: number;
+}
+
+export function getAllUsers(): Omit<UserRow, 'password_hash'>[] {
+  const db = getStateDb();
+  return db.prepare('SELECT username, role, allowed_paths, can_share, restrict_files, restrict_folders FROM app_users ORDER BY username').all() as any[];
+}
+
+export function getUserByUsername(username: string): UserRow | null {
+  const db = getStateDb();
+  return db.prepare('SELECT username, password_hash, role, allowed_paths, can_share, restrict_files, restrict_folders FROM app_users WHERE username = ?').get(username) as any || null;
+}
+
+export function createUser(username: string, passwordPlain: string): void {
+  const db = getStateDb();
+  const password_hash = hashPassword(passwordPlain);
+  db.prepare(`
+    INSERT INTO app_users (username, password_hash, role, allowed_paths, can_share, restrict_files, restrict_folders)
+    VALUES (?, ?, 'user', '', 1, 0, 0)
+  `).run(username, password_hash);
+}
+
+/** Replaces the stored hash, e.g. to upgrade a legacy one after a successful login. */
+export function updateUserPassword(username: string, passwordPlain: string): void {
+  const db = getStateDb();
+  db.prepare('UPDATE app_users SET password_hash = ? WHERE username = ?').run(hashPassword(passwordPlain), username);
+}
+
+export function updateUser(username: string, role: string, allowedPaths: string, canShare = 1, restrictFiles = 0, restrictFolders = 0): void {
+  const db = getStateDb();
+  db.prepare(`
+    UPDATE app_users
+    SET role = ?, allowed_paths = ?, can_share = ?, restrict_files = ?, restrict_folders = ?
+    WHERE username = ?
+  `).run(role, allowedPaths, canShare, restrictFiles, restrictFolders, username);
+}
+
+export function deleteUser(username: string): void {
+  const db = getStateDb();
+  db.prepare('DELETE FROM app_users WHERE username = ?').run(username);
+}
+
+export function isPathAllowed(path: string, allowedPathsStr: string): boolean {
+  const allowedPaths = allowedPathsStr.split(',').map(p => p.trim()).filter(Boolean);
+  if (allowedPaths.includes('/') || allowedPaths.includes('')) {
+    return true;
+  }
+
+  const normalize = (p: string) => {
+    const cleaned = p.replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
+    return '/' + cleaned;
+  };
+
+  const normPath = normalize(path);
+  if (normPath === '/') return true;
+
+  for (const allowed of allowedPaths) {
+    const normAllowed = normalize(allowed);
+    if (normPath === normAllowed) return true;
+    if (normPath.startsWith(normAllowed + '/')) return true;
+    if (normAllowed.startsWith(normPath + '/')) return true;
+  }
+
+  return false;
+}

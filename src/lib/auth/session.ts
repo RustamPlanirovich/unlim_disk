@@ -5,6 +5,15 @@ function getSecret(): string {
   const explicitSecret = process.env['APP_SESSION_SECRET'];
   if (explicitSecret) return explicitSecret;
 
+  // Falling back to the Telegram credentials means anyone who learns the API
+  // hash can forge admin cookies. Tolerated in dev, never in production.
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error(
+      'APP_SESSION_SECRET is not set. Generate one with `openssl rand -hex 32` ' +
+      'and add it to .env.local before starting the server in production.'
+    );
+  }
+
   const telegramApiHash = process.env['TELEGRAM_API_HASH'];
   if (telegramApiHash) return `telegram-api-hash:${telegramApiHash}`;
 
@@ -15,7 +24,24 @@ export function hasConfiguredTelegramSession(): boolean {
   return Boolean(process.env['TELEGRAM_SESSION']);
 }
 
+/**
+ * Whether the "trusted local operator" shortcut is enabled at all.
+ *
+ * The hostname of an incoming request comes from the client-controlled Host
+ * header, so it can never be used as an authorization signal on its own — a
+ * reverse proxy that forwards `Host: 127.0.0.1` (nginx does this by default)
+ * would hand admin rights to the whole internet. The shortcut is therefore
+ * gated behind an explicit opt-in that defaults to off in production.
+ */
+function isLocalAdminBypassEnabled(): boolean {
+  const flag = process.env['LOCAL_ADMIN_BYPASS'];
+  if (flag === '1' || flag === 'true') return true;
+  if (flag === '0' || flag === 'false') return false;
+  return process.env['NODE_ENV'] !== 'production';
+}
+
 export function hasLocalConfiguredTelegramSession(requestUrl: string): boolean {
+  if (!isLocalAdminBypassEnabled()) return false;
   if (!hasConfiguredTelegramSession()) return false;
 
   try {
@@ -70,16 +96,21 @@ function signaturesMatch(expected: string, sig: string): boolean {
   return diff === 0;
 }
 
-export async function createAppSessionCookie(): Promise<string> {
-  const payload = JSON.stringify({ v: 1, iat: Date.now(), exp: Date.now() + SESSION_TTL_MS });
+export interface SessionData {
+  username: string;
+  role: 'admin' | 'user';
+}
+
+export async function createAppSessionCookie(username = 'admin', role: 'admin' | 'user' = 'admin'): Promise<string> {
+  const payload = JSON.stringify({ v: 1, iat: Date.now(), exp: Date.now() + SESSION_TTL_MS, username, role });
   const encoded = base64urlEncode(payload);
   return `${encoded}.${await hmac(encoded)}`;
 }
 
-export async function verifyAppSessionCookie(value?: string | null): Promise<boolean> {
-  if (!value) return false;
+export async function getSessionData(value?: string | null): Promise<SessionData | null> {
+  if (!value) return null;
   const [encoded, sig] = value.split('.');
-  if (!encoded || !sig) return false;
+  if (!encoded || !sig) return null;
 
   const secrets = [getSecret(), ...getLegacySecrets()];
   let validSignature = false;
@@ -90,14 +121,25 @@ export async function verifyAppSessionCookie(value?: string | null): Promise<boo
       break;
     }
   }
-  if (!validSignature) return false;
+  if (!validSignature) return null;
 
   try {
-    const parsed = JSON.parse(base64urlDecode(encoded)) as { exp?: number };
-    return typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    const parsed = JSON.parse(base64urlDecode(encoded)) as { exp?: number; username?: string; role?: 'admin' | 'user' };
+    if (typeof parsed.exp === 'number' && parsed.exp > Date.now()) {
+      return {
+        username: parsed.username || 'admin',
+        role: parsed.role || 'admin',
+      };
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function verifyAppSessionCookie(value?: string | null): Promise<boolean> {
+  const data = await getSessionData(value);
+  return data !== null;
 }
 
 export async function getAppSession(req: { cookies: { get(name: string): { value: string } | undefined } }): Promise<boolean> {
@@ -105,8 +147,8 @@ export async function getAppSession(req: { cookies: { get(name: string): { value
   return verifyAppSessionCookie(cookie);
 }
 
-export async function setSessionCookie<T extends { cookies: { set(name: string, value: string, options: any): void } }>(res: T): Promise<T> {
-  res.cookies.set(SESSION_COOKIE, await createAppSessionCookie(), {
+export async function setSessionCookie<T extends { cookies: { set(name: string, value: string, options: any): void } }>(res: T, username = 'admin', role: 'admin' | 'user' = 'admin'): Promise<T> {
+  res.cookies.set(SESSION_COOKIE, await createAppSessionCookie(username, role), {
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env['NODE_ENV'] === 'production',

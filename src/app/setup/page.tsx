@@ -45,11 +45,70 @@ export default function SetupPage() {
   const [phoneCodeHash, setPhoneCodeHash] = useState("");
   const [finalSession, setFinalSession] = useState("");
 
+  // New user auth states
+  const [authType, setAuthType] = useState<"user" | "admin">("user");
+  const [userAction, setUserAction] = useState<"login" | "register">("login");
+  const [selfRegistrationEnabled, setSelfRegistrationEnabled] = useState(false);
+  const [username, setUsername] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+
   const router = useRouter();
+
+  const handleUserLogin = async () => {
+    setLoading(true);
+    setError("");
+    setSuccessMessage("");
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "userLogin", username, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Login failed");
+      router.replace("/");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to log in.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUserRegister = async () => {
+    if (password !== confirmPassword) {
+      setError("Пароли не совпадают");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    setSuccessMessage("");
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "userRegister", username, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Registration failed");
+      setSuccessMessage("Регистрация успешна! Теперь вы можете войти.");
+      setUserAction("login");
+      setPassword("");
+      setConfirmPassword("");
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to register.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     fetch('/api/auth').then(r => r.json()).then(data => {
-      if (data.authenticated) router.replace('/');
+      if (data.authenticated) {
+        router.replace('/');
+        return;
+      }
+      setSelfRegistrationEnabled(Boolean(data.selfRegistrationEnabled));
     }).catch(() => {});
   }, [router]);
 
@@ -238,140 +297,243 @@ export default function SetupPage() {
       <div className={styles['setupCard']}>
         <div className={styles['brand']}>
           <Cloud className={styles['brandIcon']} size={32} />
-          <span>Настройка Telegram Drive</span>
+          <span>Telegram Drive</span>
         </div>
 
-        {step !== "success" && (
-          <p className={styles['title']}>Войдите в аккаунт для генерации серверных ключей.</p>
+        <div className={styles['modeSwitch']} style={{ marginBottom: '16px' }}>
+          <button
+            type="button"
+            className={`${styles['modeButton']} ${authType === "user" ? styles['activeMode'] : ""}`}
+            onClick={() => { setAuthType("user"); setError(""); setSuccessMessage(""); }}
+            style={{ flex: 1 }}
+          >
+            Вход пользователя
+          </button>
+          <button
+            type="button"
+            className={`${styles['modeButton']} ${authType === "admin" ? styles['activeMode'] : ""}`}
+            onClick={() => { setAuthType("admin"); setError(""); setSuccessMessage(""); }}
+            style={{ flex: 1 }}
+          >
+            Настройка (Админ)
+          </button>
+        </div>
+
+        {successMessage && (
+          <div className={styles['infoBox']} style={{ color: '#22c55e', borderColor: 'rgba(34, 197, 94, 0.3)', backgroundColor: 'rgba(34, 197, 94, 0.05)', textAlign: 'center' }}>
+            {successMessage}
+          </div>
         )}
 
         {error && <div className={styles['errorBox']}>{error}</div>}
 
-        {step === "phone" && (
+        {authType === "user" && (
           <>
-            <div className={styles['modeSwitch']}>
+            <div className={styles['modeSwitch']} style={{ marginBottom: '16px' }}>
               <button
                 type="button"
-                className={`${styles['modeButton']} ${authMode === "qr" ? styles['activeMode'] : ""}`}
-                onClick={() => setAuthMode("qr")}
+                className={`${styles['modeButton']} ${userAction === "login" ? styles['activeMode'] : ""}`}
+                onClick={() => { setUserAction("login"); setError(""); setSuccessMessage(""); }}
+                style={{ flex: 1, padding: '6px' }}
               >
-                <QrCode size={17} />
-                QR
+                Войти
               </button>
-              <button
-                type="button"
-                className={`${styles['modeButton']} ${authMode === "phone" ? styles['activeMode'] : ""}`}
-                onClick={() => setAuthMode("phone")}
-              >
-                <PhoneCall size={17} />
-                Телефон
-              </button>
+              {selfRegistrationEnabled && (
+                <button
+                  type="button"
+                  className={`${styles['modeButton']} ${userAction === "register" ? styles['activeMode'] : ""}`}
+                  onClick={() => { setUserAction("register"); setError(""); setSuccessMessage(""); }}
+                  style={{ flex: 1, padding: '6px' }}
+                >
+                  Регистрация
+                </button>
+              )}
             </div>
 
-            {authMode === "qr" && (
-              <>
-                <div className={styles['qrPanel']}>
-                  {qrImage ? (
-                    <img className={styles['qrImage']} src={qrImage} alt="Telegram login QR code" />
-                  ) : (
-                    <div className={styles['qrPlaceholder']}>{loading ? "Создание..." : "QR"}</div>
-                  )}
-                  {qrExpiresAt > 0 && (
-                    <div className={styles['qrMeta']}>
-                      Действует до {new Date(qrExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    </div>
-                  )}
-                </div>
-                <button className={styles['button']} onClick={requestQrCode} disabled={loading}>
-                  <RefreshCw size={18} />
-                  {loading ? "Обновление..." : "Обновить QR"}
-                </button>
-              </>
-            )}
-
-            {authMode === "phone" && (
-              <>
-                <div className={styles['formGroup']}>
-                  <label>Номер телефона</label>
-                  <input
-                    type="text"
-                    className={styles['input']}
-                    placeholder="+79001234567"
-                    value={phone}
-                    onChange={e => setPhone(e.target.value)}
-                    disabled={loading}
-                  />
-                </div>
-                <button className={styles['button']} onClick={requestPhoneCode} disabled={loading || !phone}>
-                  <PhoneCall size={18} />
-                  {loading ? "Отправка кода..." : "Отправить код"}
-                </button>
-              </>
-            )}
-          </>
-        )}
-
-        {step === "code" && (
-          <>
-            {deliveryMessage && <div className={styles['infoBox']}>{deliveryMessage}</div>}
             <div className={styles['formGroup']}>
-              <label>Код из Telegram</label>
+              <label>Имя пользователя</label>
               <input
                 type="text"
                 className={styles['input']}
-                placeholder="12345"
-                value={code}
-                onChange={e => setCode(e.target.value)}
+                placeholder="Имя пользователя"
+                value={username}
+                onChange={e => setUsername(e.target.value)}
                 disabled={loading}
               />
             </div>
-            <button className={styles['button']} onClick={submitCode} disabled={loading || !code}>
-              <Lock size={18} />
-              {loading ? "Проверка..." : "Войти"}
-            </button>
-          </>
-        )}
 
-        {step === "password" && (
-          <>
             <div className={styles['formGroup']}>
-              <label>Пароль двухэтапной проверки</label>
+              <label>Пароль</label>
               <input
                 type="password"
                 className={styles['input']}
-                placeholder="Ваш пароль 2FA"
+                placeholder="Пароль"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 disabled={loading}
               />
             </div>
-            <button className={styles['button']} onClick={submitPassword} disabled={loading || !password}>
-              <Lock size={18} />
-              {loading ? "Проверка..." : "Разблокировать"}
+
+            {userAction === "register" && (
+              <div className={styles['formGroup']}>
+                <label>Подтвердите пароль</label>
+                <input
+                  type="password"
+                  className={styles['input']}
+                  placeholder="Повторите пароль"
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  disabled={loading}
+                />
+              </div>
+            )}
+
+            <button
+              className={styles['button']}
+              onClick={userAction === "login" ? handleUserLogin : handleUserRegister}
+              disabled={loading || !username || !password}
+              style={{ marginTop: '8px' }}
+            >
+              {loading ? "Загрузка..." : userAction === "login" ? "Войти" : "Зарегистрироваться"}
             </button>
           </>
         )}
 
-        {step === "success" && (
-          <div className={styles['successBox']}>
-            <CheckCircle size={48} color="#22c55e" style={{ margin: "0 auto" }} />
-            <h3 style={{ color: "var(--text-main)" }}>Авторизация завершена!</h3>
-            <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-              Сервер сохранил сессию локально. Также можно сохранить строку ниже как <strong style={{color:"var(--text-main)"}}>TELEGRAM_SESSION</strong> в `.env.local`.
-            </p>
-            <div className={styles['sessionStringBox']} onClick={(e) => {
-              const selection = window.getSelection();
-              const range = document.createRange();
-              range.selectNodeContents(e.currentTarget);
-              selection?.removeAllRanges();
-              selection?.addRange(range);
-            }}>
-              {finalSession}
-            </div>
-            <button className={styles['button']} onClick={() => router.replace('/')}>
-              Открыть приложение
-            </button>
-          </div>
+        {authType === "admin" && (
+          <>
+            {step !== "success" && (
+              <p className={styles['title']} style={{ marginBottom: '16px', fontSize: '0.9rem', color: 'var(--text-muted)' }}>
+                Подключите Telegram аккаунт для использования в качестве облачного диска.
+              </p>
+            )}
+
+            {step === "phone" && (
+              <>
+                <div className={styles['modeSwitch']}>
+                  <button
+                    type="button"
+                    className={`${styles['modeButton']} ${authMode === "qr" ? styles['activeMode'] : ""}`}
+                    onClick={() => setAuthMode("qr")}
+                  >
+                    <QrCode size={17} />
+                    QR
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles['modeButton']} ${authMode === "phone" ? styles['activeMode'] : ""}`}
+                    onClick={() => setAuthMode("phone")}
+                  >
+                    <PhoneCall size={17} />
+                    Телефон
+                  </button>
+                </div>
+
+                {authMode === "qr" && (
+                  <>
+                    <div className={styles['qrPanel']}>
+                      {qrImage ? (
+                        <img className={styles['qrImage']} src={qrImage} alt="Telegram login QR code" />
+                      ) : (
+                        <div className={styles['qrPlaceholder']}>{loading ? "Создание..." : "QR"}</div>
+                      )}
+                      {qrExpiresAt > 0 && (
+                        <div className={styles['qrMeta']}>
+                          Действует до {new Date(qrExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        </div>
+                      )}
+                    </div>
+                    <button className={styles['button']} onClick={requestQrCode} disabled={loading}>
+                      <RefreshCw size={18} />
+                      {loading ? "Обновление..." : "Обновить QR"}
+                    </button>
+                  </>
+                )}
+
+                {authMode === "phone" && (
+                  <>
+                    <div className={styles['formGroup']}>
+                      <label>Номер телефона</label>
+                      <input
+                        type="text"
+                        className={styles['input']}
+                        placeholder="+79001234567"
+                        value={phone}
+                        onChange={e => setPhone(e.target.value)}
+                        disabled={loading}
+                      />
+                    </div>
+                    <button className={styles['button']} onClick={requestPhoneCode} disabled={loading || !phone}>
+                      <PhoneCall size={18} />
+                      {loading ? "Отправка кода..." : "Отправить код"}
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+
+            {step === "code" && (
+              <>
+                {deliveryMessage && <div className={styles['infoBox']}>{deliveryMessage}</div>}
+                <div className={styles['formGroup']}>
+                  <label>Код из Telegram</label>
+                  <input
+                    type="text"
+                    className={styles['input']}
+                    placeholder="12345"
+                    value={code}
+                    onChange={e => setCode(e.target.value)}
+                    disabled={loading}
+                  />
+                </div>
+                <button className={styles['button']} onClick={submitCode} disabled={loading || !code}>
+                  <Lock size={18} />
+                  {loading ? "Проверка..." : "Войти"}
+                </button>
+              </>
+            )}
+
+            {step === "password" && (
+              <>
+                <div className={styles['formGroup']}>
+                  <label>Пароль двухэтапной проверки</label>
+                  <input
+                    type="password"
+                    className={styles['input']}
+                    placeholder="Ваш пароль 2FA"
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    disabled={loading}
+                  />
+                </div>
+                <button className={styles['button']} onClick={submitPassword} disabled={loading || !password}>
+                  <Lock size={18} />
+                  {loading ? "Проверка..." : "Разблокировать"}
+                </button>
+              </>
+            )}
+
+            {step === "success" && (
+              <div className={styles['successBox']}>
+                <CheckCircle size={48} color="#22c55e" style={{ margin: "0 auto" }} />
+                <h3 style={{ color: "var(--text-main)" }}>Авторизация завершена!</h3>
+                <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
+                  Сервер сохранил сессию локально. Также можно сохранить строку ниже как <strong style={{color:"var(--text-main)"}}>TELEGRAM_SESSION</strong> в `.env.local`.
+                </p>
+                <div className={styles['sessionStringBox']} onClick={(e) => {
+                  const selection = window.getSelection();
+                  const range = document.createRange();
+                  range.selectNodeContents(e.currentTarget);
+                  selection?.removeAllRanges();
+                  selection?.addRange(range);
+                }}>
+                  {finalSession}
+                </div>
+                <button className={styles['button']} onClick={() => router.replace('/')}>
+                  Открыть приложение
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
