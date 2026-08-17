@@ -103,8 +103,15 @@ export default function SetupPage() {
   };
 
   useEffect(() => {
+    // Rebinding the disk to another Telegram account is admin-only, but this
+    // page used to bounce anyone already signed in straight back to the drive.
+    // That left no way in: signed in you never reached the form, signed out the
+    // API refused you. `?relogin=1` keeps an admin on the page so they can
+    // re-authenticate deliberately.
+    const forceRelogin = new URLSearchParams(window.location.search).get('relogin') === '1';
+
     fetch('/api/auth').then(r => r.json()).then(data => {
-      if (data.authenticated) {
+      if (data.authenticated && !forceRelogin) {
         router.replace('/');
         return;
       }
