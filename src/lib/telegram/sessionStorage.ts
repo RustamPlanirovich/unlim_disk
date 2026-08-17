@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import { dataPath } from '@/lib/paths';
 
-const SESSION_FILE = path.join(process.cwd(), 'data', 'telegram-session.json');
+const SESSION_FILE = dataPath('telegram-session.json');
 
 interface StoredTelegramSession {
   session: string;
@@ -33,4 +34,14 @@ export function saveStoredTelegramSession(session: string): void {
 
 export function getTelegramSessionString(): string | undefined {
   return getStoredTelegramSession() || process.env['TELEGRAM_SESSION'];
+}
+
+export function deleteStoredTelegramSession(): void {
+  try {
+    if (fs.existsSync(SESSION_FILE)) {
+      fs.unlinkSync(SESSION_FILE);
+    }
+  } catch {
+    // ignore
+  }
 }

@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import { dataPath } from '@/lib/paths';
 
-const SETTINGS_PATH = path.join(process.cwd(), 'data', 'prompt-settings.json');
+const SETTINGS_PATH = dataPath('prompt-settings.json');
 
 export interface PromptSettings {
   recommendation: {

@@ -1,30 +1,22 @@
 import { loadEnvConfig } from '@next/env';
-import fs from 'fs';
-import path from 'path';
+import { getProjectRoot } from './paths';
 
 let loaded = false;
 
-function findEnvDir(): string {
-  let current = process.cwd();
-
-  for (let i = 0; i < 5; i++) {
-    if (fs.existsSync(path.join(current, '.env.local')) || fs.existsSync(path.join(current, '.env'))) {
-      return current;
-    }
-
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-
-  return process.cwd();
-}
-
+/**
+ * Loads .env files from the project root.
+ *
+ * The root is derived by string arithmetic rather than by walking the
+ * filesystem for a `.env.local` marker: Next's file tracer follows filesystem
+ * reads built from `process.cwd()` and, unable to evaluate the dynamic path,
+ * copies the entire matching directory into `.next/standalone` — which pulled
+ * the whole source tree into the build artifact.
+ */
 export function loadServerEnv(): void {
   if (loaded) return;
   loaded = true;
 
-  loadEnvConfig(findEnvDir(), process.env['NODE_ENV'] !== 'production', console, true);
+  loadEnvConfig(getProjectRoot(), process.env['NODE_ENV'] !== 'production', console, true);
 }
 
 loadServerEnv();

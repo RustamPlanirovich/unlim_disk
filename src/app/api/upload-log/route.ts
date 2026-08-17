@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
+import { dataPath } from '@/lib/paths';
 
-const LOG_FILE = path.join(process.cwd(), "data", "upload-errors.log");
+const LOG_FILE = dataPath("upload-errors.log");
 const MAX_LINES = 200;
 
 export async function GET(req: NextRequest) {

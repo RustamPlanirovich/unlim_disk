@@ -12,10 +12,11 @@ import {
   validatePath,
   ValidationError,
 } from "@/lib/core/validation";
+import { dataPath } from "@/lib/paths";
 
 const logger = createLogger('BulkUpload');
 
-const TEMP_DIR = path.join(process.cwd(), 'data', 'temp-uploads');
+const TEMP_DIR = dataPath('temp-uploads');
 
 export async function POST(req: Request) {
   try {

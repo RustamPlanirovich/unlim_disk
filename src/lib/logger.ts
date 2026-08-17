@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import { getDataDir } from '@/lib/paths';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const LOG_FILE = path.join(DATA_DIR, 'app.log');
 const MAX_LOG_SIZE = 10 * 1024 * 1024; // 10MB
 

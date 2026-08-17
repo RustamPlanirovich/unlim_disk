@@ -1,8 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
+import { getDataDir } from '@/lib/paths';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const DB_FILE = path.join(DATA_DIR, 'backup-events.db');
 
 let db: Database.Database | null = null;

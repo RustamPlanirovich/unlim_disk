@@ -1,25 +1,35 @@
 import fs from 'fs';
 import path from 'path';
 import { getTelegramClient } from '@/lib/telegram/client';
+import { telegramPriorityStorage } from '@/lib/telegram/queue';
 import { CustomFile } from 'telegram/client/uploads';
 import { Api } from 'telegram';
 import type { DiskIndex, DiskIndexItem, DiskIndexMeta } from './types';
 import {
   closeDb,
+  checkpointDiskDb,
   diskIndexToRows,
   getDb,
   getDiskDbPath,
   getDiskMeta,
   isDiskDbEmpty,
+  isGroupDbEmpty,
   replaceGroupItems,
   rowsToDiskIndex,
+  runMigrations,
   setDiskMeta,
+  insertRebuildChunk,
+  processRebuildChunks,
+  upsertItems,
 } from './db';
+import Database from 'better-sqlite3';
 import { purgeExpired } from './operations';
 import { syncBookSearchIndex } from '@/lib/books/indexer';
 import { createLogger } from '@/lib/logger';
+import { getRebuildStatus, setRebuildStatus, clearRebuildStatus, type RebuildStatus } from './rebuildStatus';
+import { getDataDir } from '@/lib/paths';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const INDEX_CAPTION = JSON.stringify({ type: 'disk-index-db' });
 const INDEX_FILENAME = 'disk.db';
 const logger = createLogger('disk-index-storage');
@@ -93,16 +103,18 @@ function rowsToIndex(groupId: string): DiskIndex {
   return rowsToDiskIndex(groupId, rows, meta?.indexMessageId ?? 0);
 }
 
-async function restoreDbFromTelegram(groupId: string): Promise<boolean> {
+async function restoreDbFromTelegram(groupId: string, dbMessage?: any): Promise<boolean> {
   const client = await getTelegramClient();
-  const messages = await client.getMessages(groupId, { limit: 1000 });
-  const dbMessage = (messages as any[]).find(msg => {
-    try {
-      return msg.message && JSON.parse(msg.message)?.type === 'disk-index-db';
-    } catch {
-      return false;
-    }
-  });
+  if (!dbMessage) {
+    const messages = await client.getMessages(groupId, { limit: 1000 });
+    dbMessage = (messages as any[]).find(msg => {
+      try {
+        return msg.message && JSON.parse(msg.message)?.type === 'disk-index-db';
+      } catch {
+        return false;
+      }
+    });
+  }
 
   if (!dbMessage?.media) return false;
 
@@ -110,7 +122,7 @@ async function restoreDbFromTelegram(groupId: string): Promise<boolean> {
   if (!downloaded) return false;
 
   const dbPath = getDiskDbPath();
-  const tmpPath = dbPath + '.restore-tmp';
+  const tmpPath = dbPath + `.restore-${sanitizeGroupId(groupId)}-tmp`;
 
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -119,54 +131,169 @@ async function restoreDbFromTelegram(groupId: string): Promise<boolean> {
   const buf = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
   fs.writeFileSync(tmpPath, buf);
 
-  // 2. Close the live connection so better-sqlite3 flushes WAL and releases
-  //    its lock on the file before we swap it.
-  closeDb();
+  // If the local database file does not exist or has no tables, we can just replace it entirely.
+  if (!fs.existsSync(dbPath) || isDiskDbEmpty()) {
+    closeDb();
+    fs.renameSync(tmpPath, dbPath);
 
-  // 3. Atomic rename: on POSIX this is a single syscall – there is no moment
-  //    where neither the old nor the new file exists on the same filesystem.
-  fs.renameSync(tmpPath, dbPath);
+    // Remove stale WAL/SHM
+    for (const suffix of ['-wal', '-shm']) {
+      try { fs.unlinkSync(dbPath + suffix); } catch {}
+    }
 
-  // Remove stale WAL/SHM that belonged to the previous DB file — if left in
-  // place SQLite will try to apply them to the restored DB and fail with
-  // "file is not a database".
-  for (const suffix of ['-wal', '-shm']) {
-    try { fs.unlinkSync(dbPath + suffix); } catch {}
+    getDb();
+    writeMeta(groupId, { indexMessageId: dbMessage.id });
+    return true;
   }
 
-  // 4. Re-open: runs initDb (CREATE TABLE IF NOT EXISTS) and runMigrations so
-  //    any schema gaps between the restored file and the current codebase are
-  //    filled automatically.
-  getDb();
+  // Otherwise, run migrations on the temp DB and merge only the target group's data.
+  try {
+    const tempConn = new Database(tmpPath);
+    try {
+      runMigrations(tempConn);
+    } finally {
+      tempConn.close();
+    }
+
+    const mainDb = getDb();
+    // Attach the temp database
+    mainDb.prepare(`ATTACH DATABASE ? AS temp_db`).run(tmpPath);
+
+    try {
+      mainDb.transaction(() => {
+        // Delete existing items for this group
+        mainDb.prepare('DELETE FROM items WHERE group_id = ?').run(groupId);
+        // Insert items from the attached DB
+        mainDb.prepare('INSERT INTO items SELECT * FROM temp_db.items WHERE group_id = ?').run(groupId);
+
+        // Copy favorites if favorites table exists
+        try {
+          mainDb.prepare('DELETE FROM favorites WHERE group_id = ?').run(groupId);
+          mainDb.prepare('INSERT OR IGNORE INTO favorites SELECT * FROM temp_db.favorites WHERE group_id = ?').run(groupId);
+        } catch (favErr) {
+          // If favorites table is missing in temp DB, ignore
+        }
+      })();
+    } finally {
+      mainDb.prepare(`DETACH DATABASE temp_db`).run();
+    }
+
+    writeMeta(groupId, { indexMessageId: dbMessage.id });
+  } catch (err) {
+    logger.error('Failed to merge restored database', { groupId, err });
+    return false;
+  } finally {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+  }
 
   return true;
 }
 
+const lastCheckedTelegram = new Map<string, number>();
+const TELEGRAM_CHECK_INTERVAL_MS = 60_000; // 1 minute cache
+
 async function ensureDb(groupId: string): Promise<void> {
   getDb();
-  if (!isDiskDbEmpty()) {
+
+  const now = Date.now();
+  const lastChecked = lastCheckedTelegram.get(groupId) ?? 0;
+  const hasLocalIndex = !isGroupDbEmpty(groupId);
+
+  // If we have a local index and we checked Telegram recently, skip checking.
+  if (hasLocalIndex && (now - lastChecked < TELEGRAM_CHECK_INTERVAL_MS)) {
     autoPurgeExpired(groupId);
     return;
   }
 
-  if (await restoreDbFromTelegram(groupId)) {
-    autoPurgeExpired(groupId);
-    return;
+  // Otherwise, we perform a check against Telegram to see if there is a newer index.
+  let dbMessage: any = null;
+  let clientFetched = false;
+
+  try {
+    const client = await getTelegramClient();
+
+    // Warm up the entity cache if the group ID is not in the client's cache.
+    // This avoids CHANNEL_INVALID errors on cold starts.
+    try {
+      await client.getEntity(groupId);
+    } catch {
+      logger.info(`Warming up entity cache for group ${groupId}...`);
+      await client.getDialogs({}).catch(() => {});
+    }
+
+    // Try fetching the latest 100 messages first (99% of the time, the index message is near the top).
+    let messages = await client.getMessages(groupId, { limit: 100 });
+    dbMessage = (messages as any[]).find(msg => {
+      try {
+        return msg.message && JSON.parse(msg.message)?.type === 'disk-index-db';
+      } catch {
+        return false;
+      }
+    });
+
+    // If not found in the first 100, look in the first 1000 messages.
+    if (!dbMessage) {
+      messages = await client.getMessages(groupId, { limit: 1000 });
+      dbMessage = (messages as any[]).find(msg => {
+        try {
+          return msg.message && JSON.parse(msg.message)?.type === 'disk-index-db';
+        } catch {
+          return false;
+        }
+      });
+    }
+    clientFetched = true;
+    lastCheckedTelegram.set(groupId, now);
+  } catch (err) {
+    logger.warn('Failed to fetch index messages from Telegram', {
+      groupId,
+      message: err instanceof Error ? err.message : String(err),
+    });
   }
 
-  const legacy = readMeta(groupId);
-  if (legacy) return;
+  // If we successfully checked Telegram
+  if (clientFetched) {
+    const localMeta = readMeta(groupId);
+    const localIndexMsgId = localMeta?.indexMessageId ?? 0;
 
-  await rebuildDiskIndex(groupId);
+    if (dbMessage) {
+      // If the Telegram index message ID differs from local, we download and restore/merge it.
+      if (dbMessage.id !== localIndexMsgId) {
+        logger.info('New index found on Telegram, restoring/merging', { groupId, localIndexMsgId, remoteIndexMsgId: dbMessage.id });
+        await restoreDbFromTelegram(groupId, dbMessage);
+      }
+    } else {
+      // No index message found on Telegram. If we don't have a local index either, we rebuild it.
+      if (!hasLocalIndex) {
+        const legacy = readMeta(groupId);
+        if (!legacy) {
+          logger.info('No index found on Telegram or locally. Rebuilding index...', { groupId });
+          await rebuildDiskIndex(groupId);
+        }
+      }
+    }
+  } else {
+    // If we failed to talk to Telegram (e.g. network error) but we have no local index,
+    // we have no choice but to throw or let it run. But let's only throw if we don't have a local index.
+    if (!hasLocalIndex) {
+      throw new Error(`Failed to initialize index for group ${groupId}: Telegram is unreachable and no local cache exists.`);
+    }
+  }
+
+  autoPurgeExpired(groupId);
 }
 
 function autoPurgeExpired(groupId: string): void {
   try {
     const ids = purgeExpired(groupId);
     if (ids.length === 0) return;
-    getTelegramClient().then(client =>
-      client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: ids }))
-    ).catch(() => {});
+    telegramPriorityStorage.run('low', () => {
+      getTelegramClient().then(client =>
+        client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: ids }))
+      ).catch(() => {});
+    });
   } catch {}
 }
 
@@ -186,6 +313,7 @@ export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
 
 async function backupDbToTelegram(groupId: string): Promise<void> {
   const client = await getTelegramClient();
+  checkpointDiskDb();
   const dbBuffer = fs.readFileSync(getDiskDbPath());
   const customFile = new CustomFile(INDEX_FILENAME, dbBuffer.length, '', dbBuffer);
   const fileHandle = await client.uploadFile({ file: customFile, workers: 1, maxBufferSize: dbBuffer.length + 1 });
@@ -224,76 +352,125 @@ export async function getOrCreateDiskIndex(groupId: string): Promise<DiskIndex> 
   return loadDiskIndex(groupId);
 }
 
-export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
+export async function rebuildDiskIndex(groupId: string, full = false): Promise<DiskIndex> {
+  return telegramPriorityStorage.run('low', async () => {
+    setRebuildStatus({ rebuilding: true, startedAt: Date.now(), groupId, full });
+    try {
+      return await _rebuildDiskIndex(groupId, full);
+    } finally {
+      clearRebuildStatus();
+    }
+  });
+}
+
+async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskIndex> {
   const client = await getTelegramClient();
-  const fetched: any[] = [];
-  for await (const msg of client.iterMessages(groupId, { waitTime: 1 })) {
-    fetched.push(msg);
+  
+  // Check if we can resume from a checkpoint
+  const status = getRebuildStatus();
+  const isResume = !full && status && status.groupId === groupId && typeof status.lastProcessedMessageId === 'number';
+  const startFromId = isResume ? status.lastProcessedMessageId : undefined;
+  const isChronological = isResume ? !!status.full : full;
+
+  if (!isResume) {
+    // Clear existing index records for this group in SQLite
+    const mainDb = getDb();
+    mainDb.prepare('DELETE FROM items WHERE group_id = ?').run(groupId);
+    mainDb.prepare('DELETE FROM rebuild_chunks WHERE group_id = ?').run(groupId);
+    invalidateDiskIndexCache(groupId);
   }
 
   const existingIndexIds: number[] = [];
-  for (const msg of fetched as any[]) {
-    try {
+  try {
+    const messages = await client.getMessages(groupId, { limit: 100 });
+    for (const msg of messages as any[]) {
       if (msg.message) {
-        const parsed = JSON.parse(msg.message);
-        if (parsed?.type === 'disk-index-db') existingIndexIds.push(msg.id);
+        try {
+          const parsed = JSON.parse(msg.message);
+          if (parsed?.type === 'disk-index-db') existingIndexIds.push(msg.id);
+        } catch {}
       }
-    } catch {}
-  }
+    }
+  } catch {}
 
   const knownIndexId = readMeta(groupId)?.indexMessageId ?? (existingIndexIds[0] ?? 0);
-  const index: DiskIndex = {
-    version: 1,
-    updatedAt: Date.now(),
-    indexMessageId: knownIndexId,
-    items: { '/': [] },
-  };
 
-  const groupedFiles: Record<string, any> = {};
+  let lastProcessedId = startFromId;
+  const batchSize = 500;
 
-  for (const msg of fetched as any[]) {
-    if (existingIndexIds.includes(msg.id)) continue;
+  if (isChronological) {
+    logger.info(
+      isResume
+        ? `Resuming chronological index rebuild from message ID ${startFromId}`
+        : 'Starting fresh chronological index rebuild (from the first message)',
+      { groupId }
+    );
 
-    let metadata: any = { type: 'file', filename: 'Unknown', path: '/' };
-    try {
-      if (msg.message) {
-        const parsed = JSON.parse(msg.message);
-        if (parsed && typeof parsed === 'object') metadata = { ...metadata, ...parsed };
-      }
-    } catch {
-      metadata.filename = msg.message || 'Unknown';
-    }
+    const iterator = client.iterMessages(groupId, {
+      reverse: true,
+      ...(startFromId !== undefined ? { offsetId: startFromId } : { offsetId: 0 }),
+    });
 
-    if (!msg.media && metadata.type === 'folder') {
-      const bucket = metadata.path || '/';
-      if (!index.items[bucket]) index.items[bucket] = [];
-      index.items[bucket].push({ id: msg.id, type: 'folder', name: metadata.name, path: bucket, date: msg.date });
-      continue;
-    }
+    let itemsToInsert: DiskIndexItem[] = [];
 
-    if (msg.media && (msg.media.document || msg.media.photo)) {
-      const doc = msg.media.document;
-      const photo = msg.media.photo;
-      if (!metadata.path) metadata.path = '/';
+    for await (const msg of iterator as any) {
+      lastProcessedId = msg.id;
 
-      if (metadata.filename === 'Unknown') {
-        if (doc) {
-          const attr = doc.attributes?.find((a: any) => a.className === 'DocumentAttributeFilename');
-          if (attr) metadata.filename = attr.fileName;
-        } else if (photo) {
-          metadata.filename = `Photo_${msg.id}.jpg`;
+      if (existingIndexIds.includes(msg.id)) continue;
+
+      let metadata: any = { type: 'file', filename: 'Unknown', path: '/' };
+      try {
+        if (msg.message) {
+          const parsed = JSON.parse(msg.message);
+          if (parsed && typeof parsed === 'object') metadata = { ...metadata, ...parsed };
         }
+      } catch {
+        metadata.filename = msg.message || 'Unknown';
       }
 
-      const size = parseInt(doc?.size || '0');
-      const mimeType = doc?.mimeType || (photo ? 'image/jpeg' : 'application/octet-stream');
+      if (!msg.media && metadata.type === 'folder') {
+        const bucket = metadata.path || '/';
+        itemsToInsert.push({ id: msg.id, type: 'folder', name: metadata.name, path: bucket, date: msg.date });
+      } else if (msg.media && (msg.media.document || msg.media.photo)) {
+        const doc = msg.media.document;
+        const photo = msg.media.photo;
+        if (!metadata.path) metadata.path = '/';
 
-      if (metadata.uploadId) {
-        if (!groupedFiles[metadata.uploadId]) {
-          groupedFiles[metadata.uploadId] = {
+        if (metadata.filename === 'Unknown') {
+          if (doc) {
+            const attr = doc.attributes?.find((a: any) => a.className === 'DocumentAttributeFilename');
+            if (attr) metadata.filename = attr.fileName;
+          } else if (photo) {
+            metadata.filename = `Photo_${msg.id}.jpg`;
+          }
+        }
+
+        const size = parseInt(doc?.size || '0');
+        const mimeType = doc?.mimeType || (photo ? 'image/jpeg' : 'application/octet-stream');
+
+        if (metadata.uploadId) {
+          insertRebuildChunk(groupId, {
+            uploadId: metadata.uploadId,
+            chunkIndex: metadata.chunkIndex ?? 0,
+            msgId: msg.id,
+            filename: metadata.originalFilename || metadata.filename,
+            path: metadata.path,
+            size: metadata.originalSize || size,
+            mimeType: metadata.mimeType || mimeType,
+            date: msg.date,
+            description: metadata.description,
+            author: metadata.author,
+            year: metadata.year,
+            coverUrl: metadata.coverUrl,
+            category: metadata.category,
+            tags: metadata.tags,
+            isBroken: Boolean(metadata.isBroken)
+          });
+        } else {
+          itemsToInsert.push({
             id: msg.id,
             type: 'file',
-            filename: metadata.originalFilename || metadata.filename,
+            filename: metadata.filename,
             path: metadata.path,
             description: metadata.description,
             author: metadata.author,
@@ -302,68 +479,178 @@ export async function rebuildDiskIndex(groupId: string): Promise<DiskIndex> {
             category: metadata.category,
             tags: metadata.tags,
             isBroken: Boolean(metadata.isBroken),
-            size: metadata.originalSize || size,
+            size,
             date: msg.date,
-            mimeType: metadata.mimeType || mimeType,
-            isChunked: true,
-            chunks: [],
-          };
+            mimeType
+          });
         }
-        groupedFiles[metadata.uploadId].chunks.push({ index: metadata.chunkIndex ?? 0, id: msg.id });
-      } else {
-        const bucket = metadata.path;
-        if (!index.items[bucket]) index.items[bucket] = [];
-        index.items[bucket].push({
-          id: msg.id,
-          type: 'file',
-          filename: metadata.filename,
-          path: bucket,
-          description: metadata.description,
-          author: metadata.author,
-          year: metadata.year,
-          coverUrl: metadata.coverUrl,
-          category: metadata.category,
-          tags: metadata.tags,
-          isBroken: Boolean(metadata.isBroken),
-          size,
-          date: msg.date,
-          mimeType,
+      }
+
+      if (itemsToInsert.length >= batchSize) {
+        upsertItems(groupId, itemsToInsert);
+        itemsToInsert = [];
+
+        // Save checkpoint
+        const statusObj: RebuildStatus = {
+          rebuilding: true,
+          startedAt: status?.startedAt ?? Date.now(),
+          groupId,
+          full: true,
+        };
+        if (typeof lastProcessedId === 'number') {
+          statusObj.lastProcessedMessageId = lastProcessedId;
+        }
+        setRebuildStatus(statusObj);
+
+        // Short pause to be gentle on Telegram
+        await new Promise(r => setTimeout(r, 100));
+      }
+    }
+
+    if (itemsToInsert.length > 0) {
+      upsertItems(groupId, itemsToInsert);
+    }
+
+  } else {
+    let hasMore = true;
+
+    logger.info(isResume ? `Resuming index rebuild from message ID ${startFromId}` : 'Starting fresh index rebuild', { groupId });
+
+    while (hasMore) {
+      let messages: any[] = [];
+      try {
+        messages = await client.getMessages(groupId, {
+          limit: batchSize,
+          ...(lastProcessedId !== undefined ? { maxId: lastProcessedId } : {})
         });
+      } catch (err) {
+        logger.warn('Error fetching messages during rebuild, saving checkpoint', { groupId, lastProcessedId, err });
+        throw err;
       }
+
+      if (messages.length === 0) {
+        hasMore = false;
+        break;
+      }
+
+      const itemsToInsert: DiskIndexItem[] = [];
+
+      for (const msg of messages) {
+        lastProcessedId = msg.id;
+
+        if (existingIndexIds.includes(msg.id)) continue;
+
+        let metadata: any = { type: 'file', filename: 'Unknown', path: '/' };
+        try {
+          if (msg.message) {
+            const parsed = JSON.parse(msg.message);
+            if (parsed && typeof parsed === 'object') metadata = { ...metadata, ...parsed };
+          }
+        } catch {
+          metadata.filename = msg.message || 'Unknown';
+        }
+
+        if (!msg.media && metadata.type === 'folder') {
+          const bucket = metadata.path || '/';
+          itemsToInsert.push({ id: msg.id, type: 'folder', name: metadata.name, path: bucket, date: msg.date });
+          continue;
+        }
+
+        if (msg.media && (msg.media.document || msg.media.photo)) {
+          const doc = msg.media.document;
+          const photo = msg.media.photo;
+          if (!metadata.path) metadata.path = '/';
+
+          if (metadata.filename === 'Unknown') {
+            if (doc) {
+              const attr = doc.attributes?.find((a: any) => a.className === 'DocumentAttributeFilename');
+              if (attr) metadata.filename = attr.fileName;
+            } else if (photo) {
+              metadata.filename = `Photo_${msg.id}.jpg`;
+            }
+          }
+
+          const size = parseInt(doc?.size || '0');
+          const mimeType = doc?.mimeType || (photo ? 'image/jpeg' : 'application/octet-stream');
+
+          if (metadata.uploadId) {
+            insertRebuildChunk(groupId, {
+              uploadId: metadata.uploadId,
+              chunkIndex: metadata.chunkIndex ?? 0,
+              msgId: msg.id,
+              filename: metadata.originalFilename || metadata.filename,
+              path: metadata.path,
+              size: metadata.originalSize || size,
+              mimeType: metadata.mimeType || mimeType,
+              date: msg.date,
+              description: metadata.description,
+              author: metadata.author,
+              year: metadata.year,
+              coverUrl: metadata.coverUrl,
+              category: metadata.category,
+              tags: metadata.tags,
+              isBroken: Boolean(metadata.isBroken)
+            });
+          } else {
+            itemsToInsert.push({
+              id: msg.id,
+              type: 'file',
+              filename: metadata.filename,
+              path: metadata.path,
+              description: metadata.description,
+              author: metadata.author,
+              year: metadata.year,
+              coverUrl: metadata.coverUrl,
+              category: metadata.category,
+              tags: metadata.tags,
+              isBroken: Boolean(metadata.isBroken),
+              size,
+              date: msg.date,
+              mimeType
+            });
+          }
+        }
+      }
+
+      if (itemsToInsert.length > 0) {
+        upsertItems(groupId, itemsToInsert);
+      }
+
+      // Save checkpoint
+      const statusObj: RebuildStatus = {
+        rebuilding: true,
+        startedAt: status?.startedAt ?? Date.now(),
+        groupId,
+      };
+      if (typeof lastProcessedId === 'number') {
+        statusObj.lastProcessedMessageId = lastProcessedId;
+      }
+      setRebuildStatus(statusObj);
+
+      // Short pause to be gentle on Telegram
+      await new Promise(r => setTimeout(r, 100));
     }
   }
 
-  for (const group of Object.values(groupedFiles) as any[]) {
-    group.chunks.sort((a: any, b: any) => a.index - b.index);
-    group.chunkIds = group.chunks.map((c: any) => c.id);
-    delete group.chunks;
-    const bucket = group.path;
-    if (!index.items[bucket]) index.items[bucket] = [];
-    index.items[bucket].push(group);
-  }
+  // Once all messages are indexed, group and merge chunked files from rebuild_chunks
+  logger.info('Processing chunked files from rebuild_chunks...', { groupId });
+  processRebuildChunks(groupId);
 
-  const allPaths = Object.keys(index.items).filter(p => p !== '/');
-  for (const filePath of allPaths) {
-    const parts = filePath.split('/').filter(Boolean);
-    for (let i = 0; i < parts.length; i++) {
-      const parentPath = i === 0 ? '/' : '/' + parts.slice(0, i).join('/');
-      const folderName = parts[i];
-      if (!folderName) continue;
-      if (!index.items[parentPath]) index.items[parentPath] = [];
-      const parentBucket = index.items[parentPath];
-      if (!parentBucket) continue;
-      const alreadyExists = parentBucket.some(item => item.type === 'folder' && item.name === folderName);
-      if (!alreadyExists) {
-        const virtualId = -Math.abs((parentPath + '/' + folderName).split('').reduce((h, c) => (Math.imul(31, h) + c.charCodeAt(0)) | 0, 0)) - 1;
-        parentBucket.push({ id: virtualId, type: 'folder', name: folderName, path: parentPath, date: 0 });
-      }
-    }
-  }
+  // Re-generate folder hierarchy records for missing folders
+  const index = rowsToIndex(groupId);
+  index.indexMessageId = knownIndexId;
 
-  replaceGroupItems(groupId, Object.values(index.items).flat());
+  // Save the full index (including virtual folders) to database
+  const rows = diskIndexToRows(groupId, index);
+  replaceGroupItems(groupId, rows);
+
+  // Sync to search index
   syncBookSearchIndexBestEffort(groupId);
   setCachedDiskIndex(groupId, index);
-  await backupDbToTelegram(groupId);
+
+  // Backup database to Telegram
+  await backupCurrentDiskDb(groupId);
+
   return index;
 }
 
@@ -376,4 +663,28 @@ function syncBookSearchIndexBestEffort(groupId: string): void {
       message: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+const backupTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function queueIndexBackup(groupId: string): void {
+  const existing = backupTimers.get(groupId);
+  if (existing) {
+    clearTimeout(existing);
+  }
+
+  const timer = setTimeout(() => {
+    backupTimers.delete(groupId);
+    logger.info('Starting debounced disk DB backup to Telegram...', { groupId });
+    telegramPriorityStorage.run('low', () => {
+      backupCurrentDiskDb(groupId).catch(err => {
+        logger.error('Debounced disk DB backup failed', {
+          groupId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      });
+    });
+  }, 10_000);
+
+  backupTimers.set(groupId, timer);
 }

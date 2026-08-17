@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import { getDataDir } from '@/lib/paths';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const LOG_FILE = path.join(DATA_DIR, 'upload-errors.log');
 
 export type UploadLogLevel = 'error' | 'warn' | 'info';

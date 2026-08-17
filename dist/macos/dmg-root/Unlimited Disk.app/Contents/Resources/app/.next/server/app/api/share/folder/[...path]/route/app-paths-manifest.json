@@ -1,3 +1,0 @@
-{
-  "/api/share/folder/[...path]/route": "app/api/share/folder/[...path]/route.js"
-}

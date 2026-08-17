@@ -7,6 +7,7 @@ import { Api } from "telegram";
 import { addCachedMessages, invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
 import { addItem } from "@/lib/diskIndex/operations";
+import { dataPath } from '@/lib/paths';
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { assertGroupCanAcceptUpload } from "@/lib/groups/limits";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
@@ -28,7 +29,7 @@ import {
 } from "@/lib/core/validation";
 import { streamToTempFile, MAX_UPLOAD_BYTES } from "@/lib/upload/streamToTempFile";
 
-const STATE_FILE = path.join(process.cwd(), "data", "backup-state.json");
+const STATE_FILE = dataPath("backup-state.json");
 const MAX_RETRIES = 4;
 const RETRY_DELAYS_MS = [3000, 10000, 30000, 60000];
 const UPLOAD_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;

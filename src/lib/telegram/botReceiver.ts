@@ -7,8 +7,9 @@ import { getActiveGroupId } from '@/lib/groups/storage';
 import { logUploadEvent } from '@/lib/upload/uploadLog';
 import { getBotToken, isBotReceiverEnabled } from '@/lib/settings/storage';
 import { WorkerLease } from '@/lib/state/lease';
+import { dataPath } from '@/lib/paths';
 const POLL_INTERVAL_MS = 3000;
-const STATE_FILE = path.join(process.cwd(), 'data', 'bot-receiver-state.json');
+const STATE_FILE = dataPath('bot-receiver-state.json');
 
 interface TelegramBotUpdate {
   update_id: number;

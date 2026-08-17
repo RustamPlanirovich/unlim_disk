@@ -6,8 +6,9 @@ import type { GroupsConfig } from '../groups/types';
 import type { ShareToken } from '../shareTokens/storage';
 import type { ChunkSession } from '../upload/chunkSessions';
 import type { QueueItem } from '../upload/uploadQueue';
+import { getDataDir } from '@/lib/paths';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const DB_FILE = path.join(DATA_DIR, 'app-state.db');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 const GROUPS_FILE = path.join(DATA_DIR, 'groups.json');
@@ -62,6 +63,13 @@ function initDb(database: Database.Database): void {
       role TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_users (
+      username TEXT PRIMARY KEY,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
+      allowed_paths TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS share_tokens (
@@ -148,11 +156,29 @@ function initDb(database: Database.Database): void {
       targets TEXT NOT NULL DEFAULT '[]',
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS telegram_sessions (
+      id TEXT PRIMARY KEY,
+      session_string TEXT NOT NULL,
+      phone_number TEXT,
+      username TEXT,
+      first_name TEXT,
+      last_name TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      flooded_until INTEGER DEFAULT 0,
+      paused_until INTEGER DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   addColumnIfMissing(database, 'share_tokens', 'target_type', "TEXT NOT NULL DEFAULT 'folder'");
   addColumnIfMissing(database, 'share_tokens', 'file_id', 'INTEGER');
   addColumnIfMissing(database, 'chunk_sessions', 'chunk_size', 'INTEGER');
+  addColumnIfMissing(database, 'app_users', 'can_share', 'INTEGER NOT NULL DEFAULT 1');
+  addColumnIfMissing(database, 'app_users', 'restrict_files', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(database, 'app_users', 'restrict_folders', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(database, 'share_tokens', 'created_by', "TEXT NOT NULL DEFAULT 'admin'");
 }
 
 function hasMigration(database: Database.Database, name: string): boolean {

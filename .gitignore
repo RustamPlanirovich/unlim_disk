@@ -19,6 +19,8 @@
 
 # production
 /build
+# packaged desktop bundles — 175 MB of build output, never commit
+/dist
 
 # misc
 .DS_Store
@@ -31,11 +33,19 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # local runtime databases
-data/book-search.db
-data/book-search.db-*
-data/backups/
+/*.db
+/*.db-shm
+/*.db-wal
+data/*.db
 data/*.db-shm
 data/*.db-wal
+data/*.db-*
+data/backups/
+
+# local runtime logs and state
+data/*.log
+data/*.json
+data/*.txt
 
 # env files (can opt-in for committing if needed)
 .env*

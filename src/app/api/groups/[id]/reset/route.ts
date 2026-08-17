@@ -6,8 +6,9 @@ import { getDb } from '@/lib/diskIndex/db';
 import { invalidateDiskIndexCache } from '@/lib/diskIndex/storage';
 import { loadGroups } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
+import { getDataDir } from '@/lib/paths';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 
 function sanitizeGroupId(groupId: string): string {
   return groupId.replace(/[^a-zA-Z0-9_-]/g, '_');

@@ -2,8 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
 import type { DiskIndex, DiskIndexFileItem, DiskIndexFolderItem, DiskIndexItem } from './types';
+import { getDataDir } from '@/lib/paths';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = getDataDir();
 const DB_FILE = path.join(DATA_DIR, 'disk.db');
 
 let db: Database.Database | null = null;
@@ -100,13 +101,62 @@ const MIGRATIONS: Array<{ description: string; up: string | ((database: Database
       database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_broken ON items(group_id, is_broken)');
     },
   },
+  {
+    description: 'make favorites per-user',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS favorites_temp (
+          group_id TEXT NOT NULL,
+          item_id  INTEGER NOT NULL,
+          username TEXT NOT NULL,
+          added_at INTEGER NOT NULL,
+          PRIMARY KEY (group_id, item_id, username)
+        );
+      `);
+
+      const tableExists = database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='favorites'").get();
+      if (tableExists) {
+        database.exec(`
+          INSERT OR IGNORE INTO favorites_temp (group_id, item_id, username, added_at)
+          SELECT group_id, item_id, 'admin', added_at FROM favorites;
+        `);
+        database.exec("DROP TABLE favorites;");
+      }
+      
+      database.exec("ALTER TABLE favorites_temp RENAME TO favorites;");
+    },
+  },
+  {
+    description: 'add rebuild_chunks table',
+    up: `
+      CREATE TABLE IF NOT EXISTS rebuild_chunks (
+        group_id TEXT NOT NULL,
+        upload_id TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        msg_id INTEGER NOT NULL,
+        filename TEXT NOT NULL,
+        path TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        mime_type TEXT NOT NULL,
+        date INTEGER NOT NULL,
+        description TEXT,
+        author TEXT,
+        year TEXT,
+        cover_url TEXT,
+        category TEXT,
+        tags TEXT,
+        is_broken INTEGER NOT NULL,
+        PRIMARY KEY (group_id, upload_id, chunk_index)
+      );
+    `,
+  },
 ];
 
 function initDb(_database: Database.Database): void {
   // Nothing to do here — all schema work is handled by runMigrations.
 }
 
-function runMigrations(database: Database.Database): void {
+export function runMigrations(database: Database.Database): void {
   const currentVersion = (database.pragma('user_version', { simple: true }) as number) ?? 0;
   const pending = MIGRATIONS.slice(currentVersion);
 
@@ -156,6 +206,10 @@ export function getDb(): Database.Database {
   return getDatabase();
 }
 
+export function checkpointDiskDb(): void {
+  getDatabase().pragma('wal_checkpoint(TRUNCATE)');
+}
+
 export function getDiskDbPath(): string {
   return DB_FILE;
 }
@@ -163,6 +217,12 @@ export function getDiskDbPath(): string {
 export function isDiskDbEmpty(): boolean {
   const database = getDatabase();
   const row = database.prepare('SELECT COUNT(*) AS count FROM items').get() as { count: number };
+  return row.count === 0;
+}
+
+export function isGroupDbEmpty(groupId: string): boolean {
+  const database = getDatabase();
+  const row = database.prepare('SELECT COUNT(*) AS count FROM items WHERE group_id = ? AND deleted_at IS NULL').get(groupId) as { count: number };
   return row.count === 0;
 }
 
@@ -367,30 +427,30 @@ export function setDiskMeta(groupId: string, indexMessageId: number): void {
   `).run(groupId, indexMessageId, Date.now());
 }
 
-export function addFavorite(groupId: string, itemId: number): void {
+export function addFavorite(groupId: string, itemId: number, username = 'admin'): void {
   const database = getDatabase();
-  database.prepare(`INSERT OR IGNORE INTO favorites (group_id, item_id, added_at) VALUES (?, ?, ?)`).run(groupId, itemId, Date.now());
+  database.prepare(`INSERT OR IGNORE INTO favorites (group_id, item_id, username, added_at) VALUES (?, ?, ?, ?)`).run(groupId, itemId, username, Date.now());
 }
 
-export function removeFavorite(groupId: string, itemId: number): void {
+export function removeFavorite(groupId: string, itemId: number, username = 'admin'): void {
   const database = getDatabase();
-  database.prepare(`DELETE FROM favorites WHERE group_id = ? AND item_id = ?`).run(groupId, itemId);
+  database.prepare(`DELETE FROM favorites WHERE group_id = ? AND item_id = ? AND username = ?`).run(groupId, itemId, username);
 }
 
-export function getFavoriteIds(groupId: string): number[] {
+export function getFavoriteIds(groupId: string, username = 'admin'): number[] {
   const database = getDatabase();
-  const rows = database.prepare(`SELECT item_id FROM favorites WHERE group_id = ? ORDER BY added_at DESC`).all(groupId) as Array<{ item_id: number }>;
+  const rows = database.prepare(`SELECT item_id FROM favorites WHERE group_id = ? AND username = ? ORDER BY added_at DESC`).all(groupId, username) as Array<{ item_id: number }>;
   return rows.map(r => r.item_id);
 }
 
-export function getFavoriteItems(groupId: string): Array<any> {
+export function getFavoriteItems(groupId: string, username = 'admin'): Array<any> {
   const database = getDatabase();
   return database.prepare(`
     SELECT i.* FROM items i
     INNER JOIN favorites f ON f.group_id = i.group_id AND f.item_id = i.id
-    WHERE i.group_id = ? AND i.deleted_at IS NULL
+    WHERE i.group_id = ? AND i.deleted_at IS NULL AND f.username = ?
     ORDER BY f.added_at DESC
-  `).all(groupId);
+  `).all(groupId, username);
 }
 
 export function getDiskMeta(groupId: string): { indexMessageId: number } | null {
@@ -409,60 +469,58 @@ export function countLiveFiles(groupId: string): number {
   return row.count;
 }
 
-const COMPLETE_BACKUP_MATCH_SQL = `
-  t.type = 'file'
-  AND t.deleted_at IS NULL
-  AND (
-    (t.source_group_id = @sourceGroupId AND t.source_message_id = s.id)
-    OR (
-      t.path = s.path
-      AND t.name = s.name
-      AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
-      AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
-    )
-  )
-  AND COALESCE(t.name, '') = COALESCE(s.name, '')
-  AND COALESCE(t.path, '') = COALESCE(s.path, '')
-  AND COALESCE(t.description, '') = COALESCE(s.description, '')
-  AND COALESCE(t.author, '') = COALESCE(s.author, '')
-  AND COALESCE(t.year, '') = COALESCE(s.year, '')
-  AND COALESCE(t.cover_url, '') = COALESCE(s.cover_url, '')
-  AND COALESCE(t.category, '') = COALESCE(s.category, '')
-  AND COALESCE(t.tags, '[]') = COALESCE(s.tags, '[]')
-  AND COALESCE(t.is_broken, 0) = COALESCE(s.is_broken, 0)
-`;
-
 export function getBackupCandidateItems(sourceGroupId: string, targetGroupIds: string[]): DiskIndexFileItem[] {
   if (targetGroupIds.length === 0) return [];
 
   const database = getDatabase();
-  const byId = new Map<number, DiskIndexFileItem>();
-  const query = database.prepare(`
-    SELECT s.*
+
+  const allSource = database.prepare(`
+    SELECT * FROM items
+    WHERE group_id = ? AND type = 'file' AND deleted_at IS NULL
+  `).all(sourceGroupId) as any[];
+
+  const sourceMap = new Map<number, DiskIndexFileItem>();
+  for (const row of allSource) {
+    const item = deserializeRow(row);
+    if (item.type === 'file') sourceMap.set(item.id, item);
+  }
+
+  if (sourceMap.size === 0) return [];
+
+  const fullyBackedUp = new Set<number>();
+  const matchStmt = database.prepare(`
+    SELECT DISTINCT s.id
     FROM items s
-    WHERE s.group_id = @sourceGroupId
-      AND s.type = 'file'
-      AND s.deleted_at IS NULL
-      AND NOT EXISTS (
-        SELECT 1
-        FROM items t
-        WHERE t.group_id = @targetGroupId
-          AND ${COMPLETE_BACKUP_MATCH_SQL}
+    JOIN items t ON t.group_id = ?
+      AND t.type = 'file'
+      AND t.deleted_at IS NULL
+      AND (
+        (t.source_group_id = ? AND t.source_message_id = s.id)
+        OR (t.path = s.path AND t.name = s.name AND COALESCE(t.size,0) = COALESCE(s.size,0) AND COALESCE(t.mime_type,'') = COALESCE(s.mime_type,''))
       )
-    ORDER BY s.path, s.date, s.id
+      AND COALESCE(t.name,'') = COALESCE(s.name,'')
+      AND COALESCE(t.path,'') = COALESCE(s.path,'')
+      AND COALESCE(t.description,'') = COALESCE(s.description,'')
+      AND COALESCE(t.author,'') = COALESCE(s.author,'')
+      AND COALESCE(t.year,'') = COALESCE(s.year,'')
+      AND COALESCE(t.cover_url,'') = COALESCE(s.cover_url,'')
+      AND COALESCE(t.category,'') = COALESCE(s.category,'')
+      AND COALESCE(t.tags,'[]') = COALESCE(s.tags,'[]')
+      AND COALESCE(t.is_broken,0) = COALESCE(s.is_broken,0)
+    WHERE s.group_id = ? AND s.type = 'file' AND s.deleted_at IS NULL
   `);
 
   for (const targetGroupId of targetGroupIds) {
-    const rows = query.all({ sourceGroupId, targetGroupId }) as any[];
+    const rows = matchStmt.all(targetGroupId, sourceGroupId, sourceGroupId) as { id: number }[];
     for (const row of rows) {
-      const item = deserializeRow(row);
-      if (item.type === 'file') byId.set(item.id, item);
+      fullyBackedUp.add(row.id);
     }
   }
 
-  return [...byId.values()].sort((a, b) =>
-    a.path.localeCompare(b.path) || a.date - b.date || a.id - b.id
-  );
+  return [...sourceMap.entries()]
+    .filter(([id]) => !fullyBackedUp.has(id))
+    .map(([, item]) => item)
+    .sort((a, b) => a.path.localeCompare(b.path) || a.date - b.date || a.id - b.id);
 }
 
 export function findBackupTargetItem(
@@ -723,6 +781,119 @@ export function getItemById(groupId: string, id: number): DiskIndexItem | null {
     'SELECT * FROM items WHERE group_id = ? AND id = ? AND deleted_at IS NULL'
   ).get(groupId, id) as any;
   return row ? deserializeRow(row) : null;
+}
+
+export function getFileByAnyId(groupId: string, id: number): DiskIndexItem | null {
+  const database = getDatabase();
+  const row = database.prepare(`
+    SELECT * FROM items
+    WHERE group_id = ? AND deleted_at IS NULL AND (
+      id = ?
+      OR EXISTS (
+        SELECT 1 FROM json_each(COALESCE(chunk_ids, '[]'))
+        WHERE CAST(json_each.value AS INTEGER) = ?
+      )
+    )
+    LIMIT 1
+  `).get(groupId, id, id) as any;
+  return row ? deserializeRow(row) : null;
+}
+
+export function insertRebuildChunk(groupId: string, chunk: {
+  uploadId: string;
+  chunkIndex: number;
+  msgId: number;
+  filename: string;
+  path: string;
+  size: number;
+  mimeType: string;
+  date: number;
+  description?: string;
+  author?: string;
+  year?: string;
+  coverUrl?: string;
+  category?: string;
+  tags?: string[];
+  isBroken?: boolean;
+}): void {
+  const database = getDatabase();
+  database.prepare(`
+    INSERT OR REPLACE INTO rebuild_chunks (
+      group_id, upload_id, chunk_index, msg_id, filename, path, size, mime_type, date,
+      description, author, year, cover_url, category, tags, is_broken
+    ) VALUES (
+      ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?
+    )
+  `).run(
+    groupId,
+    chunk.uploadId,
+    chunk.chunkIndex,
+    chunk.msgId,
+    chunk.filename,
+    chunk.path,
+    chunk.size,
+    chunk.mimeType,
+    chunk.date,
+    chunk.description ?? null,
+    chunk.author ?? null,
+    chunk.year ?? null,
+    chunk.coverUrl ?? null,
+    chunk.category ?? null,
+    chunk.tags ? JSON.stringify(chunk.tags) : null,
+    chunk.isBroken ? 1 : 0
+  );
+}
+
+export function processRebuildChunks(groupId: string): void {
+  const database = getDatabase();
+  
+  // Get all unique upload_ids for this group
+  const uploadIds = database.prepare('SELECT DISTINCT upload_id FROM rebuild_chunks WHERE group_id = ?').all(groupId) as Array<{ upload_id: string }>;
+  
+  const selectChunks = database.prepare('SELECT * FROM rebuild_chunks WHERE group_id = ? AND upload_id = ? ORDER BY chunk_index ASC');
+  const insertItem = database.prepare(`
+    INSERT OR REPLACE INTO items (
+      id, group_id, type, name, path, size, mime_type, date,
+      description, author, year, cover_url, category, is_chunked, chunk_ids,
+      source_group_id, source_message_id, tags, is_broken
+    ) VALUES (
+      ?, ?, 'file', ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, 1, ?,
+      NULL, NULL, ?, ?
+    )
+  `);
+
+  database.transaction(() => {
+    for (const { upload_id } of uploadIds) {
+      const chunks = selectChunks.all(groupId, upload_id) as any[];
+      if (chunks.length === 0) continue;
+      
+      const firstChunk = chunks[0];
+      const chunkIds = chunks.map(c => c.msg_id);
+      
+      insertItem.run(
+        firstChunk.msg_id,
+        groupId,
+        firstChunk.filename,
+        firstChunk.path,
+        firstChunk.size,
+        firstChunk.mime_type,
+        firstChunk.date,
+        firstChunk.description,
+        firstChunk.author,
+        firstChunk.year,
+        firstChunk.cover_url,
+        firstChunk.category,
+        JSON.stringify(chunkIds),
+        firstChunk.tags,
+        firstChunk.is_broken
+      );
+    }
+    
+    // Clear rebuild_chunks
+    database.prepare('DELETE FROM rebuild_chunks WHERE group_id = ?').run(groupId);
+  })();
 }
 
 ensureSourceIdentityColumns(getDatabase());
