@@ -1,8 +1,7 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { createShareToken } from "@/lib/shareTokens/storage";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { validatePath, ValidationError } from "@/lib/core/validation";
-import { cookies } from "next/headers";
 
 const TTL_OPTIONS: Record<string, number> = {
   "1h":  1 * 60 * 60 * 1000,
@@ -13,7 +12,7 @@ const TTL_OPTIONS: Record<string, number> = {
 };
 const DEFAULT_TTL_MS = 1 * 24 * 60 * 60 * 1000;
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
     const { folderPath, groupId: bodyGroupId, ttl } = await req.json();
 
@@ -21,8 +20,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing folderPath" }, { status: 400 });
     }
 
-    const cookieStore = await cookies();
-    const session = cookieStore.get('ud_session')?.value;
+    const session = req.cookies.get('ud_session')?.value;
     const { getSessionData, hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
     const sessionData = await getSessionData(session);
     const hasLocal = hasLocalConfiguredTelegramSession(req.url);

@@ -1,10 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { loadDiskIndex } from "@/lib/diskIndex/storage";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { validatePath, validateSearchQuery, ValidationError } from "@/lib/core/validation";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { matchesDiskIndexSearch } from "@/lib/search/search";
-import { cookies } from "next/headers";
 
 function computeFolderStats(items: DiskIndexItem[]) {
   const folderStats = new Map<string, { fileCount: number; folderSize: number }>();
@@ -38,14 +37,16 @@ function computeFolderStats(items: DiskIndexItem[]) {
   return folderStats;
 }
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const targetPath = validatePath(searchParams.get('path') || '/');
     const searchQuery = validateSearchQuery(searchParams.get('search') || '');
 
-    const cookieStore = await cookies();
-    const session = cookieStore.get('ud_session')?.value;
+    // Read the cookie off the request rather than via next/headers: the
+    // standalone build loses the request AsyncLocalStorage scope inside route
+    // handlers, so `cookies()` throws "called outside a request scope".
+    const session = req.cookies.get('ud_session')?.value;
     const { getSessionData } = await import("@/lib/auth/session");
     const sessionData = await getSessionData(session);
 

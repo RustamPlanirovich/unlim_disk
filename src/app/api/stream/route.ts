@@ -10,7 +10,6 @@ import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { validateShareToken } from "@/lib/shareTokens/storage";
 import type { ShareToken } from "@/lib/shareTokens/storage";
 import { findLatestCompletedSessionChunkIds } from "@/lib/upload/chunkSessions";
-import { cookies } from "next/headers";
 
 export const dynamic = 'force-dynamic';
 
@@ -187,9 +186,7 @@ function buildMessageSegments(messages: any[]): MessageSegment[] {
 }
 
 async function authorizeStreamAccess(req: NextRequest, groupId: string, targetIds: number[]): Promise<boolean> {
-  const requestSession = req.cookies.get('ud_session')?.value;
-  const cookieStore = await cookies();
-  const session = requestSession || cookieStore.get('ud_session')?.value;
+  const session = req.cookies.get('ud_session')?.value;
 
   if (hasLocalConfiguredTelegramSession(req.url) || (await verifyAppSessionCookie(session))) {
     return true;
@@ -266,9 +263,7 @@ export async function GET(req: NextRequest) {
     }
 
     // Now verify path access if the user is a restricted user
-    const requestSession = req.cookies.get('ud_session')?.value;
-    const cookieStore = await cookies();
-    const session = requestSession || cookieStore.get('ud_session')?.value;
+    const session = req.cookies.get('ud_session')?.value;
     const { getSessionData, hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
     const sessionData = await getSessionData(session);
     const hasLocal = hasLocalConfiguredTelegramSession(req.url);
