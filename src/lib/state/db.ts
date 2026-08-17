@@ -178,6 +178,9 @@ function initDb(database: Database.Database): void {
   addColumnIfMissing(database, 'app_users', 'can_share', 'INTEGER NOT NULL DEFAULT 1');
   addColumnIfMissing(database, 'app_users', 'restrict_files', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(database, 'app_users', 'restrict_folders', 'INTEGER NOT NULL DEFAULT 0');
+  // Blank means "not configured" and resolves to DEFAULT_USER_SECTIONS, so
+  // existing rows do not need backfilling.
+  addColumnIfMissing(database, 'app_users', 'allowed_sections', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(database, 'share_tokens', 'created_by', "TEXT NOT NULL DEFAULT 'admin'");
 }
 

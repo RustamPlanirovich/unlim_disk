@@ -1,5 +1,6 @@
 import { getSessionData, hasLocalConfiguredTelegramSession } from './session';
 import { getUserByUsername, isPathAllowed } from './userDb';
+import { isSectionAllowed, type SectionId } from './sections';
 import { getFileByAnyId, getItemById } from '../diskIndex/db';
 import type { DiskIndexItem } from '../diskIndex/types';
 
@@ -18,6 +19,8 @@ export interface AccessProfile {
   canShare: boolean;
   restrictFiles: boolean;
   restrictFolders: boolean;
+  /** Raw `allowed_sections` column; interpret through auth/sections. */
+  allowedSections: string;
 }
 
 const ADMIN_PROFILE: AccessProfile = {
@@ -27,6 +30,7 @@ const ADMIN_PROFILE: AccessProfile = {
   canShare: true,
   restrictFiles: false,
   restrictFolders: false,
+  allowedSections: '',
 };
 
 type RequestLike = { url: string; cookies: { get(name: string): { value: string } | undefined } };
@@ -57,6 +61,7 @@ export async function getAccessProfile(req: RequestLike): Promise<AccessProfile 
       canShare: false,
       restrictFiles: true,
       restrictFolders: true,
+      allowedSections: '-',
     };
   }
 
@@ -67,7 +72,17 @@ export async function getAccessProfile(req: RequestLike): Promise<AccessProfile 
     canShare: user.can_share === 1,
     restrictFiles: user.restrict_files === 1,
     restrictFolders: user.restrict_folders === 1,
+    allowedSections: user.allowed_sections,
   };
+}
+
+/**
+ * Section gate for the endpoints that back a tab. Admins are never restricted.
+ * Pass several ids when one endpoint feeds more than one tab.
+ */
+export function canUseSection(profile: AccessProfile, ...sections: SectionId[]): boolean {
+  if (profile.role === 'admin') return true;
+  return sections.some(section => isSectionAllowed(section, profile.allowedSections));
 }
 
 /** Absolute path of an index item, including its own name. */
