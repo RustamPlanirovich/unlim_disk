@@ -2,10 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { addFavorite, removeFavorite, getFavoriteIds, getFavoriteItems } from "@/lib/diskIndex/db";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { getSessionData } from "@/lib/auth/session";
+import { canUseSection, getAccessProfile } from "@/lib/auth/access";
 
 export async function GET(req: NextRequest) {
   const groupId = req.nextUrl.searchParams.get("groupId") || getActiveGroupId();
   if (!groupId) return NextResponse.json({ items: [], ids: [] });
+
+  const profile = await getAccessProfile(req);
+  if (profile && !canUseSection(profile, 'favorites')) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
 
   const cookie = req.cookies.get('ud_session')?.value;
   const sessionData = await getSessionData(cookie);

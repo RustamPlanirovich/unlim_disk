@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
+import { canAccessItem, canUseSection, getAccessProfile } from '@/lib/auth/access';
 import { invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex, queueIndexBackup } from '@/lib/diskIndex/storage';
 import { updateFileMetadata } from '@/lib/diskIndex/db';
 import { getActiveGroupId } from '@/lib/groups/storage';
@@ -13,16 +14,40 @@ function backupDiskDbInBackground(groupId: string): void {
   queueIndexBackup(groupId);
 }
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     if (searchParams.get('action') === 'status') {
       const status = getRebuildStatus();
       return NextResponse.json(status || { rebuilding: false });
     }
+
+    const profile = await getAccessProfile(req);
+    if (!profile) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+    // Feeds both the library and the drive, so either section unlocks it.
+    if (!canUseSection(profile, 'books', 'drive')) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     const groupId = getActiveGroupId();
     const index = await loadDiskIndex(groupId);
-    return NextResponse.json(index);
+
+    // The whole index used to go out verbatim. That was invisible while the
+    // library was admin-only, but a plain user reaches this now, so their path
+    // ACL has to be applied here too — not just in /api/files.
+    if (profile.role === 'admin') {
+      return NextResponse.json(index);
+    }
+
+    const items: typeof index.items = {};
+    for (const [path, bucket] of Object.entries(index.items)) {
+      const visible = bucket.filter(item => canAccessItem(profile, item));
+      if (visible.length > 0) items[path] = visible;
+    }
+
+    return NextResponse.json({ ...index, items });
   } catch (error) {
     return handleApiError(error, 'disk-index GET');
   }

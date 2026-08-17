@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionData } from '@/lib/auth/session';
 import { hasLocalConfiguredTelegramSession } from '@/lib/auth/session';
 import { getAllUsers, updateUser, deleteUser } from '@/lib/auth/userDb';
+import { serializeSections } from '@/lib/auth/sections';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { action, username, role, allowedPaths, canShare, restrictFiles, restrictFolders } = body;
+    const { action, username, role, allowedPaths, canShare, restrictFiles, restrictFolders, allowedSections } = body;
 
     if (!username) {
       return NextResponse.json({ error: 'Username required' }, { status: 400 });
@@ -50,7 +51,10 @@ export async function POST(req: NextRequest) {
         allowedPaths || '',
         canShare === undefined ? 1 : (canShare ? 1 : 0),
         restrictFiles === undefined ? 0 : (restrictFiles ? 1 : 0),
-        restrictFolders === undefined ? 0 : (restrictFolders ? 1 : 0)
+        restrictFolders === undefined ? 0 : (restrictFolders ? 1 : 0),
+        // Omitted entirely → keep the "not configured" blank so the user
+        // follows the defaults; an array → store exactly what was ticked.
+        Array.isArray(allowedSections) ? serializeSections(allowedSections) : ''
       );
       return NextResponse.json({ ok: true });
     }

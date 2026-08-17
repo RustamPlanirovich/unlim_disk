@@ -2,14 +2,19 @@ import { NextRequest, NextResponse } from 'next/server';
 import { hasLocalConfiguredTelegramSession, getSessionData } from '@/lib/auth/session';
 import { WEBDAV_SECRET, WEBDAV_SECRET_HEADER } from '@/lib/webdav/config';
 
-const PROTECTED_PATHS = ['/', '/books', '/backup', '/settings', '/trash'];
+const PROTECTED_PATHS = ['/', '/books', '/backup', '/settings', '/trash', '/favorites'];
 const AUTH_EXEMPT_PATHS = ['/setup'];
 const AUTH_EXEMPT_API_PATHS = ['/api/auth'];
 // /api/health is public so uptime monitoring can reach it; it returns only a
 // status summary to anonymous callers and full diagnostics to admins.
 const PUBLIC_API_PREFIXES = ['/api/share/folder/', '/api/share/file/', '/api/share/text/', '/api/stream', '/api/health'];
 
-const ADMIN_ONLY_PATHS = ['/books', '/backup', '/settings', '/trash'];
+// `/books` is deliberately absent: the library is grantable to plain users via
+// `allowed_sections`. Middleware runs on the Edge runtime and cannot open the
+// SQLite state db, so it cannot resolve those sections itself — the per-section
+// gate lives in the API routes backing each tab, plus the client-side nav.
+// `/books/analytics` stays admin-only and still matches by prefix.
+const ADMIN_ONLY_PATHS = ['/books/analytics', '/backup', '/settings', '/trash'];
 const ADMIN_ONLY_API_PREFIXES = [
   '/api/admin',
   '/api/backup',

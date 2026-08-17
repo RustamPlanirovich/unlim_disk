@@ -9,6 +9,7 @@ import { handleApiError } from "@/lib/api-error";
 import { resetTelegramClient } from "@/lib/telegram/client";
 import { getTelegramSessionString, saveStoredTelegramSession } from "@/lib/telegram/sessionStorage";
 import { checkLoginAttempt, clearLoginAttempts, getClientKey, recordFailedLogin } from "@/lib/auth/loginThrottle";
+import { parseSections, USER_SECTIONS } from "@/lib/auth/sections";
 import { createLogger } from "@/lib/logger";
 
 const logger = createLogger('auth');
@@ -250,7 +251,8 @@ export async function GET(req: NextRequest) {
       canShare: true,
       restrictFiles: false,
       restrictFolders: false,
-      allowedPaths: '/'
+      allowedPaths: '/',
+      allowedSections: USER_SECTIONS.map(s => s.id)
     });
   }
 
@@ -264,7 +266,8 @@ export async function GET(req: NextRequest) {
         canShare: true,
         restrictFiles: false,
         restrictFolders: false,
-        allowedPaths: '/'
+        allowedPaths: '/',
+        allowedSections: USER_SECTIONS.map(s => s.id)
       });
     }
 
@@ -277,7 +280,10 @@ export async function GET(req: NextRequest) {
       canShare: user ? user.can_share === 1 : true,
       restrictFiles: user ? user.restrict_files === 1 : false,
       restrictFolders: user ? user.restrict_folders === 1 : false,
-      allowedPaths: user ? user.allowed_paths : ''
+      allowedPaths: user ? user.allowed_paths : '',
+      // Resolved server-side so the client never has to know that a blank
+      // column means "defaults", or which sections exist at all.
+      allowedSections: user ? parseSections(user.allowed_sections) : []
     });
   }
 

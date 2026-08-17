@@ -60,6 +60,12 @@ export async function GET(req: NextRequest) {
       const { getUserByUsername } = await import("@/lib/auth/userDb");
       const user = getUserByUsername(sessionData.username);
       if (user) {
+        // This endpoint backs the drive tab; without that section the user has
+        // no business listing folders here, whatever their path ACL says.
+        const { isSectionAllowed } = await import("@/lib/auth/sections");
+        if (!isSectionAllowed('drive', user.allowed_sections)) {
+          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        }
         allowedPathsStr = user.allowed_paths;
         restrictFiles = user.restrict_files === 1;
         restrictFolders = user.restrict_folders === 1;
