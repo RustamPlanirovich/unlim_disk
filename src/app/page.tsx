@@ -1140,7 +1140,10 @@ export default function Dashboard() {
               Идёт резервное копирование — загрузка файлов недоступна до его завершения
             </div>
           )}
-          {!backupRunning && (backupWarning || backupForced) && (
+          {/* Backups are an admin job — /backup is admin-only, so a regular user
+              can act on none of this and would just see a warning they cannot
+              clear, plus a link that bounces them back to the drive. */}
+          {isAdmin && !backupRunning && (backupWarning || backupForced) && (
             <div className={`${styles['backupBanner']} ${backupForced ? styles['backupBannerCritical'] : styles['backupBannerWarning']}`}>
               <AlertTriangle size={16} />
               <span>

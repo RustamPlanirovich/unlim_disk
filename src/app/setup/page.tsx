@@ -147,11 +147,16 @@ export default function SetupPage() {
         });
         const data = await res.json();
 
+        // Telegram hands out login tokens with a ~30s lifetime, and minting a
+        // new one costs another ~6s of MTProto handshake. Asking the user to
+        // press "Обновить QR" inside that window meant the code was gone before
+        // they finished opening Telegram → Devices → Link Desktop Device, so
+        // renew it in place instead and keep the same screen scannable.
         if (res.status === 410 || data.expired) {
-          setError("QR-код устарел. Обновите QR-код и попробуйте снова.");
           setQrSessionId("");
           setQrLink("");
           setQrExpiresAt(0);
+          void requestQrCode();
           return;
         }
 
