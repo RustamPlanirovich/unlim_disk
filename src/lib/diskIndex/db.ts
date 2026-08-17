@@ -150,6 +150,84 @@ const MIGRATIONS: Array<{ description: string; up: string | ((database: Database
       );
     `,
   },
+  {
+    // `id` holds the Telegram message id, which is unique only *within a chat*.
+    // As a bare PRIMARY KEY it was global, so `INSERT OR REPLACE` for one group
+    // silently destroyed the row another group happened to hold under the same
+    // id: copying a file into the backup group deleted a file from the source
+    // index, and re-indexing the source deleted what the backup had copied.
+    // The index kept losing rows and the same files were re-uploaded forever.
+    //
+    // The key has to be (group_id, id). SQLite cannot redefine a primary key in
+    // place, so the table is rebuilt. Rows that already collided are long gone
+    // and cannot be recovered here — re-index the affected group afterwards.
+    description: 'scope item primary key to the group',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE items_migrated (
+          id INTEGER NOT NULL,
+          group_id TEXT NOT NULL,
+          type TEXT NOT NULL,
+          name TEXT NOT NULL,
+          path TEXT NOT NULL,
+          size INTEGER,
+          mime_type TEXT,
+          date INTEGER,
+          description TEXT,
+          author TEXT,
+          year TEXT,
+          cover_url TEXT,
+          category TEXT,
+          is_chunked INTEGER DEFAULT 0,
+          chunk_ids TEXT,
+          source_group_id TEXT,
+          source_message_id INTEGER,
+          deleted_at INTEGER DEFAULT NULL,
+          tags TEXT,
+          is_broken INTEGER DEFAULT 0,
+          PRIMARY KEY (group_id, id)
+        );
+
+        INSERT INTO items_migrated (
+          id, group_id, type, name, path, size, mime_type, date,
+          description, author, year, cover_url, category, is_chunked, chunk_ids,
+          source_group_id, source_message_id, deleted_at, tags, is_broken
+        )
+        SELECT
+          id, group_id, type, name, path, size, mime_type, date,
+          description, author, year, cover_url, category, is_chunked, chunk_ids,
+          source_group_id, source_message_id, deleted_at, tags, is_broken
+        FROM items;
+
+        DROP TABLE items;
+        ALTER TABLE items_migrated RENAME TO items;
+
+        CREATE INDEX IF NOT EXISTS idx_items_group_path   ON items(group_id, path);
+        CREATE INDEX IF NOT EXISTS idx_items_group_id     ON items(group_id, id);
+        CREATE INDEX IF NOT EXISTS idx_items_source_key   ON items(group_id, source_group_id, source_message_id);
+        CREATE INDEX IF NOT EXISTS idx_items_group_tags   ON items(group_id, tags);
+        CREATE INDEX IF NOT EXISTS idx_items_group_broken ON items(group_id, is_broken);
+
+        -- Backup matching joins a target row to its source by
+        -- (source_group_id, source_message_id). Without this index every
+        -- candidate scans the whole source group.
+        CREATE INDEX IF NOT EXISTS idx_items_backup_link  ON items(source_group_id, source_message_id);
+
+        -- Covers the per-folder size/count rollups: the range scan runs over
+        -- files only and reads size straight out of the index.
+        CREATE INDEX IF NOT EXISTS idx_items_folder_stats ON items(group_id, type, path, size) WHERE deleted_at IS NULL;
+
+      `);
+    },
+  },
+  {
+    // Backup matching pairs a target row with its source either by the backup
+    // link or, for rows predating it, by identity. Without this index the
+    // identity branch scans the whole target group once per source file, which
+    // is what made picking backup candidates take minutes.
+    description: 'index items by identity for backup matching',
+    up: `CREATE INDEX IF NOT EXISTS idx_items_identity ON items(group_id, path, name) WHERE deleted_at IS NULL AND type = 'file'`,
+  },
 ];
 
 function initDb(_database: Database.Database): void {
@@ -277,15 +355,20 @@ export function replaceGroupItems(groupId: string, items: DiskIndexItem[]): void
 export function deleteItems(groupId: string, ids: number[]): void {
   if (ids.length === 0) return;
   const database = getDatabase();
-  const placeholders = ids.map(() => '?').join(', ');
+  const idSet = new Set(ids);
 
   const transaction = database.transaction(() => {
-    database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
+    inBatches(ids, batch => {
+      const placeholders = batch.map(() => '?').join(', ');
+      database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...batch);
+    });
     const rows = database.prepare('SELECT id, chunk_ids FROM items WHERE group_id = ? AND is_chunked = 1 AND deleted_at IS NULL').all(groupId) as Array<{ id: number; chunk_ids: string | null }>;
     for (const row of rows) {
       if (!row.chunk_ids) continue;
       const chunkIds = JSON.parse(row.chunk_ids) as number[];
-      if (chunkIds.some(id => ids.includes(id))) {
+      // Set lookup rather than ids.includes(): this runs per chunked row, and
+      // the id list can hold tens of thousands of entries.
+      if (chunkIds.some(id => idSet.has(id))) {
         database.prepare('DELETE FROM items WHERE group_id = ? AND id = ?').run(groupId, row.id);
       }
     }
@@ -297,15 +380,23 @@ export function deleteItems(groupId: string, ids: number[]): void {
 export function softDeleteItems(groupId: string, ids: number[], deletedAt: number): void {
   if (ids.length === 0) return;
   const database = getDatabase();
-  const placeholders = ids.map(() => '?').join(', ');
-  database.prepare(`UPDATE items SET deleted_at = ? WHERE group_id = ? AND id IN (${placeholders})`).run(deletedAt, groupId, ...ids);
+  database.transaction(() => {
+    inBatches(ids, batch => {
+      const placeholders = batch.map(() => '?').join(', ');
+      database.prepare(`UPDATE items SET deleted_at = ? WHERE group_id = ? AND id IN (${placeholders})`).run(deletedAt, groupId, ...batch);
+    });
+  })();
 }
 
 export function restoreItemsDb(groupId: string, ids: number[]): void {
   if (ids.length === 0) return;
   const database = getDatabase();
-  const placeholders = ids.map(() => '?').join(', ');
-  database.prepare(`UPDATE items SET deleted_at = NULL WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
+  database.transaction(() => {
+    inBatches(ids, batch => {
+      const placeholders = batch.map(() => '?').join(', ');
+      database.prepare(`UPDATE items SET deleted_at = NULL WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...batch);
+    });
+  })();
 }
 
 export function getTrashedItems(groupId: string): Array<any> {
@@ -325,11 +416,29 @@ export function purgeExpiredItems(groupId: string): number[] {
   return ids;
 }
 
+// SQLite caps the number of bound parameters per statement (32766 by default),
+// so an `IN (...)` built from a caller-supplied id list is only safe while that
+// list stays small. Bulk operations — emptying a large trash, de-duplicating a
+// backup group — blow straight past it with "too many SQL variables", after the
+// caller has already done the irreversible half of the work. Every id list is
+// therefore spent in slices.
+const SQL_PARAM_BATCH = 500;
+
+function inBatches<T>(items: T[], run: (batch: T[]) => void): void {
+  for (let i = 0; i < items.length; i += SQL_PARAM_BATCH) {
+    run(items.slice(i, i + SQL_PARAM_BATCH));
+  }
+}
+
 export function purgeItemsByIds(groupId: string, ids: number[]): void {
   if (ids.length === 0) return;
   const database = getDatabase();
-  const placeholders = ids.map(() => '?').join(', ');
-  database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
+  database.transaction(() => {
+    inBatches(ids, batch => {
+      const placeholders = batch.map(() => '?').join(', ');
+      database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...batch);
+    });
+  })();
 }
 
 export function getLiveChildCount(groupId: string, folderPath: string): number {
@@ -344,10 +453,14 @@ export function getLiveChildCount(groupId: string, folderPath: string): number {
 export function getItemsByIds(groupId: string, ids: number[]): Array<{ id: number; type: string; name: string; path: string }> {
   if (ids.length === 0) return [];
   const database = getDatabase();
-  const placeholders = ids.map(() => '?').join(', ');
-  return database.prepare(
-    `SELECT id, type, name, path FROM items WHERE group_id = ? AND id IN (${placeholders}) AND deleted_at IS NULL`
-  ).all(groupId, ...ids) as Array<{ id: number; type: string; name: string; path: string }>;
+  const out: Array<{ id: number; type: string; name: string; path: string }> = [];
+  inBatches(ids, batch => {
+    const placeholders = batch.map(() => '?').join(', ');
+    out.push(...database.prepare(
+      `SELECT id, type, name, path FROM items WHERE group_id = ? AND id IN (${placeholders}) AND deleted_at IS NULL`
+    ).all(groupId, ...batch) as Array<{ id: number; type: string; name: string; path: string }>);
+  });
+  return out;
 }
 
 export function getLiveChildIds(groupId: string, folderPath: string): number[] {
@@ -469,6 +582,145 @@ export function countLiveFiles(groupId: string): number {
   return row.count;
 }
 
+// ---------------------------------------------------------------------------
+// Browsing
+//
+// The drive and the library used to be served by building the *entire* index
+// for a group into memory on every request and walking it in JS. At forty
+// thousand files that is tens of megabytes of objects per request, plus a
+// folder-stats pass that compares every file against every folder. Reading one
+// page of one folder straight out of SQLite keeps the first batch instant no
+// matter how large the group grows.
+// ---------------------------------------------------------------------------
+
+/** Totals for a whole group, aggregated by SQLite rather than in JS. */
+export function getGroupTotals(groupId: string): { totalCount: number; totalFileCount: number; totalSize: number } {
+  const row = getDatabase().prepare(`
+    SELECT
+      COUNT(*) AS totalCount,
+      COALESCE(SUM(type = 'file'), 0) AS totalFileCount,
+      COALESCE(SUM(CASE WHEN type = 'file' THEN COALESCE(size, 0) ELSE 0 END), 0) AS totalSize
+    FROM items
+    WHERE group_id = ? AND deleted_at IS NULL
+  `).get(groupId) as { totalCount: number; totalFileCount: number; totalSize: number };
+  return row;
+}
+
+/** Number of direct children of `path`, for the caller's paging maths. */
+export function countFolderItems(groupId: string, path: string): number {
+  const row = getDatabase().prepare(`
+    SELECT COUNT(*) AS count FROM items
+    WHERE group_id = ? AND deleted_at IS NULL AND path = ?
+  `).get(groupId, path) as { count: number };
+  return row.count;
+}
+
+/**
+ * One page of a folder's direct children, folders first then files, each block
+ * by name. The ordering is stable so paging cannot skip or repeat an item.
+ */
+export function listFolderItems(
+  groupId: string,
+  path: string,
+  options: { limit?: number; offset?: number } = {},
+): DiskIndexItem[] {
+  const { limit, offset = 0 } = options;
+  const rows = getDatabase().prepare(`
+    SELECT * FROM items
+    WHERE group_id = @groupId AND deleted_at IS NULL AND path = @path
+    ORDER BY (type = 'folder') DESC, name COLLATE NOCASE ASC, id ASC
+    LIMIT @limit OFFSET @offset
+  `).all({ groupId, path, limit: limit ?? -1, offset }) as any[];
+  return rows.map(deserializeRow);
+}
+
+/**
+ * File count and byte total for the given folders, counting everything nested
+ * beneath each one.
+ *
+ * The two halves of the UNION are deliberate. Expressed as a single
+ * `path = @f OR (path >= ... AND path < ...)` SQLite gives up on the index and
+ * scans every file in the group — for a folder holding forty thousand files
+ * that is seconds. As two branches both run as index range scans.
+ *
+ * The children bound is `[@f || '/', @f || '0')`: '/' is 0x2F and '0' is 0x30,
+ * so the range holds exactly the paths starting with `@f || '/'`. Widening it
+ * to start at `@f` would be wrong — a sibling like `/Book/Бизнес и деньги`
+ * sorts inside `['/Book/Бизнес', '/Book/Бизнес0')` and would be counted as a
+ * child of `/Book/Бизнес`.
+ */
+export function getFolderStats(groupId: string, folderPaths: string[]): Map<string, { fileCount: number; folderSize: number }> {
+  const stats = new Map<string, { fileCount: number; folderSize: number }>();
+  if (folderPaths.length === 0) return stats;
+
+  const stmt = getDatabase().prepare(`
+    SELECT COALESCE(SUM(fileCount), 0) AS fileCount, COALESCE(SUM(folderSize), 0) AS folderSize
+    FROM (
+      SELECT COUNT(*) AS fileCount, COALESCE(SUM(COALESCE(size, 0)), 0) AS folderSize
+      FROM items
+      WHERE group_id = @groupId AND type = 'file' AND deleted_at IS NULL
+        AND path = @folderPath
+      UNION ALL
+      SELECT COUNT(*), COALESCE(SUM(COALESCE(size, 0)), 0)
+      FROM items
+      WHERE group_id = @groupId AND type = 'file' AND deleted_at IS NULL
+        AND path >= @folderPath || '/' AND path < @folderPath || '0'
+    )
+  `);
+
+  for (const folderPath of folderPaths) {
+    stats.set(folderPath, stmt.get({ groupId, folderPath }) as { fileCount: number; folderSize: number });
+  }
+  return stats;
+}
+
+/** How many live files a group holds. */
+export function countGroupFiles(groupId: string): number {
+  const row = getDatabase().prepare(`
+    SELECT COUNT(*) AS count FROM items
+    WHERE group_id = ? AND type = 'file' AND deleted_at IS NULL
+  `).get(groupId) as { count: number };
+  return row.count;
+}
+
+/**
+ * One page of a group's files, in a stable order so paging cannot skip or
+ * repeat a row while the caller walks through it.
+ */
+export function listGroupFiles(
+  groupId: string,
+  options: { limit?: number; offset?: number } = {},
+): DiskIndexFileItem[] {
+  const { limit, offset = 0 } = options;
+  const rows = getDatabase().prepare(`
+    SELECT * FROM items
+    WHERE group_id = @groupId AND type = 'file' AND deleted_at IS NULL
+    ORDER BY path COLLATE NOCASE ASC, name COLLATE NOCASE ASC, id ASC
+    LIMIT @limit OFFSET @offset
+  `).all({ groupId, limit: limit ?? -1, offset }) as any[];
+  return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+}
+
+/** Every live item in a group. Only for callers that genuinely need them all. */
+export function listGroupItems(groupId: string): DiskIndexItem[] {
+  const rows = getDatabase().prepare(`
+    SELECT * FROM items
+    WHERE group_id = ? AND deleted_at IS NULL
+    ORDER BY (type = 'folder') DESC, name COLLATE NOCASE ASC, id ASC
+  `).all(groupId) as any[];
+  return rows.map(deserializeRow);
+}
+
+/** Every folder path in a group, including the root. */
+export function listAllPaths(groupId: string): string[] {
+  const rows = getDatabase().prepare(`
+    SELECT DISTINCT CASE WHEN path = '/' THEN '/' || name ELSE path || '/' || name END AS full_path
+    FROM items
+    WHERE group_id = ? AND deleted_at IS NULL AND type = 'folder'
+  `).all(groupId) as { full_path: string }[];
+  return ['/', ...rows.map(row => row.full_path)];
+}
+
 export function getBackupCandidateItems(sourceGroupId: string, targetGroupIds: string[]): DiskIndexFileItem[] {
   if (targetGroupIds.length === 0) return [];
 
@@ -487,40 +739,146 @@ export function getBackupCandidateItems(sourceGroupId: string, targetGroupIds: s
 
   if (sourceMap.size === 0) return [];
 
-  const fullyBackedUp = new Set<number>();
-  const matchStmt = database.prepare(`
-    SELECT DISTINCT s.id
-    FROM items s
-    JOIN items t ON t.group_id = ?
-      AND t.type = 'file'
-      AND t.deleted_at IS NULL
-      AND (
-        (t.source_group_id = ? AND t.source_message_id = s.id)
-        OR (t.path = s.path AND t.name = s.name AND COALESCE(t.size,0) = COALESCE(s.size,0) AND COALESCE(t.mime_type,'') = COALESCE(s.mime_type,''))
-      )
-      AND COALESCE(t.name,'') = COALESCE(s.name,'')
-      AND COALESCE(t.path,'') = COALESCE(s.path,'')
-      AND COALESCE(t.description,'') = COALESCE(s.description,'')
-      AND COALESCE(t.author,'') = COALESCE(s.author,'')
-      AND COALESCE(t.year,'') = COALESCE(s.year,'')
-      AND COALESCE(t.cover_url,'') = COALESCE(s.cover_url,'')
-      AND COALESCE(t.category,'') = COALESCE(s.category,'')
-      AND COALESCE(t.tags,'[]') = COALESCE(s.tags,'[]')
-      AND COALESCE(t.is_broken,0) = COALESCE(s.is_broken,0)
-    WHERE s.group_id = ? AND s.type = 'file' AND s.deleted_at IS NULL
-  `);
+  const presentInTarget = new Set<number>();
 
   for (const targetGroupId of targetGroupIds) {
-    const rows = matchStmt.all(targetGroupId, sourceGroupId, sourceGroupId) as { id: number }[];
+    const rows = getPresentSourceIds(database, sourceGroupId, targetGroupId);
     for (const row of rows) {
-      fullyBackedUp.add(row.id);
+      presentInTarget.add(row.id);
     }
   }
 
+  // Only the *file* has to be copied. Metadata drift used to disqualify a match
+  // here, which meant a file whose description or tags had changed after the
+  // copy was treated as missing and uploaded to Telegram all over again — every
+  // single run, forever, since a caption older than 48h can no longer be
+  // edited. Drift is handled by getBackupMetadataDriftItems() instead, which
+  // never re-uploads the file itself.
   return [...sourceMap.entries()]
-    .filter(([id]) => !fullyBackedUp.has(id))
+    .filter(([id]) => !presentInTarget.has(id))
     .map(([, item]) => item)
     .sort((a, b) => a.path.localeCompare(b.path) || a.date - b.date || a.id - b.id);
+}
+
+/**
+ * Source ids whose file already sits in `targetGroupId` — matched by the backup
+ * link the copier writes, or, for rows predating it, by identity (same path,
+ * name, size and type). Deliberately says nothing about metadata.
+ */
+function getPresentSourceIds(
+  database: Database.Database,
+  sourceGroupId: string,
+  targetGroupId: string,
+): { id: number }[] {
+  // Written as two EXISTS subqueries rather than a join with an OR. The OR
+  // form left SQLite unable to use either index, so matching forty thousand
+  // source files against the target took minutes; this way each branch is an
+  // index lookup and the whole thing runs in well under a second.
+  return database.prepare(`
+    SELECT s.id
+    FROM items s
+    WHERE s.group_id = @sourceGroupId AND s.type = 'file' AND s.deleted_at IS NULL
+      AND (
+        EXISTS (
+          SELECT 1 FROM items t
+          WHERE t.group_id = @targetGroupId AND t.type = 'file' AND t.deleted_at IS NULL
+            AND t.source_group_id = @sourceGroupId AND t.source_message_id = s.id
+        )
+        OR EXISTS (
+          SELECT 1 FROM items t
+          WHERE t.group_id = @targetGroupId AND t.type = 'file' AND t.deleted_at IS NULL
+            AND t.path = s.path AND t.name = s.name
+            AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
+            AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
+        )
+      )
+  `).all({ sourceGroupId, targetGroupId }) as { id: number }[];
+}
+
+/** One source file whose copy exists but carries stale metadata. */
+export interface BackupMetadataDrift {
+  targetGroupId: string;
+  source: DiskIndexFileItem;
+  target: DiskIndexFileItem;
+}
+
+/**
+ * Files already present in a target whose descriptive fields have since drifted
+ * apart from the source. These need a metadata sync, never a re-upload — the
+ * bytes in Telegram are already correct.
+ */
+export function getBackupMetadataDriftItems(
+  sourceGroupId: string,
+  targetGroupIds: string[],
+): BackupMetadataDrift[] {
+  if (targetGroupIds.length === 0) return [];
+
+  const database = getDatabase();
+  const drift: BackupMetadataDrift[] = [];
+
+  // Same reason as getPresentSourceIds: each matching rule gets its own
+  // indexed branch instead of an OR that defeats both indexes. The identity
+  // branch cannot report a name or path drift — matching on those two fields
+  // and then requiring them to differ is a contradiction — so a renamed copy
+  // is only ever found through the backup link, which is exactly right.
+  const driftPredicate = `
+    COALESCE(t.name, '') <> COALESCE(s.name, '')
+    OR COALESCE(t.path, '') <> COALESCE(s.path, '')
+    OR COALESCE(t.description, '') <> COALESCE(s.description, '')
+    OR COALESCE(t.author, '') <> COALESCE(s.author, '')
+    OR COALESCE(t.year, '') <> COALESCE(s.year, '')
+    OR COALESCE(t.cover_url, '') <> COALESCE(s.cover_url, '')
+    OR COALESCE(t.category, '') <> COALESCE(s.category, '')
+    OR COALESCE(t.tags, '[]') <> COALESCE(s.tags, '[]')
+    OR COALESCE(t.is_broken, 0) <> COALESCE(s.is_broken, 0)
+  `;
+
+  // Run as two statements and merge here rather than as one UNION: joined by
+  // UNION, SQLite re-plans and one branch loses its index, turning a fifth of
+  // a second into minutes.
+  const byLinkStmt = database.prepare(`
+    SELECT s.id AS source_id, t.id AS target_id
+    FROM items s
+    JOIN items t ON t.group_id = @targetGroupId AND t.type = 'file' AND t.deleted_at IS NULL
+      AND t.source_group_id = @sourceGroupId AND t.source_message_id = s.id
+    WHERE s.group_id = @sourceGroupId AND s.type = 'file' AND s.deleted_at IS NULL
+      AND (${driftPredicate})
+  `);
+
+  const byIdentityStmt = database.prepare(`
+    SELECT s.id AS source_id, t.id AS target_id
+    FROM items s
+    JOIN items t ON t.group_id = @targetGroupId AND t.type = 'file' AND t.deleted_at IS NULL
+      AND t.path = s.path AND t.name = s.name
+      AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
+      AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
+    WHERE s.group_id = @sourceGroupId AND s.type = 'file' AND s.deleted_at IS NULL
+      AND (${driftPredicate})
+  `);
+
+  const selectById = database.prepare(`SELECT * FROM items WHERE group_id = ? AND id = ?`);
+
+  for (const targetGroupId of targetGroupIds) {
+    const params = { sourceGroupId, targetGroupId };
+    const pairs = [
+      ...byLinkStmt.all(params) as { source_id: number; target_id: number }[],
+      ...byIdentityStmt.all(params) as { source_id: number; target_id: number }[],
+    ];
+
+    const seen = new Set<string>();
+    for (const pair of pairs) {
+      const key = `${pair.source_id} ${pair.target_id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const source = deserializeRow(selectById.get(sourceGroupId, pair.source_id));
+      const target = deserializeRow(selectById.get(targetGroupId, pair.target_id));
+      if (source.type !== 'file' || target.type !== 'file') continue;
+      drift.push({ targetGroupId, source, target });
+    }
+  }
+
+  return drift;
 }
 
 export function findBackupTargetItem(

@@ -160,11 +160,27 @@ async function restoreDbFromTelegram(groupId: string, dbMessage?: any): Promise<
     mainDb.prepare(`ATTACH DATABASE ? AS temp_db`).run(tmpPath);
 
     try {
+      const countLive = (table: string) => (mainDb
+        .prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE group_id = ? AND deleted_at IS NULL`)
+        .get(groupId) as { count: number }).count;
+
+      const localCount = countLive('items');
+      const remoteCount = countLive('temp_db.items');
+
+      // A snapshot holding fewer live rows than we do is behind us: it predates
+      // work that only exists locally, such as files a backup run copied before
+      // it was interrupted. Replacing wholesale would throw that away and the
+      // files would be uploaded to Telegram a second time. Merge instead — take
+      // what the snapshot adds, keep everything we already have.
+      const wouldLoseRows = remoteCount < localCount;
+
       mainDb.transaction(() => {
-        // Delete existing items for this group
-        mainDb.prepare('DELETE FROM items WHERE group_id = ?').run(groupId);
-        // Insert items from the attached DB
-        mainDb.prepare('INSERT INTO items SELECT * FROM temp_db.items WHERE group_id = ?').run(groupId);
+        if (wouldLoseRows) {
+          mainDb.prepare('INSERT OR IGNORE INTO items SELECT * FROM temp_db.items WHERE group_id = ?').run(groupId);
+        } else {
+          mainDb.prepare('DELETE FROM items WHERE group_id = ?').run(groupId);
+          mainDb.prepare('INSERT INTO items SELECT * FROM temp_db.items WHERE group_id = ?').run(groupId);
+        }
 
         // Copy favorites if favorites table exists
         try {
@@ -174,6 +190,14 @@ async function restoreDbFromTelegram(groupId: string, dbMessage?: any): Promise<
           // If favorites table is missing in temp DB, ignore
         }
       })();
+
+      if (wouldLoseRows) {
+        logger.warn('Restored index had fewer rows than the local one, merged instead of replacing', {
+          groupId,
+          localCount,
+          remoteCount,
+        });
+      }
     } finally {
       mainDb.prepare(`DETACH DATABASE temp_db`).run();
     }
@@ -288,10 +312,16 @@ async function ensureDb(groupId: string): Promise<void> {
     const localIndexMsgId = localMeta?.indexMessageId ?? 0;
 
     if (dbMessage) {
-      // If the Telegram index message ID differs from local, we download and restore/merge it.
-      if (dbMessage.id !== localIndexMsgId) {
+      // Message ids inside a channel only ever grow, so a snapshot newer than
+      // ours always carries a larger id. Restoring on any difference also
+      // pulled in *older* snapshots — which is how a run that copied thousands
+      // of files, but died before uploading a fresh snapshot, had all of its
+      // work replaced by a months-old index on the next page load.
+      if (dbMessage.id > localIndexMsgId) {
         logger.info('New index found on Telegram, restoring/merging', { groupId, localIndexMsgId, remoteIndexMsgId: dbMessage.id });
         await restoreDbFromTelegram(groupId, dbMessage);
+      } else if (dbMessage.id < localIndexMsgId) {
+        logger.warn('Telegram index is older than the local one, keeping local', { groupId, localIndexMsgId, remoteIndexMsgId: dbMessage.id });
       }
     } else {
       // No index message found on Telegram. If we don't have a local index either, we rebuild it.
@@ -320,10 +350,36 @@ function autoPurgeExpired(groupId: string): void {
     if (ids.length === 0) return;
     telegramPriorityStorage.run('low', () => {
       getTelegramClient().then(client =>
-        client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: ids }))
-      ).catch(() => {});
+        client.deleteMessages(groupId, ids, { revoke: true })
+      ).catch((error: unknown) => {
+        // The index rows are already gone, so a failure here means the files
+        // stay in Telegram with nothing left pointing at them — invisible, and
+        // impossible to find later. It stayed invisible for a long time because
+        // this handler used to discard the error, so it gets logged now. Still
+        // not rethrown: purging is a background chore and must not break the
+        // page load that triggered it.
+        logger.warn('Failed to delete purged messages from Telegram', {
+          groupId,
+          count: ids.length,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      });
     });
-  } catch {}
+  } catch (error) {
+    logger.warn('Auto-purge of expired items failed', {
+      groupId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
+ * Make sure the group's index is present and current, without materialising it.
+ * Callers that read through SQL — folder listings, counts — want this rather
+ * than loadDiskIndex(), which builds every row of the group into memory.
+ */
+export async function ensureDiskIndexReady(groupId: string): Promise<void> {
+  await ensureDb(groupId);
 }
 
 export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
@@ -349,7 +405,7 @@ async function backupDbToTelegram(groupId: string): Promise<void> {
   const previous = readMeta(groupId);
   if (previous?.indexMessageId) {
     try {
-      await client.invoke(new Api.channels.DeleteMessages({ channel: groupId, id: [previous.indexMessageId] }));
+      await client.deleteMessages(groupId, [previous.indexMessageId], { revoke: true });
     } catch {}
   }
 
@@ -400,6 +456,33 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
   const isResume = !full && status && status.groupId === groupId && typeof status.lastProcessedMessageId === 'number';
   const startFromId = isResume ? status.lastProcessedMessageId : undefined;
   const isChronological = isResume ? !!status.full : full;
+
+  // Prove the group is actually readable before dropping anything. The delete
+  // below used to run first, so a rebuild of a group the signed-in account
+  // cannot reach — a different account, a group it was never added to, and
+  // Telegram answers CHANNEL_INVALID — emptied the index and left nothing to
+  // put back. Failing here costs a round trip and keeps the rows.
+  try {
+    // A freshly signed-in session has an empty entity cache and cannot resolve
+    // a channel by id alone — it answers "Could not find the input entity"
+    // even for a group the account belongs to. Listing dialogs populates the
+    // cache, exactly as ensureDb() does before its own first call.
+    try {
+      await withTimeout(client.getEntity(groupId), 30_000, `rebuild getEntity ${groupId}`);
+    } catch {
+      logger.info('Warming up entity cache before rebuild', { groupId });
+      await withTimeout(client.getDialogs({}), 60_000, `rebuild getDialogs ${groupId}`).catch(() => {});
+    }
+
+    await withTimeout(client.getMessages(groupId, { limit: 1 }), 60_000, `rebuild preflight ${groupId}`);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logger.error('Rebuild aborted: group is not readable, index left untouched', { groupId, message });
+    throw new Error(
+      `Cannot rebuild the index for group ${groupId}: it is unreachable for the signed-in Telegram account (${message}). ` +
+      `The existing index has been left untouched.`,
+    );
+  }
 
   if (!isResume) {
     // Clear existing index records for this group in SQLite
@@ -695,25 +778,60 @@ function syncBookSearchIndexBestEffort(groupId: string): void {
 }
 
 const backupTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const backupDeferredSince = new Map<string, number>();
+const backupInFlight = new Set<string>();
+
+const INDEX_BACKUP_DEBOUNCE_MS = 10_000;
+
+// Ceiling on the debounce above. A plain debounce is re-armed by every write,
+// so a steady stream of them — a backup run copying thousands of files, a bulk
+// import — pushes the upload back indefinitely and the snapshot never reaches
+// Telegram. A crash or restart then rolls the index back to whatever was
+// uploaded last, losing every row written since. Past this ceiling the upload
+// happens regardless of how busy the group still is.
+const INDEX_BACKUP_MAX_DEFER_MS = 5 * 60_000;
+
+function runIndexBackup(groupId: string): void {
+  backupTimers.delete(groupId);
+  backupDeferredSince.delete(groupId);
+
+  // The upload reads the whole disk.db and pushes it through Telegram, which
+  // can easily outlast the next ceiling. Starting a second one on top of it
+  // would waste the connection and race over the index message id.
+  if (backupInFlight.has(groupId)) {
+    logger.info('Disk DB backup already running, re-queueing', { groupId });
+    queueIndexBackup(groupId);
+    return;
+  }
+
+  logger.info('Starting debounced disk DB backup to Telegram...', { groupId });
+  backupInFlight.add(groupId);
+  telegramPriorityStorage.run('low', () => {
+    backupCurrentDiskDb(groupId)
+      .catch(err => {
+        logger.error('Debounced disk DB backup failed', {
+          groupId,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        backupInFlight.delete(groupId);
+      });
+  });
+}
 
 export function queueIndexBackup(groupId: string): void {
+  const now = Date.now();
+  const deferredSince = backupDeferredSince.get(groupId) ?? now;
+  backupDeferredSince.set(groupId, deferredSince);
+
   const existing = backupTimers.get(groupId);
   if (existing) {
     clearTimeout(existing);
   }
 
-  const timer = setTimeout(() => {
-    backupTimers.delete(groupId);
-    logger.info('Starting debounced disk DB backup to Telegram...', { groupId });
-    telegramPriorityStorage.run('low', () => {
-      backupCurrentDiskDb(groupId).catch(err => {
-        logger.error('Debounced disk DB backup failed', {
-          groupId,
-          message: err instanceof Error ? err.message : String(err),
-        });
-      });
-    });
-  }, 10_000);
+  const deferBudgetLeft = INDEX_BACKUP_MAX_DEFER_MS - (now - deferredSince);
+  const delay = Math.max(0, Math.min(INDEX_BACKUP_DEBOUNCE_MS, deferBudgetLeft));
 
-  backupTimers.set(groupId, timer);
+  backupTimers.set(groupId, setTimeout(() => runIndexBackup(groupId), delay));
 }
