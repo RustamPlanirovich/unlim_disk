@@ -47,6 +47,9 @@ data/*.log
 data/*.json
 data/*.txt
 
+# pm2 writes the process logs here on the server
+logs/
+
 # env files (can opt-in for committing if needed)
 .env*
 
