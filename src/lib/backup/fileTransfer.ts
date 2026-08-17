@@ -6,7 +6,10 @@ import { assertGroupCanAcceptUpload } from '@/lib/groups/limits';
 import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
 import { getRateLimiter } from '@/lib/upload/rateLimiter';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
+import { createLogger } from '@/lib/logger';
 import { readState, writeState, isPaused } from './state';
+
+const logger = createLogger('backup-transfer');
 
 export async function sleep(ms: number) {
   return new Promise(r => setTimeout(r, ms));
@@ -209,7 +212,14 @@ async function syncMetadataToTarget(
   const totalChunks = ids.length;
   const messages = await client.getMessages(targetGroupId, { ids });
 
-  let needsReplace = false;
+  // Telegram refuses caption edits on messages older than 48h. The copy sitting
+  // in the target is still the right file, so that is no reason to re-send it:
+  // re-sending piled up a fresh duplicate on every run and never converged,
+  // because the replacement aged past 48h as well. The index row is what the UI
+  // reads, so syncing it locally is enough — the caption only matters for a
+  // full rebuild from messages, and the disk.db snapshot uploaded into the
+  // group covers that case.
+  let captionLocked = false;
 
   for (let index = 0; index < messages.length; index++) {
     const msg = messages[index];
@@ -231,88 +241,29 @@ async function syncMetadataToTarget(
       }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (message.includes('MESSAGE_EDIT_TIME_EXPIRED') || message.includes('MESSAGE_ID_INVALID')) {
-        if (message.includes('MESSAGE_ID_INVALID')) {
-          removeItems(targetGroupId, [target.id]);
-          throw error;
-        }
-        needsReplace = true;
+      // The row points at a message that no longer exists — the index is stale,
+      // so drop it and let the caller re-upload the file for real.
+      if (message.includes('MESSAGE_ID_INVALID')) {
+        removeItems(targetGroupId, [target.id]);
+        throw error;
+      }
+      if (message.includes('MESSAGE_EDIT_TIME_EXPIRED')) {
+        captionLocked = true;
         break;
       }
       if (!message.includes('MESSAGE_NOT_MODIFIED')) throw error;
     }
   }
 
-  if (needsReplace) {
-    await replaceMessagesWithUpdatedCaptions(client, source, sourceGroupId, targetGroupId, target, ids, totalChunks);
-    return;
-  }
-
   addItem(targetGroupId, withSyncedMetadata(target, source, sourceGroupId), { skipBookSync: true });
-}
 
-async function replaceMessagesWithUpdatedCaptions(
-  client: any,
-  source: DiskIndexFileItem,
-  sourceGroupId: string,
-  targetGroupId: string,
-  target: DiskIndexFileItem,
-  targetIds: number[],
-  totalChunks: number,
-): Promise<void> {
-  const existingMessages = await client.getMessages(targetGroupId, { ids: targetIds });
-  const newIds: number[] = [];
-
-  for (let index = 0; index < targetIds.length; index++) {
-    const targetMsgId = targetIds[index];
-    if (targetMsgId === undefined) throw new Error(`Missing target message id at index ${index}`);
-
-    const existingMsg = existingMessages[index];
-    let existingParsed: any = {};
-    try {
-      if (existingMsg?.message) existingParsed = JSON.parse(existingMsg.message);
-    } catch {}
-
-    const uploadId = existingParsed.uploadId || `replaced-${Date.now()}`;
-    const caption = target.isChunked
-      ? JSON.stringify(buildChunkMetadataObj(source, uploadId, index, totalChunks))
-      : buildSingleFileMetadata(source);
-
-    let newMsgId: number;
-    try {
-      newMsgId = await forwardWithCaption(client, targetGroupId, targetGroupId, targetMsgId, caption);
-    } catch {
-      const msg = existingMsg;
-      if (!msg || !msg.media) throw new Error(`Message ${targetMsgId} not found or has no media`);
-      const downloaded = await client.downloadMedia(msg, {}) as Buffer | null;
-      if (!downloaded) throw new Error(`Download failed for message ${targetMsgId}`);
-      const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
-      const partName = totalChunks > 1 ? `${source.filename}.part${index}` : source.filename;
-      const customFile = new CustomFile(partName, buffer.length, '', buffer);
-      const fileHandle = await client.uploadFile({ file: customFile, workers: 4, maxBufferSize: buffer.length + 1 });
-      const sent = await client.sendFile(targetGroupId, {
-        file: fileHandle,
-        caption,
-        forceDocument: true,
-        attributes: [new Api.DocumentAttributeFilename({ fileName: partName })],
-      });
-      newMsgId = (sent as any).id as number;
-    }
-
-    newIds.push(newMsgId);
+  if (captionLocked) {
+    logger.info('Caption too old to edit, metadata synced in the index only', {
+      targetGroupId,
+      filename: source.filename,
+      path: source.path,
+    });
   }
-
-  await client.deleteMessages(targetGroupId, targetIds, { revoke: true });
-  removeItems(targetGroupId, [target.id]);
-
-  const firstId = newIds[0];
-  if (firstId === undefined) throw new Error('No new message ids after replace');
-
-  addItem(targetGroupId, {
-    ...withSyncedMetadata(target, source, sourceGroupId),
-    id: firstId,
-    ...(target.isChunked ? { isChunked: true, chunkIds: newIds } : {}),
-  }, { skipBookSync: true });
 }
 
 /**
@@ -396,6 +347,29 @@ async function uploadWithCaption(
   return (sent as any).id as number;
 }
 
+/**
+ * Bring a copy's metadata back in line with its source without touching the
+ * file itself. Returns false if the copy turned out to be missing from
+ * Telegram, in which case its index row has been dropped and the file belongs
+ * back in the ordinary copy queue.
+ */
+export async function syncBackupMetadata(
+  client: any,
+  source: DiskIndexFileItem,
+  sourceGroupId: string,
+  targetGroupId: string,
+  target: DiskIndexFileItem,
+): Promise<boolean> {
+  try {
+    await syncMetadataToTarget(client, source, sourceGroupId, targetGroupId, target);
+    return true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('MESSAGE_ID_INVALID')) return false;
+    throw error;
+  }
+}
+
 export async function uploadFileToTarget(
   client: any,
   file: DiskIndexFileItem,
@@ -416,7 +390,10 @@ export async function uploadFileToTarget(
       return 'metadataUpdated';
     } catch (syncErr) {
       const syncMsg = syncErr instanceof Error ? syncErr.message : String(syncErr);
-      if (syncMsg.includes('MESSAGE_ID_INVALID') || syncMsg.includes('MESSAGE_EDIT_TIME_EXPIRED')) {
+      // Only a message that is genuinely gone justifies uploading the file
+      // again; syncMetadataToTarget has already dropped the stale index row.
+      // An un-editable caption no longer lands here — it is not a missing file.
+      if (syncMsg.includes('MESSAGE_ID_INVALID')) {
         // stale index entry cleared, fall through to re-upload
       } else {
         throw syncErr;

@@ -4,11 +4,11 @@ import { loadDiskIndex, backupCurrentDiskDb, invalidateDiskIndexCache } from '@/
 import { logBackupEvent } from '@/lib/backupLogger';
 import { notifyBackupEvent } from '@/lib/backupNotifications';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
-import { countLiveFiles, getBackupCandidateItems } from '@/lib/diskIndex/db';
+import { countLiveFiles, getBackupCandidateItems, getBackupMetadataDriftItems } from '@/lib/diskIndex/db';
 import { createLogger } from '@/lib/logger';
 import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
 import { readState, writeState, isPaused, type TargetProgress } from './state';
-import { getTargetBackupKeys, uploadFileToTarget, withTimeout } from './fileTransfer';
+import { getTargetBackupKeys, syncBackupMetadata, uploadFileToTarget, withTimeout } from './fileTransfer';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
 
 const logger = createLogger('backup');
@@ -159,7 +159,9 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       return;
     }
 
-    if (backupCandidates.length === 0) {
+    // Nothing to copy still leaves metadata drift to reconcile, and that stage
+    // lives further down — only the truly-nothing-to-do case may short-circuit.
+    if (backupCandidates.length === 0 && getBackupMetadataDriftItems(sourceGroupId, targetGroupIds).length === 0) {
       state.total = totalSourceFiles;
       state.copied = 0;
       state.skipped = totalSourceFiles;
@@ -267,6 +269,52 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
         writeState(state);
         lastHeartbeat = Date.now();
       }
+    }
+
+    if (isPaused()) {
+      pauseRun(state.lastProcessedIndex);
+      return;
+    }
+
+    // Files whose bytes are already in the target but whose description, tags
+    // or title drifted since. These are a metadata problem, not a missing-file
+    // problem, so they are fixed in place — never by re-uploading.
+    const driftItems = getBackupMetadataDriftItems(sourceGroupId, targetGroupIds);
+    for (let i = 0; i < driftItems.length; i++) {
+      if (isPaused()) {
+        pauseRun(state.lastProcessedIndex);
+        return;
+      }
+
+      const drift = driftItems[i];
+      if (drift === undefined) continue;
+
+      state.currentFile = `[Синхронизация метаданных ${i + 1}/${driftItems.length}] ${drift.source.filename}`;
+
+      try {
+        const synced = await syncBackupMetadata(
+          client,
+          { ...drift.source, sourceGroupId, sourceMessageId: drift.source.id },
+          sourceGroupId,
+          drift.targetGroupId,
+          drift.target,
+        );
+        if (!synced) {
+          // The copy is gone from Telegram; its index row has been dropped, so
+          // the next run picks the file up as an ordinary candidate.
+          state.failedFiles.push({
+            filename: drift.source.filename,
+            path: drift.source.path,
+            reason: 'Copy missing in target, will be re-copied on the next run',
+          });
+        }
+      } catch (driftErr) {
+        const message = driftErr instanceof Error ? driftErr.message : String(driftErr);
+        state.errors.push(`${drift.source.filename}: ${message}`);
+        state.failedFiles.push({ filename: drift.source.filename, path: drift.source.path, reason: message });
+      }
+
+      if (i % 10 === 0 || i === driftItems.length - 1) writeState(state);
     }
 
     if (isPaused()) {
