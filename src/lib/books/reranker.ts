@@ -1,13 +1,14 @@
 import type { BookSearchResult } from './searchService';
 import { loadPromptSettings } from './promptSettings';
+import { getLlmProviderConfig, isLlmProviderEnabled, requestChatCompletion } from './llmProvider';
 
 export function isLlmRerankerEnabled(): boolean {
-  return Boolean(process.env['DEEPSEEK_API_KEY']);
+  return isLlmProviderEnabled();
 }
 
 export async function rerankWithLlm(query: string, results: BookSearchResult[], topN = 50): Promise<BookSearchResult[]> {
-  const apiKey = process.env['DEEPSEEK_API_KEY'];
-  if (!apiKey) return results;
+  const config = getLlmProviderConfig();
+  if (!config) return results;
   if (results.length <= 5) return results;
 
   const slice = results.slice(0, topN);
@@ -18,22 +19,16 @@ export async function rerankWithLlm(query: string, results: BookSearchResult[], 
     snippet: (result.description || result.extractedText || '').slice(0, 240),
   }));
 
-  const model = process.env['DEEPSEEK_MODEL'] || 'deepseek-chat';
   let response: Response;
   try {
-    response = await fetch('https://api.deepseek.com/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: loadPromptSettings().reranker.system },
-          { role: 'user', content: buildRerankPrompt(query, items) },
-        ],
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-      }),
-    });
+    response = await requestChatCompletion({
+      messages: [
+        { role: 'system', content: loadPromptSettings().reranker.system },
+        { role: 'user', content: buildRerankPrompt(query, items) },
+      ],
+      temperature: 0.1,
+      responseFormat: { type: 'json_object' },
+    }, config);
   } catch {
     return results;
   }

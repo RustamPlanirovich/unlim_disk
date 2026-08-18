@@ -6,17 +6,16 @@ import { useRouter } from "next/navigation";
 import styles from "./page.module.css";
 import {
   BookOpen, Upload, Search, LayoutGrid, List, X,
-  BookMarked, HardDrive, FolderOpen, Menu, Plus, User,
+  BookMarked, HardDrive, FolderOpen, Library, Menu, Plus, User,
 } from "lucide-react";
 import PdfCover from "@/components/viewers/PdfCover";
 import EpubCover from "@/components/viewers/EpubCover";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import Sidebar from "@/components/Sidebar";
-import { BookItem, BOOK_MIME_TYPES, BOOK_EXTENSIONS, CATEGORIES } from "@/lib/books/types";
+import { BookItem, type BookCategory, type BookFacets, CATEGORIES } from "@/lib/books/types";
 import { getItemStreamUrl } from "@/lib/drive/types";
 import { formatSize } from "@/lib/files/formatters";
 import { useRequireSection } from "@/hooks/useSectionAccess";
-import { useBookFiltering } from "@/hooks/useBookFiltering";
 import { useBookUpload } from "@/hooks/useBookUpload";
 import CategorySidebar from "@/components/books/CategorySidebar";
 import BookCard from "@/components/books/BookCard";
@@ -24,9 +23,9 @@ import BookDetailModal from "@/components/books/BookDetailModal";
 import BookReaderModal from "@/components/books/BookReaderModal";
 
 const BOOKS_PER_PAGE = 50;
-// Index rows fetched per request while the library fills in. Comfortably more
-// than one screen of books, so the first request already covers the first page.
-const INDEX_PAGE_SIZE = 1000;
+// Typing is not a reason to hit the server on every keystroke.
+const SEARCH_DEBOUNCE_MS = 300;
+const EMPTY_FACETS: BookFacets = { total: 0, totalSize: 0, authorCount: 0, categories: {} };
 type AiFillState = 'success' | 'error' | null;
 
 interface AiMetadataResponse {
@@ -45,12 +44,24 @@ function cleanAiString(value: unknown): string {
 
 export default function LibraryPage() {
   const router = useRouter();
-  const { can: canSection } = useRequireSection('books');
+  const { can: canSection, isAdmin } = useRequireSection('books');
+  // Uploading goes through the admin-only /api/upload, so a plain user gets no
+  // upload affordances at all — `null` (auth not answered yet) counts as "no",
+  // otherwise the buttons flash for everyone on every load.
+  const canUpload = isAdmin === true;
+  const canFavorite = canSection('favorites');
+  // Only the books on the current page: the server does the filtering, sorting
+  // and slicing, and `facets` carries the library-wide counters that used to be
+  // derived from holding every book in the browser.
   const [books, setBooks] = useState<BookItem[]>([]);
+  const [facets, setFacets] = useState<BookFacets>(EMPTY_FACETS);
+  const [matchedTotal, setMatchedTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  // The first page is on screen while the remaining ones are still arriving.
-  const [loadingRest, setLoadingRest] = useState(false);
+  // A page or filter change is a round trip now, so it gets its own quieter
+  // indicator rather than blanking the grid.
+  const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [sortBy, setSortBy] = useState<'title' | 'author' | 'year' | 'date' | 'size'>('title');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
@@ -69,61 +80,152 @@ export default function LibraryPage() {
   const [aiError, setAiError] = useState('');
   const [aiFillState, setAiFillState] = useState<AiFillState>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
+  // Categories the user added on top of the built-in list, kept server-side so
+  // they survive a reload and show up for everyone.
+  const [customCategories, setCustomCategories] = useState<BookCategory[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Responses can land out of order once filters change quickly; only the newest
+  // request is allowed to write to state.
+  const requestIdRef = useRef(0);
 
-  const isBook = useCallback((item: { mimeType?: string; filename?: string }): boolean => {
-    if (item.mimeType && BOOK_MIME_TYPES.includes(item.mimeType)) return true;
-    const ext = (item.filename || '').split('.').pop()?.toLowerCase();
-    return ext ? BOOK_EXTENSIONS.includes(ext) : false;
-  }, []);
+  // A new search term always starts from the first page, so both are committed
+  // in one render — otherwise the page reset would fire a second request.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+      setCurrentPage(1);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-  // Pulled in pages rather than as one 40k-item payload: the first page paints
-  // straight away and the rest keeps arriving behind it. Filtering and sorting
-  // stay client-side and simply see a list that grows.
-  const fetchBooks = useCallback(async () => {
-    setLoading(true);
-    setLoadingRest(false);
+  // One request per view: fifty rows plus the counters, whatever the library's
+  // size. The whole index used to be pulled into the browser on every load.
+  const loadBooks = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    setRefreshing(true);
     try {
-      const collected: BookItem[] = [];
-      let offset = 0;
-      let hasMore = true;
-      let isFirstPage = true;
+      const params = new URLSearchParams({
+        category: selectedCategory,
+        q: debouncedSearch,
+        sortBy,
+        sortOrder,
+        limit: String(BOOKS_PER_PAGE),
+        offset: String((currentPage - 1) * BOOKS_PER_PAGE),
+      });
+      const res = await fetch(`/api/books/library?${params.toString()}`);
+      if (res.status === 401) { router.push('/setup'); return; }
+      const data = await res.json();
+      if (requestId !== requestIdRef.current) return;
+      if (!res.ok) throw new Error(data?.error || 'Не удалось загрузить библиотеку');
 
-      while (hasMore) {
-        const res = await fetch(`/api/disk-index?paged=1&limit=${INDEX_PAGE_SIZE}&offset=${offset}`);
-        if (res.status === 401) { router.push('/setup'); return; }
-        const page = await res.json();
-        const pageItems: BookItem[] = Array.isArray(page.items) ? page.items : [];
-
-        collected.push(...pageItems.filter(item => item.type === 'file' && isBook(item)));
-        setBooks([...collected]);
-
-        if (isFirstPage) {
-          // Hand the screen over as soon as there is something to show.
-          setLoading(false);
-          setLoadingRest(true);
-          isFirstPage = false;
-        }
-
-        offset += pageItems.length;
-        hasMore = Boolean(page.hasMore) && pageItems.length > 0;
-      }
+      setBooks(Array.isArray(data.items) ? data.items : []);
+      setMatchedTotal(Number(data.total) || 0);
+      if (data.facets) setFacets(data.facets as BookFacets);
     } catch {}
-    setLoading(false);
-    setLoadingRest(false);
-  }, [router, isBook]);
+    finally {
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, [router, selectedCategory, debouncedSearch, sortBy, sortOrder, currentPage]);
 
-  useEffect(() => { fetchBooks(); }, [fetchBooks]);
+  useEffect(() => { void loadBooks(); }, [loadBooks]);
 
   const { isDragging, handleFileUpload } = useBookUpload({
-    onUploadComplete: fetchBooks,
+    onUploadComplete: loadBooks,
+    disabled: !canUpload,
   });
 
-  const filteredBooks = useBookFiltering({ books, searchQuery, selectedCategory, sortBy, sortOrder });
-  const totalPages = Math.max(1, Math.ceil(filteredBooks.length / BOOKS_PER_PAGE));
+  // Books live in the same index as the drive, so a favourite is just the item
+  // id — the same list the drive and the /favorites tab work with.
+  useEffect(() => {
+    if (!canFavorite) return;
+    let cancelled = false;
+    fetch('/api/favorites')
+      .then(r => r.json())
+      .then(d => { if (!cancelled) setFavoriteIds(new Set((d.ids || []) as number[])); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [canFavorite]);
+
+  const toggleFavorite = useCallback(async (book: BookItem) => {
+    const wasFavorite = favoriteIds.has(book.id);
+    setFavoriteIds(prev => {
+      const next = new Set(prev);
+      if (wasFavorite) next.delete(book.id); else next.add(book.id);
+      return next;
+    });
+    try {
+      const res = await fetch('/api/favorites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: wasFavorite ? 'remove' : 'add', itemId: book.id }),
+      });
+      if (!res.ok) throw new Error('favorite request failed');
+    } catch {
+      setFavoriteIds(prev => {
+        const next = new Set(prev);
+        if (wasFavorite) next.add(book.id); else next.delete(book.id);
+        return next;
+      });
+    }
+  }, [favoriteIds]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/books/categories')
+      .then(r => r.json())
+      .then(d => { if (!cancelled && Array.isArray(d.categories)) setCustomCategories(d.categories as BookCategory[]); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // Built-ins first, then the user's own, then anything a book is still tagged
+  // with that neither list knows about — so an unknown id keeps a readable row
+  // instead of vanishing from the sidebar and the form.
+  const allCategories = useMemo<BookCategory[]>(() => {
+    const known = new Set([...CATEGORIES, ...customCategories].map(category => category.id));
+    const orphans = Object.keys(facets.categories)
+      .filter(id => id && !known.has(id))
+      .map<BookCategory>(id => ({ id, name: id, icon: '🏷️', color: '#64748b' }));
+    return [...CATEGORIES, ...customCategories, ...orphans];
+  }, [customCategories, facets.categories]);
+
+  /** The book form assigns a real category, so the "all" pseudo-row is dropped. */
+  const selectableCategories = useMemo(() => allCategories.filter(cat => cat.id !== 'all'), [allCategories]);
+
+  const createCategory = useCallback(async (name: string): Promise<BookCategory | null> => {
+    try {
+      const res = await fetch('/api/books/categories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.category) return null;
+      if (Array.isArray(data.categories)) setCustomCategories(data.categories as BookCategory[]);
+      return data.category as BookCategory;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Category and sort changes reset paging in the same render as the change
+  // itself, so each one costs exactly one request.
+  const applyCategory = useCallback((category: string) => {
+    setSelectedCategory(category);
+    setCurrentPage(1);
+  }, []);
+
+  const categoryCount = useCallback((categoryId: string): number => (
+    categoryId === 'all' ? facets.total : facets.categories[categoryId] ?? 0
+  ), [facets]);
+
+  const totalPages = Math.max(1, Math.ceil(matchedTotal / BOOKS_PER_PAGE));
   const pageStart = (currentPage - 1) * BOOKS_PER_PAGE;
   const pageEnd = pageStart + BOOKS_PER_PAGE;
-  const paginatedBooks = filteredBooks.slice(pageStart, pageEnd);
   const hasBookDetailChanges = useMemo(() => (
     metaForm.filename !== initialMetaForm.filename ||
     metaForm.description !== initialMetaForm.description ||
@@ -159,10 +261,6 @@ export default function LibraryPage() {
   }, [readerContext, bookDetail, mobileMenuOpen, requestCloseBookDetail]);
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, selectedCategory, sortBy, sortOrder]);
-
-  useEffect(() => {
     if (currentPage > totalPages) setCurrentPage(totalPages);
   }, [currentPage, totalPages]);
 
@@ -178,6 +276,9 @@ export default function LibraryPage() {
     } catch {}
     setBooks(prev => prev.map(b => b.id === bookId ? { ...b, category } : b));
     if (bookDetail?.id === bookId) setBookDetail(prev => prev ? { ...prev, category } : null);
+    // The card is already updated; this brings the category counters — and, when
+    // a category filter is on, the page itself — back in line with the server.
+    void loadBooks();
   };
 
   const handleDelete = async (book: BookItem) => {
@@ -185,6 +286,7 @@ export default function LibraryPage() {
     try {
       await fetch('/api/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [book.id] }) });
       setBooks(prev => prev.filter(b => b.id !== book.id));
+      void loadBooks();
     } catch {}
   };
 
@@ -209,6 +311,9 @@ export default function LibraryPage() {
       setInitialMetaForm(metaForm);
       setShowUnsavedBookDialog(false);
       setBookDetail(null);
+      // Author and title feed the sort and the search, so the page order may
+      // have changed under the edit.
+      void loadBooks();
 
       fetch('/api/metadata', {
         method: 'POST',
@@ -339,11 +444,7 @@ export default function LibraryPage() {
     return <BookMarked size={48} />;
   };
 
-  const totalAuthors = new Set(books.filter(b => b.author).map(b => b.author)).size;
-  const totalSize = books.reduce((sum, b) => sum + (b.size || 0), 0);
-  const booksInCategory = selectedCategory === 'all' ? books.length
-    : selectedCategory === 'uncategorized' ? books.filter(b => !b.category || b.category === 'uncategorized').length
-    : books.filter(b => b.category === selectedCategory).length;
+  const booksInCategory = categoryCount(selectedCategory);
 
   return (
     <div className={styles['container']}>
@@ -360,11 +461,11 @@ export default function LibraryPage() {
               <button className={styles['closeBtn']} onClick={() => setShowCategories(false)}><X size={24} /></button>
             </div>
             <div className={styles['categoryModalList']}>
-              {CATEGORIES.map(cat => {
-                const count = cat.id === 'all' ? books.length : cat.id === 'uncategorized' ? books.filter(b => !b.category || b.category === 'uncategorized').length : books.filter(b => b.category === cat.id).length;
+              {allCategories.map(cat => {
+                const count = categoryCount(cat.id);
                 if (count === 0 && cat.id !== 'all') return null;
                 return (
-                  <button key={cat.id} className={`${styles['categoryItem']} ${selectedCategory === cat.id ? styles['categoryActive'] : ''}`} onClick={() => { setSelectedCategory(cat.id); setShowCategories(false); }}>
+                  <button key={cat.id} className={`${styles['categoryItem']} ${selectedCategory === cat.id ? styles['categoryActive'] : ''}`} onClick={() => { applyCategory(cat.id); setShowCategories(false); }}>
                     <span className={styles['categoryIcon']}>{cat.icon}</span>
                     <span className={styles['categoryName']}>{cat.name}</span>
                     <span className={styles['categoryCount']} style={{ backgroundColor: cat.color }}>{count}</span>
@@ -378,7 +479,7 @@ export default function LibraryPage() {
 
       <div className={`${styles['main']} ${sidebarCollapsed ? styles['mainExpanded'] : ''}`}>
         {!sidebarCollapsed && showCategories && (
-          <CategorySidebar categories={CATEGORIES} books={books} selectedCategory={selectedCategory} onSelect={setSelectedCategory} onHide={() => setShowCategories(false)} />
+          <CategorySidebar categories={allCategories} counts={facets.categories} total={facets.total} selectedCategory={selectedCategory} onSelect={applyCategory} onHide={() => setShowCategories(false)} />
         )}
 
         <div className={styles['contentWrapper']}>
@@ -390,7 +491,7 @@ export default function LibraryPage() {
             </div>
             <div className={styles['headerActions']}>
               <div className={styles['stats']}>
-                <BookMarked size={16} /> {booksInCategory} of {books.length} books · <User size={14} /> {totalAuthors} authors · {formatSize(totalSize)}
+                <BookMarked size={16} /> {booksInCategory} of {facets.total} books · <User size={14} /> {facets.authorCount} authors · {formatSize(facets.totalSize)}
               </div>
               <div className={styles['viewToggle']}>
                 <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')}><LayoutGrid size={18} /></button>
@@ -408,7 +509,7 @@ export default function LibraryPage() {
                 </button>
               )}
               <div className={styles['sortControls']}>
-                <select value={`${sortBy}-${sortOrder}`} onChange={e => { const [by, order] = e.target.value.split('-') as [typeof sortBy, typeof sortOrder]; setSortBy(by); setSortOrder(order); }} className={styles['sortSelect']}>
+                <select value={`${sortBy}-${sortOrder}`} onChange={e => { const [by, order] = e.target.value.split('-') as [typeof sortBy, typeof sortOrder]; setSortBy(by); setSortOrder(order); setCurrentPage(1); }} className={styles['sortSelect']}>
                   <option value="title-asc">Название А-Я</option>
                   <option value="title-desc">Название Я-А</option>
                   <option value="author-asc">Автор А-Я</option>
@@ -421,20 +522,24 @@ export default function LibraryPage() {
                   <option value="size-asc">Сначала маленькие</option>
                 </select>
               </div>
-              <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.djv,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} />
-              <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()}>
-                <Upload size={18} /> Добавить книги
-              </button>
+              {canUpload && (
+                <>
+                  <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.djv,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} />
+                  <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()}>
+                    <Upload size={18} /> Добавить книги
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
           {/* Mobile Category Chips */}
           <div className={styles['mobileCategoryChips']}>
-            {CATEGORIES.map(cat => {
-              const count = cat.id === 'all' ? books.length : cat.id === 'uncategorized' ? books.filter(b => !b.category || b.category === 'uncategorized').length : books.filter(b => b.category === cat.id).length;
+            {allCategories.map(cat => {
+              const count = categoryCount(cat.id);
               if (count === 0 && cat.id !== 'all') return null;
               return (
-                <button key={cat.id} className={`${styles['mobileCategoryChip']} ${selectedCategory === cat.id ? styles['mobileCategoryChipActive'] : ''}`} onClick={() => setSelectedCategory(cat.id)}>
+                <button key={cat.id} className={`${styles['mobileCategoryChip']} ${selectedCategory === cat.id ? styles['mobileCategoryChipActive'] : ''}`} onClick={() => applyCategory(cat.id)}>
                   <span>{cat.icon}</span><span>{cat.name}</span>
                   <span className={styles['mobileCategoryChipCount']}>{count}</span>
                 </button>
@@ -443,23 +548,21 @@ export default function LibraryPage() {
           </div>
 
           <div className={styles['content']}>
-            {loadingRest && (
-              <div className={styles['loadingState']}>
-                Показаны первые {books.length} книг, остальные догружаются...
-              </div>
+            {!loading && refreshing && (
+              <div className={styles['loadingState']}>Обновление...</div>
             )}
             {loading ? (
               <div className={styles['loadingState']}>Загрузка библиотеки...</div>
-            ) : filteredBooks.length === 0 ? (
+            ) : books.length === 0 ? (
               <div className={styles['emptyState']}>
                 <BookOpen size={64} style={{ opacity: 0.3, marginBottom: '16px' }} />
                 <h3>{searchQuery ? 'Книги не найдены' : 'Библиотека пуста'}</h3>
-                <p>{searchQuery ? 'Попробуйте изменить запрос' : 'Загрузите книги для начала'}</p>
-                {!searchQuery && <button className={styles['emptyUploadBtn']} onClick={() => fileInputRef.current?.click()}><Plus size={20} /> Загрузить книги</button>}
+                <p>{searchQuery ? 'Попробуйте изменить запрос' : canUpload ? 'Загрузите книги для начала' : 'Здесь пока нет доступных вам книг'}</p>
+                {!searchQuery && canUpload && <button className={styles['emptyUploadBtn']} onClick={() => fileInputRef.current?.click()}><Plus size={20} /> Загрузить книги</button>}
               </div>
             ) : (
               <div className={viewMode === 'grid' ? styles['bookGrid'] : styles['bookList']} data-size={coverSize}>
-                {paginatedBooks.map(book => (
+                {books.map(book => (
                   <BookCard
                     key={book.id}
                     book={book}
@@ -469,12 +572,14 @@ export default function LibraryPage() {
                     onReader={b => { setReaderContext(b); setBookDetail(null); }}
                     onDownload={handleDownload}
                     onDelete={handleDelete}
+                    onToggleFavorite={canFavorite ? toggleFavorite : undefined}
+                    isFavorite={favoriteIds.has(book.id)}
                     cover={getBookCover(book)}
                   />
                 ))}
               </div>
             )}
-            {!loading && filteredBooks.length > BOOKS_PER_PAGE && (
+            {!loading && matchedTotal > BOOKS_PER_PAGE && (
               <div className={styles['pagination']}>
                 <button
                   className={styles['paginationBtn']}
@@ -484,7 +589,7 @@ export default function LibraryPage() {
                   Назад
                 </button>
                 <span className={styles['paginationInfo']}>
-                  {pageStart + 1}-{Math.min(pageEnd, filteredBooks.length)} из {filteredBooks.length} · страница {currentPage} / {totalPages}
+                  {pageStart + 1}-{Math.min(pageEnd, matchedTotal)} из {matchedTotal} · страница {currentPage} / {totalPages}
                 </span>
                 <button
                   className={styles['paginationBtn']}
@@ -510,6 +615,8 @@ export default function LibraryPage() {
       {bookDetail && (
         <BookDetailModal
           book={bookDetail}
+          categories={selectableCategories}
+          onCreateCategory={createCategory}
           metaForm={metaForm}
           onMetaChange={setMetaForm}
           onSave={saveMetadata}
@@ -523,6 +630,7 @@ export default function LibraryPage() {
           onAssignCategory={assignCategory}
           onToggleBroken={toggleBookBroken}
           onAiFill={fillMetadataWithAi}
+          canAiFill={canUpload}
           aiLoading={aiLoading}
           aiError={aiError}
           aiFillState={aiFillState}
@@ -532,13 +640,16 @@ export default function LibraryPage() {
 
       {readerContext && <BookReaderModal book={readerContext} onClose={() => setReaderContext(null)} />}
 
-      <div className={styles['fab']}>
-        <button className={styles['fabMain']} onClick={() => fileInputRef.current?.click()} aria-label="Загрузить книгу"><Upload size={24} /></button>
-      </div>
+      {canUpload && (
+        <div className={styles['fab']}>
+          <button className={styles['fabMain']} onClick={() => fileInputRef.current?.click()} aria-label="Загрузить книгу"><Upload size={24} /></button>
+        </div>
+      )}
 
       <nav className={styles['mobileBottomNav']}>
         {canSection('drive') && <Link href="/" className={styles['mobileNavItem']}><HardDrive size={22} /><span>Диск</span></Link>}
         <Link href="/books" className={`${styles['mobileNavItem']} ${styles['mobileNavActive']}`}><BookOpen size={22} /><span>Библиотека</span></Link>
+        <Link href="/books/collections" className={styles['mobileNavItem']}><Library size={22} /><span>Подборки</span></Link>
         <button className={styles['mobileNavItem']} onClick={() => setMobileMenuOpen(true)}><Menu size={22} /><span>Меню</span></button>
       </nav>
     </div>

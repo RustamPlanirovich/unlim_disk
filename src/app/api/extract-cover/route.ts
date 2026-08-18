@@ -1,12 +1,21 @@
-import { NextRequest, NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import type { Api } from "telegram";
 import { getTelegramClient } from "@/lib/telegram/client";
-import JSZip from "jszip";
 import { createLogger } from "@/lib/logger";
 import { checkItemAccess } from "@/lib/auth/access";
+import { getFileByAnyId } from "@/lib/diskIndex/db";
+import { loadEpubCover } from "@/lib/books/coverService";
+import { coverCacheKey, withCoverCache } from "@/lib/books/coverCache";
 
 const logger = createLogger('extract-cover');
 
+interface FilePart {
+  media: Api.TypeMessageMedia;
+  size: number;
+}
+
 export async function GET(req: NextRequest) {
+  const startedAt = Date.now();
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
@@ -17,143 +26,129 @@ export async function GET(req: NextRequest) {
       return new Response("Missing params", { status: 400 });
     }
 
-    let targetIds: number[] = [];
-    if (idsParam) {
-      targetIds = idsParam.split(',').map(Number);
-    } else if (id) {
-      targetIds = [Number(id)];
-    }
-
-    if (!targetIds.length || targetIds.some(tid => !Number.isInteger(tid))) {
+    const requestedIds = (idsParam ? idsParam.split(',') : [id]).map(Number);
+    if (!requestedIds.length || requestedIds.some(tid => !Number.isInteger(tid))) {
       return new Response("Invalid params", { status: 400 });
     }
 
-    const access = await checkItemAccess(req, groupId, targetIds[0]!, { byAnyId: true });
+    const access = await checkItemAccess(req, groupId, requestedIds[0]!, { byAnyId: true });
     if (!access.ok) {
       return new Response(access.error, { status: access.status });
     }
 
-    const client = await getTelegramClient();
+    const item = getFileByAnyId(groupId, requestedIds[0]!);
+    const file = item?.type === 'file' ? item : null;
 
-    const messages = await client.getMessages(groupId, { ids: targetIds });
-    const messageMap = new Map();
-    messages.forEach(m => { if (m) messageMap.set(m.id, m); });
-    const orderedMessages = targetIds.map(tid => messageMap.get(tid)).filter(Boolean);
+    // The index already knows the type and the chunk layout, so a cached cover
+    // can be answered without touching Telegram at all.
+    const targetIds = idsParam !== null
+      ? requestedIds
+      : (file?.isChunked === true && file.chunkIds?.length ? file.chunkIds : requestedIds);
 
-    if (orderedMessages.length === 0) {
-      return new Response("Not found", { status: 404 });
+    if (file?.mimeType === 'application/epub+zip') {
+      return await serveEpubCover(groupId, requestedIds[0]!, targetIds, startedAt);
     }
 
-    const firstMessage = orderedMessages[0];
-    if (!firstMessage.media) {
-      return new Response("Not found", { status: 404 });
-    }
-
-    const doc = firstMessage.media.document;
-    const mimeType = doc?.mimeType || 'application/octet-stream';
-
-    // Download file chunks
-    const chunks: Buffer[] = [];
-    for (const msg of orderedMessages) {
-      if (!msg.media) continue;
-      for await (const chunk of client.iterDownload({ file: msg.media } as any)) {
-        chunks.push(Buffer.from(chunk));
-      }
-    }
-
-    const fileBuffer = Buffer.concat(chunks);
-
-    // Extract cover based on file type
-    if (mimeType === 'application/epub+zip') {
-      const result = await extractEpubCover(fileBuffer);
-      if (result) {
-        return new Response(new Uint8Array(result.buffer), {
-          headers: {
-            'Content-Type': result.mimeType,
-            'Cache-Control': 'public, max-age=86400',
-          }
-        });
-      }
-    } else if (mimeType === 'application/pdf') {
-      return new Response(new Uint8Array(fileBuffer), {
+    if (file?.mimeType === 'application/pdf') {
+      const client = await getTelegramClient();
+      const parts = await loadParts(client, groupId, targetIds);
+      if (parts.length === 0) return new Response("Not found", { status: 404 });
+      // Streamed rather than buffered: these files run to hundreds of megabytes
+      // and a grid of covers used to load every one of them into memory at once.
+      return new Response(streamParts(client, parts), {
         headers: {
           'Content-Type': 'application/pdf',
           'Cache-Control': 'public, max-age=86400',
-        }
+        },
       });
     }
 
     return new Response("No cover found", { status: 404 });
-
   } catch (error) {
-    logger.error('Cover extraction error', { message: error instanceof Error ? error.message : String(error) });
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    return new Response(message, { status: 500 });
+    logger.error('Cover extraction error', { message: describe(error) });
+    return new Response(describe(error), { status: 500 });
   }
 }
 
-async function extractEpubCover(buffer: Buffer): Promise<{ buffer: Buffer; mimeType: string } | null> {
-  try {
-    const zip = await JSZip.loadAsync(buffer);
+async function serveEpubCover(
+  groupId: string,
+  bookId: number,
+  targetIds: number[],
+  startedAt: number,
+): Promise<Response> {
+  const { cover, hit } = await withCoverCache(coverCacheKey(groupId, bookId), () =>
+    loadEpubCover(groupId, targetIds).catch((error: unknown) => {
+      logger.error('EPUB cover extraction failed', { id: bookId, message: describe(error) });
+      return null;
+    }));
 
-    // Try to find cover image in common locations
-    const coverPaths = [
-      'cover.jpg', 'cover.jpeg', 'cover.png',
-      'OEBPS/cover.jpg', 'OEBPS/cover.jpeg', 'OEBPS/cover.png',
-      'OEBPS/images/cover.jpg', 'OEBPS/images/cover.jpeg', 'OEBPS/images/cover.png',
-      'OPS/cover.jpg', 'OPS/cover.jpeg', 'OPS/cover.png',
-      'OPS/images/cover.jpg', 'OPS/images/cover.jpeg', 'OPS/images/cover.png',
-    ];
+  const ms = Date.now() - startedAt;
+  if (!cover) {
+    logger.info('No EPUB cover', { id: bookId, hit, ms });
+    return new Response("No cover found", { status: 404 });
+  }
+  logger.info('EPUB cover served', { id: bookId, hit, ms, bytes: cover.buffer.length });
+  return imageResponse(cover.buffer, cover.mimeType);
+}
 
-    // Try exact paths first
-    for (const path of coverPaths) {
-      const file = zip.file(path);
-      if (file) {
-        const imageBuffer = await file.async('nodebuffer');
-        const mimeType = path.endsWith('.png') ? 'image/png' : 'image/jpeg';
-        return { buffer: imageBuffer, mimeType };
-      }
-    }
+function imageResponse(buffer: Buffer, mimeType: string): Response {
+  return new Response(new Uint8Array(buffer), {
+    headers: {
+      'Content-Type': mimeType,
+      'Cache-Control': 'public, max-age=86400',
+    },
+  });
+}
 
-    // Parse content.opf to find cover
-    const opfFile = Object.keys(zip.files).find(name => name.endsWith('.opf'));
-    if (opfFile) {
-      const opfContent = await zip.file(opfFile)?.async('string');
-      if (opfContent) {
-        // Look for cover reference in OPF
-        const coverMatch = opfContent.match(/href="([^"]*(?:cover|Cover)[^"]*)"/i);
-        if (coverMatch) {
-          const coverPath = coverMatch[1];
-          const opfDir = opfFile.substring(0, opfFile.lastIndexOf('/') + 1);
-          const fullPath = opfDir + coverPath;
+async function loadParts(
+  client: Awaited<ReturnType<typeof getTelegramClient>>,
+  groupId: string,
+  targetIds: number[],
+): Promise<FilePart[]> {
+  const messages = await client.getMessages(groupId, { ids: targetIds });
+  const byId = new Map<number, Api.Message>();
+  for (const message of messages) if (message) byId.set(message.id, message);
 
-          const file = zip.file(fullPath);
-          if (file) {
-            const imageBuffer = await file.async('nodebuffer');
-            const mimeType = fullPath.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
-            return { buffer: imageBuffer, mimeType };
+  const parts: FilePart[] = [];
+  for (const targetId of targetIds) {
+    const message = byId.get(targetId);
+    if (!message?.media) continue;
+    parts.push({ media: message.media, size: readDocumentSize(message) });
+  }
+  return parts;
+}
+
+/** Streams every part straight to the client without holding the file in memory. */
+function streamParts(
+  client: Awaited<ReturnType<typeof getTelegramClient>>,
+  parts: FilePart[],
+): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        for (const part of parts) {
+          for await (const chunk of client.iterDownload({ file: part.media, requestSize: 256 * 1024 })) {
+            controller.enqueue(new Uint8Array(Buffer.from(chunk)));
           }
         }
+        controller.close();
+      } catch (error) {
+        controller.error(error);
       }
-    }
+    },
+  });
+}
 
-    // Fallback: find any image file with "cover" in the name
-    const coverFile = Object.keys(zip.files).find(name =>
-      /cover/i.test(name) && /\.(jpg|jpeg|png)$/i.test(name)
-    );
-
-    if (coverFile) {
-      const file = zip.file(coverFile);
-      if (file) {
-        const imageBuffer = await file.async('nodebuffer');
-        const mimeType = coverFile.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
-        return { buffer: imageBuffer, mimeType };
-      }
-    }
-
-    return null;
-  } catch (error) {
-    logger.error('EPUB cover extraction failed', { message: error instanceof Error ? error.message : String(error) });
-    return null;
+function readDocumentSize(message: Api.Message): number {
+  const raw = (message as { document?: { size?: unknown } }).document?.size;
+  if (typeof raw === 'number') return raw;
+  if (typeof raw === 'bigint') return Number(raw);
+  if (raw !== null && typeof raw === 'object' && 'toJSNumber' in raw) {
+    return (raw as { toJSNumber: () => number }).toJSNumber();
   }
+  return 0;
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : 'Unknown error';
 }

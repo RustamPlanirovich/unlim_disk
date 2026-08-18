@@ -1,5 +1,6 @@
 import { createLogger } from '@/lib/logger';
 import { loadPromptSettings } from './promptSettings';
+import { getLlmProviderConfig, isLlmProviderEnabled, requestChatCompletion } from './llmProvider';
 
 const logger = createLogger('ai-metadata-provider');
 
@@ -22,35 +23,26 @@ export interface BookEnrichmentResult {
 }
 
 export function isAiMetadataProviderEnabled(): boolean {
-  return Boolean(process.env['DEEPSEEK_API_KEY']);
+  return isLlmProviderEnabled();
 }
 
 export async function enrichBookMetadata(input: BookEnrichmentInput): Promise<BookEnrichmentResult | null> {
-  const apiKey = process.env['DEEPSEEK_API_KEY'];
-  if (!apiKey) return null;
-  const model = process.env['DEEPSEEK_MODEL'] || 'deepseek-chat';
+  const config = getLlmProviderConfig();
+  if (!config) return null;
   const prompt = buildPrompt(input);
 
-  const response = await fetch('https://api.deepseek.com/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: 'system', content: loadPromptSettings().aiMetadata.system },
-        { role: 'user', content: prompt },
-      ],
-      temperature: 0.2,
-      response_format: { type: 'json_object' },
-    }),
-  });
+  const response = await requestChatCompletion({
+    messages: [
+      { role: 'system', content: loadPromptSettings().aiMetadata.system },
+      { role: 'user', content: prompt },
+    ],
+    temperature: 0.2,
+    responseFormat: { type: 'json_object' },
+  }, config);
 
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw new Error(`DeepSeek error ${response.status}: ${text.slice(0, 200)}`);
+    throw new Error(`${config.label} error ${response.status}: ${text.slice(0, 200)}`);
   }
 
   const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
@@ -111,6 +103,6 @@ function parseJsonObject(value: string): Record<string, unknown> {
   } catch {}
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) throw new Error('DeepSeek returned no JSON');
+  if (start === -1 || end === -1 || end <= start) throw new Error('LLM returned no JSON');
   return JSON.parse(candidate.slice(start, end + 1));
 }

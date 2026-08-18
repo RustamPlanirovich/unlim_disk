@@ -255,6 +255,24 @@
   gap: 3px;
 }
 
+/*
+ * Explanatory copy inside a panel. The stat rows above it are single-line and
+ * ellipsised on purpose, so the hint gets its own full-width row that wraps.
+ */
+.panelHint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 78%, transparent);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.panelHint b {
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+}
+
 .qualityStats {
   min-width: 0;
   display: grid;

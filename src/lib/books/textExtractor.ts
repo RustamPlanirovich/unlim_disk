@@ -1,9 +1,12 @@
 import JSZip from 'jszip';
 import { inflateSync } from 'zlib';
 import { getTelegramClient } from '@/lib/telegram/client';
+import { openRemoteBook, readCentralDirectory, readEntry } from './zipRange';
 
 const MAX_SAMPLE_BYTES = 3 * 1024 * 1024;
 export const MAX_STRUCTURED_SAMPLE_BYTES = 16 * 1024 * 1024;
+/** How many documents to pull out of an EPUB, matching the previous behaviour. */
+const EPUB_PARTS = 4;
 
 export function getBookExtension(filename: string): string {
   return filename.split('.').pop()?.toLowerCase() || '';
@@ -24,6 +27,47 @@ export async function downloadBookSample(groupId: string, messageId: number, max
     if (total >= maxBytes) break;
   }
   return Buffer.concat(chunks, Math.min(total, maxBytes));
+}
+
+/**
+ * Extracts sample text for a book, choosing the cheapest access pattern per
+ * format. EPUB is read by range because it is a ZIP: its index sits at the end
+ * of the file, so a truncated prefix is unreadable no matter how large.
+ */
+export async function extractBookText(groupId: string, messageIds: number[], extension: string): Promise<string> {
+  const first = messageIds[0];
+  if (first === undefined) return '';
+
+  if (extension === 'epub') {
+    return extractEpubTextByRange(groupId, messageIds);
+  }
+  const maxBytes = extension === 'pdf' || extension === 'djvu' || extension === 'djv'
+    ? MAX_STRUCTURED_SAMPLE_BYTES
+    : undefined;
+  const sample = await downloadBookSample(groupId, first, maxBytes);
+  return extractBookSampleText(sample, extension);
+}
+
+async function extractEpubTextByRange(groupId: string, messageIds: number[]): Promise<string> {
+  const file = await openRemoteBook(groupId, messageIds);
+  if (!file) return '';
+
+  const entries = await readCentralDirectory(file);
+  const documents = entries
+    .filter(entry => !entry.encrypted && entry.compressedSize > 0 && /\.(xhtml|html|htm)$/i.test(entry.name))
+    .slice(0, EPUB_PARTS);
+  if (documents.length === 0) return '';
+
+  const parts: string[] = [];
+  for (const entry of documents) {
+    try {
+      const raw = await readEntry(file, entry);
+      parts.push(stripTags(raw.toString('utf-8')));
+    } catch {
+      // One unreadable chapter must not discard the rest of the book.
+    }
+  }
+  return compactText(parts.join('\n'), 16_000);
 }
 
 export async function extractBookSampleText(buffer: Buffer, extension: string): Promise<string> {

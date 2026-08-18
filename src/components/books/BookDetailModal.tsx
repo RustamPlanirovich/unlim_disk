@@ -1,8 +1,8 @@
 'use client';
 
-import { X, BookOpen, Edit2, BookMarked, User, Calendar, Tag, Sparkles, AlertTriangle } from 'lucide-react';
-import type { BookItem } from '@/lib/books/types';
-import { CATEGORIES } from '@/lib/books/types';
+import { useState } from 'react';
+import { X, BookOpen, Edit2, BookMarked, User, Calendar, Tag, Sparkles, AlertTriangle, Plus } from 'lucide-react';
+import type { BookCategory, BookItem } from '@/lib/books/types';
 import PdfCover from '@/components/viewers/PdfCover';
 import EpubCover from '@/components/viewers/EpubCover';
 import styles from '@/app/books/page.module.css';
@@ -16,8 +16,15 @@ interface MetaForm {
   tags: string;
 }
 
+/** Sentinel option that opens the "new category" form instead of assigning. */
+const NEW_CATEGORY_VALUE = '__new-category__';
+
 interface BookDetailModalProps {
   book: BookItem;
+  /** Built-in categories plus the user's own, without the "all" pseudo-row. */
+  categories: BookCategory[];
+  /** Creates the category server-side and returns it, or null if it failed. */
+  onCreateCategory: (name: string) => Promise<BookCategory | null>;
   metaForm: MetaForm;
   onMetaChange: (form: MetaForm) => void;
   onSave: () => void | Promise<void>;
@@ -30,6 +37,8 @@ interface BookDetailModalProps {
   onAssignCategory: (bookId: number, category: string) => void;
   onToggleBroken: (book: BookItem) => void | Promise<void>;
   onAiFill: () => void;
+  /** AI-fill writes metadata through an admin-only endpoint, so plain users never see the button. */
+  canAiFill: boolean;
   saving: boolean;
   aiLoading: boolean;
   aiError: string;
@@ -38,8 +47,37 @@ interface BookDetailModalProps {
 }
 
 export default function BookDetailModal({
-  book, metaForm, onMetaChange, onSave, onClose, hasChanges, confirmCloseOpen, onDismissCloseConfirm, onDiscardChanges, onOpenReader, onAssignCategory, onToggleBroken, onAiFill, saving, aiLoading, aiError, aiFillState, cover,
+  book, categories, onCreateCategory, metaForm, onMetaChange, onSave, onClose, hasChanges, confirmCloseOpen, onDismissCloseConfirm, onDiscardChanges, onOpenReader, onAssignCategory, onToggleBroken, onAiFill, canAiFill, saving, aiLoading, aiError, aiFillState, cover,
 }: BookDetailModalProps) {
+  const [newCategoryOpen, setNewCategoryOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryError, setNewCategoryError] = useState('');
+  const [creatingCategory, setCreatingCategory] = useState(false);
+
+  const closeNewCategory = () => {
+    setNewCategoryOpen(false);
+    setNewCategoryName('');
+    setNewCategoryError('');
+  };
+
+  const submitNewCategory = async () => {
+    const name = newCategoryName.trim();
+    if (!name) {
+      setNewCategoryError('Введите название категории');
+      return;
+    }
+    setCreatingCategory(true);
+    setNewCategoryError('');
+    const category = await onCreateCategory(name);
+    setCreatingCategory(false);
+    if (!category) {
+      setNewCategoryError('Не удалось создать категорию');
+      return;
+    }
+    onAssignCategory(book.id, category.id);
+    closeNewCategory();
+  };
+
   const modalClassName = [
     styles['bookDetailModal'] ?? '',
     aiFillState === 'success' ? styles['bookDetailModalAiSuccess'] ?? '' : '',
@@ -52,15 +90,17 @@ export default function BookDetailModal({
         <div className={styles['bookDetailHeader']}>
           <h2>Сведения о книге</h2>
           <div className={styles['bookDetailHeaderActions']}>
-            <button
-              className={styles['bookHeaderActionBtn']}
-              onClick={onAiFill}
-              disabled={aiLoading}
-              title="Заполнить AI"
-              aria-label="Заполнить AI"
-            >
-              <Sparkles size={18} />
-            </button>
+            {canAiFill && (
+              <button
+                className={styles['bookHeaderActionBtn']}
+                onClick={onAiFill}
+                disabled={aiLoading}
+                title="Заполнить AI"
+                aria-label="Заполнить AI"
+              >
+                <Sparkles size={18} />
+              </button>
+            )}
             <button
               className={`${styles['bookHeaderActionBtn']} ${book.isBroken ? styles['brokenBookBtnActive'] : ''}`}
               onClick={() => onToggleBroken(book)}
@@ -84,12 +124,43 @@ export default function BookDetailModal({
               <select
                 className={styles['inputField']}
                 value={book.category || 'uncategorized'}
-                onChange={e => onAssignCategory(book.id, e.target.value)}
+                onChange={e => {
+                  if (e.target.value === NEW_CATEGORY_VALUE) {
+                    setNewCategoryError('');
+                    setNewCategoryOpen(true);
+                    return;
+                  }
+                  onAssignCategory(book.id, e.target.value);
+                }}
               >
-                {CATEGORIES.filter(c => c.id !== 'all').map(cat => (
+                {categories.map(cat => (
                   <option key={cat.id} value={cat.id}>{cat.icon} {cat.name}</option>
                 ))}
+                <option value={NEW_CATEGORY_VALUE}>➕ Новая категория…</option>
               </select>
+              {newCategoryOpen && (
+                <div className={styles['newCategoryForm']}>
+                  <input
+                    className={styles['inputField']}
+                    placeholder="Название категории"
+                    value={newCategoryName}
+                    autoFocus
+                    maxLength={40}
+                    onChange={e => setNewCategoryName(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') { e.preventDefault(); void submitNewCategory(); }
+                      if (e.key === 'Escape') { e.preventDefault(); closeNewCategory(); }
+                    }}
+                  />
+                  <div className={styles['newCategoryFormActions']}>
+                    <button className={styles['btnSecondary']} onClick={closeNewCategory} disabled={creatingCategory}>Отмена</button>
+                    <button className={styles['btnPrimary']} onClick={() => void submitNewCategory()} disabled={creatingCategory}>
+                      <Plus size={16} /> {creatingCategory ? 'Создание...' : 'Создать'}
+                    </button>
+                  </div>
+                  {newCategoryError && <div className={styles['bookDetailError']}>{newCategoryError}</div>}
+                </div>
+              )}
             </div>
             <div>
               <label className={styles['formLabel']}><BookMarked size={14} /> Название</label>

@@ -5,21 +5,24 @@ import { useUpload } from '@/contexts/UploadContext';
 
 interface UseBookUploadOptions {
   onUploadComplete: () => void;
+  /** A plain user cannot upload — /api/upload is admin-only — so drag-and-drop stays off too. */
+  disabled: boolean;
 }
 
-export function useBookUpload({ onUploadComplete }: UseBookUploadOptions) {
+export function useBookUpload({ onUploadComplete, disabled }: UseBookUploadOptions) {
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
   const { enqueueFiles, registerRefresh, setCurrentPath } = useUpload();
 
   const handleFileUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (disabled) return;
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
     setCurrentPath('/');
     await enqueueFiles(Array.from(files), '/');
     e.target.value = '';
-  }, [enqueueFiles, setCurrentPath]);
+  }, [disabled, enqueueFiles, setCurrentPath]);
 
   const handleDragEnter = useCallback((e: DragEvent) => {
     e.preventDefault(); e.stopPropagation();
@@ -50,6 +53,7 @@ export function useBookUpload({ onUploadComplete }: UseBookUploadOptions) {
     const unregisterRefresh = registerRefresh((path) => {
       if (path === '/') onUploadComplete();
     });
+    if (disabled) return unregisterRefresh;
     document.addEventListener('dragenter', handleDragEnter);
     document.addEventListener('dragover', handleDragOver);
     document.addEventListener('dragleave', handleDragLeave);
@@ -61,7 +65,7 @@ export function useBookUpload({ onUploadComplete }: UseBookUploadOptions) {
       document.removeEventListener('dragleave', handleDragLeave);
       document.removeEventListener('drop', handleDrop);
     };
-  }, [handleDragEnter, handleDragOver, handleDragLeave, handleDrop, onUploadComplete, registerRefresh, setCurrentPath]);
+  }, [disabled, handleDragEnter, handleDragOver, handleDragLeave, handleDrop, onUploadComplete, registerRefresh, setCurrentPath]);
 
   return { isDragging, setIsDragging, handleFileUpload };
 }

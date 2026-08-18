@@ -13,6 +13,7 @@ import {
 } from '@/lib/books/recommendationStorage';
 import { createLogger } from '@/lib/logger';
 import { loadPromptSettings } from '@/lib/books/promptSettings';
+import { getLlmProviderConfig, MISSING_LLM_KEY_MESSAGE, requestChatCompletion } from '@/lib/books/llmProvider';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,7 +49,7 @@ function parseJsonObject(value: string): Record<string, any> {
   } catch {}
   const start = candidate.indexOf('{');
   const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) throw new Error('DeepSeek returned no JSON');
+  if (start === -1 || end === -1 || end <= start) throw new Error('LLM returned no JSON');
   return JSON.parse(candidate.slice(start, end + 1));
 }
 
@@ -141,35 +142,27 @@ function loadBooksForAiByIds(groupId: string, bookIds: Iterable<number>): BookFo
   return books;
 }
 
-async function callDeepSeek(messages: Array<{ role: 'system' | 'user'; content: string }>, temperature = 0.25) {
-  const apiKey = process.env['DEEPSEEK_API_KEY'];
-  if (!apiKey) {
-    return { error: NextResponse.json({ error: 'DEEPSEEK_API_KEY is not configured' }, { status: 400 }) };
+async function callLlm(messages: Array<{ role: 'system' | 'user'; content: string }>, temperature = 0.25) {
+  const config = getLlmProviderConfig();
+  if (!config) {
+    return { error: NextResponse.json({ error: MISSING_LLM_KEY_MESSAGE }, { status: 400 }) };
   }
 
-  const response = await fetch('https://api.deepseek.com/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: process.env['DEEPSEEK_MODEL'] || 'deepseek-chat',
-      temperature,
-      response_format: { type: 'json_object' },
-      messages,
-    }),
-  });
+  const response = await requestChatCompletion({
+    messages,
+    temperature,
+    responseFormat: { type: 'json_object' },
+  }, config);
 
   if (!response.ok) {
     const body = await response.text().catch(() => '');
-    return { error: NextResponse.json({ error: `DeepSeek request failed: ${response.status}`, details: body.slice(0, 500) }, { status: 502 }) };
+    return { error: NextResponse.json({ error: `${config.label} request failed: ${response.status}`, details: body.slice(0, 500) }, { status: 502 }) };
   }
 
   const data = await response.json();
   const content = data?.choices?.[0]?.message?.content;
   if (typeof content !== 'string') {
-    return { error: NextResponse.json({ error: 'DeepSeek returned an empty response' }, { status: 502 }) };
+    return { error: NextResponse.json({ error: `${config.label} returned an empty response` }, { status: 502 }) };
   }
 
   return { parsed: parseJsonObject(content) };
@@ -218,7 +211,7 @@ async function buildRecommendation(groupId: string, topic: string) {
   const books = shortlist.books;
   const knownIds = new Set(books.map(book => book.id));
   const prompts = loadPromptSettings();
-  const response = await callDeepSeek([
+  const response = await callLlm([
     {
       role: 'system',
       content: prompts.recommendation.system,
@@ -287,7 +280,7 @@ async function buildStudyPlan(groupId: string, recommendation: SavedBookRecommen
   const selectedIds = new Set(recommendation.books.length ? recommendation.books.map(book => book.bookId) : recommendation.bookIds);
   const selectedBooks = loadBooksForAiByIds(groupId, selectedIds);
   const prompts = loadPromptSettings();
-  const response = await callDeepSeek([
+  const response = await callLlm([
     {
       role: 'system',
       content: prompts.studyPlan.system,
@@ -315,7 +308,7 @@ async function reviewUserBook(groupId: string, recommendation: SavedBookRecommen
   const selectedBooks = loadBooksForAiByIds(groupId, selectedIds);
 
   const prompts = loadPromptSettings();
-  const response = await callDeepSeek([
+  const response = await callLlm([
     {
       role: 'system',
       content: prompts.reviewBook.system,

@@ -44,6 +44,20 @@ export const BOOK_MIME_TYPES = [
 
 export const BOOK_EXTENSIONS = ['epub', 'pdf', 'mobi', 'azw', 'azw3', 'fb2', 'djvu', 'djv', 'cbz', 'cbr'];
 
+/**
+ * Library-wide counters for the header line and the category sidebar. Computed
+ * by SQLite (see `getBookFacets`) rather than by counting a full client-side
+ * list, so they no longer depend on the browser holding every book.
+ */
+export interface BookFacets {
+  /** Books in the group, ignoring the current category and search. */
+  total: number;
+  totalSize: number;
+  authorCount: number;
+  /** Book count per category id; a blank category counts as `uncategorized`. */
+  categories: Record<string, number>;
+}
+
 export interface BookCategory {
   id: string;
   name: string;

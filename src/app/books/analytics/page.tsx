@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -12,6 +12,7 @@ import {
   Download,
   FilePlus2,
   FileText,
+  Image as ImageIcon,
   Folder,
   HardDrive,
   ListChecks,
@@ -165,6 +166,7 @@ interface SearchIndexWorkerStatus {
   running: boolean;
   paused: boolean;
   processing: boolean;
+  hasLease?: boolean;
   lastTickAt: number | null;
   lastProcessed: number;
   lastCompleted: number;
@@ -198,6 +200,7 @@ interface SearchIndexResponse {
   queuedEmbeddingJobs?: number;
   queuedExtractTextJobs?: number;
   queuedMetadataJobs?: number;
+  queuedCoverJobs?: number;
   queuedAiMetadataJobs?: number;
 }
 
@@ -268,6 +271,19 @@ function normalizeRecommendation(raw: Partial<SavedBookRecommendation>): SavedBo
   if (raw.retrievalDiagnostics) normalized.retrievalDiagnostics = raw.retrievalDiagnostics;
   return normalized;
 }
+
+/**
+ * What each slider in "Веса поиска" actually multiplies in the final score
+ * (see `scoreCandidate` in lib/books/searchService). Shown on hover so the
+ * panel stays compact.
+ */
+const WEIGHT_HINTS: Record<"keyword" | "semantic" | "metadata" | "exact" | "content", string> = {
+  keyword: "Совпадение слов запроса с названием, автором, тегами и описанием (полнотекстовый поиск). Основной вес: поднимайте, если ищут по словам из названия и получают мусор.",
+  semantic: "Близость по смыслу через embeddings — находит книги, где нужных слов нет вовсе. Учитывается только у книг с embeddings; у остальных этот вес автоматически переливается в keyword. Поднимайте для запросов «по теме».",
+  metadata: "Полнота карточки книги: есть автор, год, описание, теги, извлечённый текст. Поднимайте, чтобы вверх шли нормально заполненные книги, а не голые имена файлов.",
+  exact: "Бонус за точное вхождение фразы запроса в название или автора. Поднимайте, если книги ищут по точному названию.",
+  content: "Бонус книгам, у которых извлечён текст первых страниц (кнопка Extract). Небольшая добавка за «проиндексирована глубже».",
+};
 
 export default function BookAnalyticsPage() {
   const [diskItems, setDiskItems] = useState<DiskItem[]>([]);
@@ -539,7 +555,7 @@ export default function BookAnalyticsPage() {
       applyIndexResponse(data);
 
       if (action.startsWith("enqueue-")) {
-        const queued = (data.queuedExtractTextJobs ?? 0) + (data.queuedEmbeddingJobs ?? 0) + (data.queuedMetadataJobs ?? 0) + (data.queuedAiMetadataJobs ?? 0);
+        const queued = (data.queuedExtractTextJobs ?? 0) + (data.queuedEmbeddingJobs ?? 0) + (data.queuedMetadataJobs ?? 0) + (data.queuedAiMetadataJobs ?? 0) + (data.queuedCoverJobs ?? 0);
         if (queued > 0 && data.worker?.running !== true) {
           const startRes = await fetch(`/api/books/search-index?action=start-worker`, { method: "POST" });
           const startData = await startRes.json().catch(() => ({})) as SearchIndexResponse;
@@ -723,10 +739,11 @@ export default function BookAnalyticsPage() {
     icon: ReactNode;
     title?: string;
   }> = [
-    { type: "embedding", label: "Embeddings", enqueueAction: "enqueue-embeddings", cancelAction: "cancel-embeddings", icon: <Database size={16} /> },
-    { type: "extract-text", label: "Extract", enqueueAction: "enqueue-extract-text", cancelAction: "cancel-extract-text", icon: <FileText size={16} /> },
-    { type: "extract-metadata", label: "Metadata", enqueueAction: "enqueue-metadata", cancelAction: "cancel-metadata", icon: <FilePlus2 size={16} /> },
-    { type: "ai-metadata", label: "AI metadata", enqueueAction: "enqueue-ai-metadata", cancelAction: "cancel-ai-metadata", icon: <Sparkles size={16} />, title: "DeepSeek генерирует description/tags" },
+    { type: "embedding", label: "Embeddings", enqueueAction: "enqueue-embeddings", cancelAction: "cancel-embeddings", icon: <Database size={16} />, title: "Посчитать векторы для смыслового поиска у книг, где их ещё нет. Без них вес semantic по книге не работает" },
+    { type: "extract-text", label: "Extract", enqueueAction: "enqueue-extract-text", cancelAction: "cancel-extract-text", icon: <FileText size={16} />, title: "Вытащить оглавление и первые страницы из файлов. Нужен для AI metadata и для веса content" },
+    { type: "cover", label: "Covers", enqueueAction: "enqueue-cover", cancelAction: "cancel-cover", icon: <ImageIcon size={16} />, title: "Заранее достать обложки, чтобы страница книг открывалась из кеша" },
+    { type: "extract-metadata", label: "Metadata", enqueueAction: "enqueue-metadata", cancelAction: "cancel-metadata", icon: <FilePlus2 size={16} />, title: "Прочитать метаданные из самих файлов (epub, pdf, fb2): автор, год, описание. Заполняет только пустые поля, уже введённые данные не трогает. Бесплатно, LLM не участвует" },
+    { type: "ai-metadata", label: "AI metadata", enqueueAction: "enqueue-ai-metadata", cancelAction: "cancel-ai-metadata", icon: <Sparkles size={16} />, title: "LLM дописывает описание и теги книгам, у которых их нет — по названию и первым страницам. Платные запросы к OpenRouter, сначала имеет смысл прогнать Extract и Metadata" },
   ];
 
   const openPicker = (recommendation: SavedBookRecommendation) => {
@@ -780,7 +797,7 @@ export default function BookAnalyticsPage() {
             <strong>Веса поиска</strong>
             <span style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
               {(["keyword", "semantic", "metadata", "exact", "content"] as const).map(key => (
-                <label key={key} style={{ display: "flex", flexDirection: "column", fontSize: "12px", minWidth: "120px" }}>
+                <label key={key} title={WEIGHT_HINTS[key]} style={{ display: "flex", flexDirection: "column", fontSize: "12px", minWidth: "120px", cursor: "help" }}>
                   {key} {weights[key].toFixed(2)}
                   <input
                     type="range"
@@ -795,10 +812,17 @@ export default function BookAnalyticsPage() {
             </span>
           </div>
           <div className={styles["workerActions"]}>
-            <button className={styles["indexButton"]} onClick={resetWeights}>
+            <button className={styles["indexButton"]} onClick={resetWeights} title="Вернуть заводские значения: keyword 0.45 · semantic 0.35 · metadata 0.10 · exact 0.07 · content 0.03">
               <RefreshCw size={16} /> Сбросить веса
             </button>
           </div>
+          <p className={styles["panelHint"]}>
+            Из чего складывается место книги в выдаче: <b>keyword</b> — совпадение слов запроса, <b>semantic</b> — близость по смыслу,
+            {" "}<b>metadata</b> — полнота карточки книги, <b>exact</b> — точное совпадение названия, <b>content</b> — извлечён текст книги.
+            {" "}Наведите на ползунок, чтобы прочитать подробнее.
+            {" "}Важна пропорция весов, а не их сумма: правьте по одному ползунку на 0.05–0.1, затем прогоняйте тестовый поиск ниже и <b>Eval</b> — recall должен расти, а не падать.
+            {" "}Значения применяются сразу и действуют на весь поиск по библиотеке, включая подборки.
+          </p>
         </div>
       )}
 
@@ -809,18 +833,25 @@ export default function BookAnalyticsPage() {
           {evalResult && <em>recall@20 {formatRecall(evalResult.recallAt20)} · recall@50 {formatRecall(evalResult.recallAt50)} · без metadata top20 {evalResult.noMetadataTop20}</em>}
         </div>
         <div className={styles["workerActions"]}>
-          <button className={styles["indexButton"]} onClick={saveDiagnosticAsEval} disabled={evalBusy || diagnosticResults.length === 0}>
+          <button className={styles["indexButton"]} onClick={saveDiagnosticAsEval} disabled={evalBusy || diagnosticResults.length === 0} title="Сохранить текущую выдачу тестового поиска как правильный ответ для этого запроса. Кнопка доступна, когда ниже есть результаты поиска">
             <CheckCircle2 size={16} /> Эталон
           </button>
-          <button className={styles["indexButton"]} onClick={runQualityEval} disabled={evalBusy || !evalSet || evalSet.evaluatedQueryCount === 0}>
+          <button className={styles["indexButton"]} onClick={runQualityEval} disabled={evalBusy || !evalSet || evalSet.evaluatedQueryCount === 0} title="Повторить все сохранённые эталонные запросы и посчитать, какая доля эталонных книг вернулась в топ-20 и топ-50">
             <ListChecks size={16} /> {evalBusy ? "Считаю..." : "Eval"}
           </button>
         </div>
+        <p className={styles["panelHint"]}>
+          Линейка для весов поиска: показывает, стало после правки лучше или хуже, вместо «на глаз».
+          {" "}Как пользоваться: введите запрос в тестовом поиске ниже, нажмите <b>Найти</b>, убедитесь, что выдача правильная, и нажмите <b>Эталон</b> — она сохранится как верный ответ для этого запроса.
+          {" "}Наберите 5–10 разных запросов и жмите <b>Eval</b>.
+          {" "}<b>recall@20 / recall@50</b> — какая доля эталонных книг вернулась в топ-20 и топ-50, больше — лучше.
+          {" "}<b>без metadata top20</b> — сколько книг в топ-20 с полупустыми карточками, меньше — лучше (лечится кнопками Metadata и AI metadata).
+        </p>
       </div>
 
       <div className={styles["workerPanel"]}>
         <div className={styles["workerStatus"]}>
-          <strong>{workerStatus?.running ? workerStatus.paused ? "Worker на паузе" : workerStatus.processing ? "Worker обрабатывает" : "Worker запущен" : "Worker остановлен"}</strong>
+          <strong>{workerStatus?.running ? workerStatus.paused ? "Worker на паузе" : workerStatus.hasLease === false ? "Worker ждёт лиз" : workerStatus.processing ? "Worker обрабатывает" : "Worker запущен" : "Worker остановлен"}</strong>
           <span>
             {workerStatus?.lastTickAt ? `тик ${formatDate(workerStatus.lastTickAt)}` : "тик ещё не выполнялся"}
             {workerStatus ? ` · ok ${workerStatus.lastCompleted} · fail ${workerStatus.lastFailed}` : ""}
@@ -838,18 +869,25 @@ export default function BookAnalyticsPage() {
           {queueActions.map(action => {
             const pending = indexStats?.pendingByType?.[action.type] ?? 0;
             return (
-              <button key={action.type} className={`${styles["indexButton"]} ${pending > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => pending > 0 ? runIndexAction(action.cancelAction) : runIndexAction(action.enqueueAction, "&limit=100000")} disabled={indexBusy} title={action.title}>
-                {action.icon} {action.label}{pending > 0 ? ` (${pending})` : ""}
-              </button>
+              <Fragment key={action.type}>
+                <button className={`${styles["indexButton"]} ${pending > 0 ? styles["indexButtonActive"] : ""}`} onClick={() => runIndexAction(action.enqueueAction, "&limit=100000")} disabled={indexBusy} title={action.title}>
+                  {action.icon} {action.label}{pending > 0 ? ` (${pending})` : ""}
+                </button>
+                {pending > 0 && (
+                  <button className={styles["iconBtn"]} onClick={() => runIndexAction(action.cancelAction)} disabled={indexBusy} title={`Очистить очередь ${action.label}`} aria-label={`Очистить очередь ${action.label}`}>
+                    <X size={16} />
+                  </button>
+                )}
+              </Fragment>
             );
           })}
-          <button className={styles["indexButton"]} onClick={() => runIndexAction("rebuild-editions")} disabled={indexBusy} title="Пересобрать edition groups">
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("rebuild-editions")} disabled={indexBusy} title="Пересобрать группы изданий: одна и та же книга в разных файлах и форматах склеивается в одну запись. От этого зависит галочка «Свернуть издания» и счётчик дублей. Запускать после крупной загрузки книг">
             <BookOpen size={16} /> Editions
           </button>
           <button className={styles["indexButton"]} onClick={() => runIndexAction("cleanup-embeddings")} disabled={indexBusy || !indexStats?.staleEmbeddingRows}>
             <Trash2 size={16} /> Cleanup
           </button>
-          <button className={styles["indexButton"]} onClick={() => runIndexAction("export-db")} disabled={indexBusy}>
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("export-db")} disabled={indexBusy} title="Сохранить снимок базы поиска в data/backups/book-search-<дата>.db. Резервная копия индекса — делайте её перед Rebuild или Cleanup, файл никуда не выгружается">
             <Download size={16} /> Export
           </button>
           <button className={styles["iconBtn"]} onClick={() => runIndexAction("start-worker")} disabled={indexBusy || workerStatus?.running === true} title="Запустить worker" aria-label="Запустить worker">

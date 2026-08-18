@@ -1,6 +1,9 @@
 import { getDb } from '@/lib/diskIndex/db';
 import { buildEmbeddingContent, contentHash, createEmbeddingProvider, getEmbeddingProviderConfig, isEmbeddingProviderEnabled, type EmbeddingRequest } from './embeddingProvider';
-import { MAX_STRUCTURED_SAMPLE_BYTES, downloadBookSample, extractBookSampleText, getBookExtension } from './textExtractor';
+import { MAX_STRUCTURED_SAMPLE_BYTES, downloadBookSample, extractBookText, getBookExtension } from './textExtractor';
+import { coverCacheKey, hasCachedCover, withCoverCache } from './coverCache';
+import { PERMANENT_PREFIX } from './zipRange';
+import { loadEpubCover } from './coverService';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES } from './types';
 import {
   applyPartialBookMetadata,
@@ -149,6 +152,30 @@ export function enqueueMissingExtractTextJobs(groupId: string, limit = 200): num
   return enqueueBookIndexJobs(rows.map(row => row.id), 'extract-text', 160);
 }
 
+/**
+ * Queues cover extraction for books whose cover is not cached yet, so the grid
+ * is served from disk instead of paying several Telegram round trips per card
+ * the first time someone scrolls past it.
+ */
+export function enqueueMissingCoverJobs(groupId: string, limit = 500): number {
+  const database = getBookSearchDb();
+  const rows = database.prepare(`
+    SELECT id
+    FROM books
+    WHERE group_id = ?
+      AND deleted_at IS NULL
+      AND lower(filename) LIKE '%.epub'
+    ORDER BY metadata_score DESC, updated_at DESC
+  `).all(groupId) as Array<{ id: number }>;
+
+  const pending: number[] = [];
+  for (const row of rows) {
+    if (pending.length >= limit) break;
+    if (!hasCachedCover(coverCacheKey(groupId, row.id))) pending.push(row.id);
+  }
+  return enqueueBookIndexJobs(pending, 'cover', 170);
+}
+
 export function enqueueMissingMetadataJobs(groupId: string, limit = 500): number {
   const database = getBookSearchDb();
   const rows = database.prepare(`
@@ -216,19 +243,28 @@ export function cancelPendingJobsByType(type: string): number {
   return result.changes;
 }
 
-const STUCK_JOB_TIMEOUT_MS = 5 * 60 * 1000;
+/** Headroom over the slowest single job (a 16 MB Telegram download) so the sweep only catches truly abandoned rows. */
+const STUCK_JOB_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * Resets jobs stuck in 'running' state (e.g. from a crashed/restarted worker).
+ * Must stay callable without the worker: if it only ran inside the job loop, a
+ * dead worker would leave those jobs blocked forever.
+ */
+export function requeueStuckBookIndexJobs(): number {
+  return getBookSearchDb().prepare(`
+    UPDATE book_index_jobs
+    SET status = 'pending', run_after = 0
+    WHERE status = 'running'
+      AND updated_at < ?
+  `).run(Date.now() - STUCK_JOB_TIMEOUT_MS).changes;
+}
 
 export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResult> {
   const database = getBookSearchDb();
   const now = Date.now();
 
-  // Reset jobs stuck in 'running' state (e.g. from a crashed/restarted worker)
-  database.prepare(`
-    UPDATE book_index_jobs
-    SET status = 'pending', run_after = 0
-    WHERE status = 'running'
-      AND updated_at < ?
-  `).run(now - STUCK_JOB_TIMEOUT_MS);
+  requeueStuckBookIndexJobs();
 
   const jobs = database.prepare(`
     SELECT id, book_id, type, attempts
@@ -280,7 +316,19 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
   const extractTextJobs = otherJobs.filter(job => job.type === 'extract-text');
   const extractMetadataJobs = otherJobs.filter(job => job.type === 'extract-metadata');
   const aiMetadataJobs = otherJobs.filter(job => job.type === 'ai-metadata');
-  const remainingJobs = otherJobs.filter(job => job.type !== 'extract-text' && job.type !== 'extract-metadata' && job.type !== 'ai-metadata');
+  const coverJobs = otherJobs.filter(job => job.type === 'cover');
+  const handledTypes = new Set(['extract-text', 'extract-metadata', 'ai-metadata', 'cover']);
+  const remainingJobs = otherJobs.filter(job => !handledTypes.has(job.type));
+
+  if (coverJobs.length > 0) {
+    const result = await processConcurrentJobs(
+      coverJobs,
+      parsePositiveInt(process.env['BOOK_COVER_CONCURRENCY'], 4),
+      job => processCoverJob(job.book_id),
+    );
+    completed += result.completed;
+    failed += result.failed;
+  }
 
   if (extractTextJobs.length > 0) {
     const result = await processConcurrentJobs(
@@ -305,7 +353,7 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
   if (aiMetadataJobs.length > 0) {
     if (!isAiMetadataProviderEnabled()) {
       disabled = true;
-      const stmt = database.prepare(`UPDATE book_index_jobs SET error = 'DEEPSEEK_API_KEY missing', updated_at = ?, run_after = ? WHERE id = ?`);
+      const stmt = database.prepare(`UPDATE book_index_jobs SET error = 'OPENROUTER_API_KEY missing', updated_at = ?, run_after = ? WHERE id = ?`);
       const updateAt = Date.now();
       for (const job of aiMetadataJobs) stmt.run(updateAt, updateAt + 60 * 60 * 1000, job.id);
     } else {
@@ -411,6 +459,7 @@ async function processConcurrentJobs(
   if (jobs.length === 0) return { completed: 0, failed: 0 };
   const database = getBookSearchDb();
   const markDone = database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`);
+  const touch = database.prepare(`UPDATE book_index_jobs SET updated_at = ? WHERE id = ?`);
   const concurrency = Math.max(1, Math.min(jobs.length, concurrencyLimit));
   let cursor = 0;
   let completed = 0;
@@ -421,6 +470,9 @@ async function processConcurrentJobs(
       const job = jobs[cursor];
       cursor += 1;
       if (job === undefined) return;
+      // Stamp when this job actually starts, not when the batch did: the stuck-job
+      // sweep reads updated_at, and a long batch must not look abandoned.
+      touch.run(Date.now(), job.id);
       try {
         await handler(job);
         markDone.run(Date.now(), job.id);
@@ -437,7 +489,12 @@ async function processConcurrentJobs(
 
 function markJobFailed(database: ReturnType<typeof getBookSearchDb>, job: { id: number; attempts: number }, error: unknown): void {
   const attempts = job.attempts + 1;
-  const status = attempts >= 5 ? 'failed' : 'pending';
+  const message = error instanceof Error ? error.message : String(error);
+  // A file that is not a ZIP will not become one. Retrying such jobs five times
+  // apiece keeps them at the head of the queue and starves the books that can
+  // actually be processed.
+  const permanent = message.startsWith(PERMANENT_PREFIX);
+  const status = permanent || attempts >= 5 ? 'failed' : 'pending';
   const backoffMs = Math.min(60 * 60 * 1000, 2 ** attempts * 30 * 1000);
   database.prepare(`
     UPDATE book_index_jobs
@@ -446,7 +503,7 @@ function markJobFailed(database: ReturnType<typeof getBookSearchDb>, job: { id: 
   `).run(
     status,
     attempts,
-    error instanceof Error ? error.message.slice(0, 1000) : String(error).slice(0, 1000),
+    message.slice(0, 1000),
     Date.now(),
     Date.now() + backoffMs,
     job.id,
@@ -521,12 +578,37 @@ async function processExtractTextJob(bookId: number): Promise<void> {
   if (!row) return;
 
   const chunkIds = parseNumberArray(row.chunk_ids_json);
-  const messageId = row.is_chunked === 1 && chunkIds[0] !== undefined ? chunkIds[0] : row.id;
+  // Every part, not just the first: a chunked upload is one logical file, and
+  // an EPUB read from its opening chunk alone has no index to parse.
+  const messageIds = row.is_chunked === 1 && chunkIds.length > 0 ? chunkIds : [row.id];
   const extension = getBookExtension(row.filename ?? '');
-  const maxBytes = extension === 'pdf' || extension === 'djvu' || extension === 'djv' ? MAX_STRUCTURED_SAMPLE_BYTES : undefined;
-  const sample = await downloadBookSample(row.group_id, messageId, maxBytes);
-  const firstPages = await extractBookSampleText(sample, extension);
+  const firstPages = await extractBookText(row.group_id, messageIds, extension);
   updateBookExtractedText(row.id, firstPages);
+}
+
+async function processCoverJob(bookId: number): Promise<void> {
+  const database = getBookSearchDb();
+  const row = database.prepare(`
+    SELECT id, group_id, is_chunked, chunk_ids_json
+    FROM books
+    WHERE id = ?
+      AND deleted_at IS NULL
+  `).get(bookId) as {
+    id: number;
+    group_id: string;
+    is_chunked: number | null;
+    chunk_ids_json: string | null;
+  } | undefined;
+  if (!row) return;
+
+  // Keyed by the book id the page links to, so the route reads exactly what
+  // this writes.
+  const key = coverCacheKey(row.group_id, row.id);
+  if (hasCachedCover(key)) return;
+
+  const chunkIds = parseNumberArray(row.chunk_ids_json);
+  const targetIds = row.is_chunked === 1 && chunkIds.length > 0 ? chunkIds : [row.id];
+  await withCoverCache(key, () => loadEpubCover(row.group_id, targetIds));
 }
 
 async function processExtractMetadataJob(bookId: number): Promise<void> {

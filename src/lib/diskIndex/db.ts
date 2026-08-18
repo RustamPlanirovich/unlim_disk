@@ -3,6 +3,7 @@ import path from 'path';
 import Database from 'better-sqlite3';
 import type { DiskIndex, DiskIndexFileItem, DiskIndexFolderItem, DiskIndexItem } from './types';
 import { getDataDir } from '@/lib/paths';
+import { BOOK_EXTENSIONS, BOOK_MIME_TYPES, type BookFacets } from '@/lib/books/types';
 
 const DATA_DIR = getDataDir();
 const DB_FILE = path.join(DATA_DIR, 'disk.db');
@@ -21,6 +22,12 @@ function getDatabase(): Database.Database {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
+  // SQLite's own lower() only folds ASCII, so a search for "толстой" would miss
+  // "Толстой". The library search runs through this instead, which keeps the
+  // matching identical to the client-side matchesDiskIndexSearch it replaced.
+  db.function('lower_u', { deterministic: true }, (value: unknown) => (
+    typeof value === 'string' ? value.toLowerCase() : value as null
+  ));
   initDb(db);
   runMigrations(db);
   return db;
@@ -227,6 +234,15 @@ const MIGRATIONS: Array<{ description: string; up: string | ((database: Database
     // is what made picking backup candidates take minutes.
     description: 'index items by identity for backup matching',
     up: `CREATE INDEX IF NOT EXISTS idx_items_identity ON items(group_id, path, name) WHERE deleted_at IS NULL AND type = 'file'`,
+  },
+  {
+    // The library lists a group's files ordered by name, which is not the same
+    // order as idx_items_group_path (path first). Without this index the default
+    // sort has to read and sort every file in the group — ~40k rows, ~170ms —
+    // for each page of fifty. With it the first pages come straight off the
+    // index in single-digit milliseconds.
+    description: 'index files by name for library paging',
+    up: `CREATE INDEX IF NOT EXISTS idx_items_group_type_name ON items(group_id, type, name COLLATE NOCASE, id) WHERE deleted_at IS NULL`,
   },
 ];
 
@@ -699,6 +715,138 @@ export function listGroupFiles(
     LIMIT @limit OFFSET @offset
   `).all({ groupId, limit: limit ?? -1, offset }) as any[];
   return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+}
+
+// ---------------------------------------------------------------------------
+// Library
+//
+// The books page used to pull every row of the group into the browser — ~16 MB
+// of JSON for forty thousand files, in forty sequential requests — and filter,
+// sort and page it there. These queries do that work in SQLite, so painting the
+// library costs one query for the fifty rows actually on screen plus two
+// aggregates for the counters, whatever the library's size.
+// ---------------------------------------------------------------------------
+
+export type BookSortField = 'title' | 'author' | 'year' | 'date' | 'size';
+
+export interface BookQuery {
+  /** Category id, `uncategorized`, or `all`/omitted for every category. */
+  category?: string;
+  /** Substring match over filename, author, description, year and tags. */
+  search?: string;
+  sortBy?: BookSortField;
+  sortOrder?: 'asc' | 'desc';
+  /** Omit or pass 0 for every match — the ACL path needs the whole set. */
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * Identifies a book row the way the library used to in the browser: by mime
+ * type, falling back to the filename extension. Both lists are our own
+ * constants, but they are checked before interpolation so that editing one
+ * cannot turn it into SQL.
+ */
+const BOOK_FILTER_SQL = (() => {
+  const mimes = BOOK_MIME_TYPES.filter(mime => /^[a-z0-9.+/-]+$/i.test(mime));
+  const extensions = BOOK_EXTENSIONS.filter(ext => /^[a-z0-9]+$/i.test(ext));
+  const byMime = `mime_type IN (${mimes.map(mime => `'${mime}'`).join(', ')})`;
+  // LIKE is ASCII-case-insensitive, so this catches '.PDF' as well as '.pdf'.
+  const byExtension = extensions.map(ext => `name LIKE '%.${ext}'`).join(' OR ');
+  return `(${byMime} OR ${byExtension})`;
+})();
+
+const BOOK_CATEGORY_SQL = `COALESCE(NULLIF(category, ''), 'uncategorized')`;
+
+const BOOK_SEARCH_COLUMNS = ['name', 'author', 'description', 'year', 'tags'];
+
+const BOOK_SORT_SQL: Record<BookSortField, (direction: 'ASC' | 'DESC') => string> = {
+  title:  direction => `name COLLATE NOCASE ${direction}, id ASC`,
+  author: direction => `COALESCE(author, '') COLLATE NOCASE ${direction}, name COLLATE NOCASE ASC, id ASC`,
+  year:   direction => `CAST(COALESCE(NULLIF(year, ''), '0') AS INTEGER) ${direction}, name COLLATE NOCASE ASC, id ASC`,
+  date:   direction => `COALESCE(date, 0) ${direction}, id ${direction}`,
+  size:   direction => `COALESCE(size, 0) ${direction}, name COLLATE NOCASE ASC, id ASC`,
+};
+
+function bookWhere(query: BookQuery): { sql: string; params: Record<string, unknown> } {
+  const params: Record<string, unknown> = {};
+  let sql = `group_id = @groupId AND type = 'file' AND deleted_at IS NULL AND ${BOOK_FILTER_SQL}`;
+
+  if (query.category && query.category !== 'all') {
+    sql += ` AND ${BOOK_CATEGORY_SQL} = @category`;
+    params['category'] = query.category;
+  }
+
+  const search = query.search?.trim().toLowerCase();
+  if (search) {
+    // Already lowercased here, so lower_u only has to run on the column side.
+    const clauses = BOOK_SEARCH_COLUMNS.map(column => `instr(lower_u(COALESCE(${column}, '')), @search) > 0`);
+    sql += ` AND (${clauses.join(' OR ')})`;
+    params['search'] = search;
+  }
+
+  return { sql, params };
+}
+
+function bookOrderBy(query: BookQuery): string {
+  const direction = query.sortOrder === 'desc' ? 'DESC' : 'ASC';
+  const field: BookSortField = query.sortBy && query.sortBy in BOOK_SORT_SQL ? query.sortBy : 'title';
+  return BOOK_SORT_SQL[field](direction);
+}
+
+/** One page of the group's books — filtered, sorted and sliced by SQLite. */
+export function listBooks(groupId: string, query: BookQuery = {}): DiskIndexFileItem[] {
+  const { sql, params } = bookWhere(query);
+  const rows = getDatabase().prepare(`
+    SELECT * FROM items
+    WHERE ${sql}
+    ORDER BY ${bookOrderBy(query)}
+    LIMIT @limit OFFSET @offset
+  `).all({
+    ...params,
+    groupId,
+    limit: query.limit && query.limit > 0 ? query.limit : -1,
+    offset: query.offset ?? 0,
+  }) as any[];
+  return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+}
+
+/** How many books match `query`, ignoring its paging. */
+export function countBooks(groupId: string, query: BookQuery = {}): number {
+  const { sql, params } = bookWhere(query);
+  const row = getDatabase().prepare(`
+    SELECT COUNT(*) AS count FROM items WHERE ${sql}
+  `).get({ ...params, groupId }) as { count: number };
+  return row.count;
+}
+
+/**
+ * Counters for the category sidebar and the header line. Deliberately over the
+ * whole library rather than the current query — that is what the counts meant
+ * when they were computed from the full client-side list.
+ */
+export function getBookFacets(groupId: string): BookFacets {
+  const { sql } = bookWhere({});
+  const database = getDatabase();
+
+  const totals = database.prepare(`
+    SELECT
+      COUNT(*) AS total,
+      COALESCE(SUM(COALESCE(size, 0)), 0) AS totalSize,
+      COUNT(DISTINCT NULLIF(author, '')) AS authorCount
+    FROM items WHERE ${sql}
+  `).get({ groupId }) as { total: number; totalSize: number; authorCount: number };
+
+  const rows = database.prepare(`
+    SELECT ${BOOK_CATEGORY_SQL} AS category, COUNT(*) AS count
+    FROM items WHERE ${sql}
+    GROUP BY category
+  `).all({ groupId }) as Array<{ category: string; count: number }>;
+
+  const categories: Record<string, number> = {};
+  for (const row of rows) categories[row.category] = row.count;
+
+  return { ...totals, categories };
 }
 
 /** Every live item in a group. Only for callers that genuinely need them all. */

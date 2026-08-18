@@ -1,5 +1,6 @@
 import { createLogger } from '@/lib/logger';
 import { WorkerLease } from '@/lib/state/lease';
+import { telegramPriorityStorage } from '@/lib/telegram/queue';
 import { processBookIndexJobs } from './indexer';
 import { checkpointBookSearchDb } from './searchDb';
 
@@ -16,6 +17,8 @@ export interface BookIndexWorkerStatus {
   running: boolean;
   paused: boolean;
   processing: boolean;
+  /** False while another process still owns the lease; the worker keeps retrying. */
+  hasLease: boolean;
   lastTickAt: number | null;
   lastProcessed: number;
   lastCompleted: number;
@@ -35,6 +38,7 @@ class BookIndexWorker {
   private running = false;
   private paused = false;
   private processing = false;
+  private waitingForLease = false;
   private lastTickAt: number | null = null;
   private lastWalCheckpointAt = 0;
   private lastProcessed = 0;
@@ -44,11 +48,10 @@ class BookIndexWorker {
 
   start(): BookIndexWorkerStatus {
     if (this.running) return this.getStatus();
-    if (!this.lease.acquire()) {
-      logger.info('Another process holds the book-index-worker lease');
-      return this.getStatus();
-    }
 
+    // The lease is acquired lazily in tick(), not here: on a restart the dying
+    // process can still hold it for up to its TTL, and a one-shot acquire would
+    // leave this process idle forever once that lease expired unclaimed.
     this.running = true;
     this.paused = false;
     this.timer = setInterval(() => {
@@ -73,6 +76,7 @@ class BookIndexWorker {
     }
     this.running = false;
     this.processing = false;
+    this.waitingForLease = false;
     this.lease.release();
     logger.info('Stopped');
     return this.getStatus();
@@ -100,6 +104,7 @@ class BookIndexWorker {
       running: this.running,
       paused: this.paused,
       processing: this.processing,
+      hasLease: this.lease.isHeld(),
       lastTickAt: this.lastTickAt,
       lastProcessed: this.lastProcessed,
       lastCompleted: this.lastCompleted,
@@ -110,10 +115,14 @@ class BookIndexWorker {
 
   private async tick(): Promise<void> {
     if (!this.running || this.paused || this.processing) return;
+    if (!this.acquireLease()) return;
     this.processing = true;
     this.lastTickAt = Date.now();
     try {
-      const result = await processBookIndexJobs(JOB_BATCH_SIZE);
+      // Background priority, like every other worker here. At 'high' the batch
+      // competes with interactive requests (book covers) for the same four
+      // Telegram slots and starves them while a large queue drains.
+      const result = await telegramPriorityStorage.run('low', () => processBookIndexJobs(JOB_BATCH_SIZE));
       this.lastProcessed = result.processed;
       this.lastCompleted = result.completed;
       this.lastFailed = result.failed;
@@ -130,6 +139,28 @@ class BookIndexWorker {
       this.processing = false;
       this.maybeCheckpointWal();
     }
+  }
+
+  /**
+   * Takes the lease, retrying on every tick until the previous holder's lease
+   * expires. Logs only on transitions so a long wait cannot flood the log.
+   */
+  private acquireLease(): boolean {
+    if (this.lease.isHeld()) return true;
+    if (!this.lease.acquire()) {
+      if (!this.waitingForLease) {
+        this.waitingForLease = true;
+        logger.info('Another process holds the book-index-worker lease, retrying');
+      }
+      this.lastError = 'Waiting for the book-index-worker lease';
+      return false;
+    }
+    if (this.waitingForLease) {
+      this.waitingForLease = false;
+      logger.info('Acquired the book-index-worker lease');
+    }
+    this.lastError = '';
+    return true;
   }
 
   /**
@@ -186,7 +217,7 @@ export function autostartBookIndexWorker(): BookIndexWorkerAutostartResult {
   const status = workerInstance.start();
   return {
     enabled: status.running,
-    reason: status.running ? 'started' : 'lease-unavailable',
+    reason: status.hasLease ? 'started' : 'started-awaiting-lease',
     status,
   };
 }

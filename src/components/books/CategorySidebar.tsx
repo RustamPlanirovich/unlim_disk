@@ -1,18 +1,20 @@
 'use client';
 
-import { BookMarked, User } from 'lucide-react';
-import type { BookItem, CATEGORIES as CategoriesType } from '@/lib/books/types';
+import { BookMarked } from 'lucide-react';
 import styles from '@/app/books/page.module.css';
 
 interface CategorySidebarProps {
   categories: typeof import('@/lib/books/types').CATEGORIES;
-  books: BookItem[];
+  /** Book count per category id, straight from the server's facets. */
+  counts: Record<string, number>;
+  /** Books in the whole library, for the "all" row. */
+  total: number;
   selectedCategory: string;
   onSelect: (id: string) => void;
   onHide: () => void;
 }
 
-export default function CategorySidebar({ categories, books, selectedCategory, onSelect, onHide }: CategorySidebarProps) {
+export default function CategorySidebar({ categories, counts, total, selectedCategory, onSelect, onHide }: CategorySidebarProps) {
   return (
     <div className={styles['categorySidebar']}>
       <div className={styles['categoryHeader']}>
@@ -22,11 +24,7 @@ export default function CategorySidebar({ categories, books, selectedCategory, o
       </div>
       <div className={styles['categoryList']}>
         {categories.map(cat => {
-          const count = cat.id === 'all'
-            ? books.length
-            : cat.id === 'uncategorized'
-              ? books.filter(b => !b.category || b.category === 'uncategorized').length
-              : books.filter(b => b.category === cat.id).length;
+          const count = cat.id === 'all' ? total : counts[cat.id] ?? 0;
           if (count === 0 && cat.id !== 'all') return null;
           return (
             <button

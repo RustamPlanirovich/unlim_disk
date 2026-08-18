@@ -977,9 +977,9 @@ findRecommendationCandidates(topic, {
 ## Дальнейшее развитие
 
 - [x] Автоизвлечение metadata из EPUB/PDF/FB2 (job-type `extract-metadata`, парсит OPF, PDF Info dict, FB2 `<title-info>`; заполняет только пустые поля).
-- [x] Автогенерация тегов и описаний через DeepSeek (job-type `ai-metadata`, требует `DEEPSEEK_API_KEY`).
-- [x] LLM-query parser: rule-based (`author:`, `year:1990-2000`, `lang:ru`, `"phrase"`) всегда, опциональное расширение через DeepSeek для длинных запросов.
-- [x] Reranker: LLM rerank top-50 через DeepSeek с blend `final = combinedScore * 0.6 + llmScore * 0.4`.
+- [x] Автогенерация тегов и описаний через LLM (job-type `ai-metadata`, требует `OPENROUTER_API_KEY`; legacy-fallback `DEEPSEEK_API_KEY`).
+- [x] LLM-query parser: rule-based (`author:`, `year:1990-2000`, `lang:ru`, `"phrase"`) всегда, опциональное расширение через LLM для длинных запросов.
+- [x] Reranker: LLM rerank top-50 через LLM с blend `final = combinedScore * 0.6 + llmScore * 0.4`.
 - [x] Дедупликация похожих книг и разных изданий: bounded Levenshtein на normalized title + author, таблицы `book_edition_groups`/`book_edition_members`, `collapseEditions` фильтр в поиске.
 - [x] Персональные веса пользователя: keyword/semantic/metadata/exact/content слайдеры на странице analytics, хранятся в `book_search_meta`.
 - [x] Учёт прочитанных книг + рейтинги: таблица `book_user_state` (status, rating, notes), API `/api/books/user-state`, фильтр `excludeRead`.

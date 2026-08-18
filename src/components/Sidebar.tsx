@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   HardDrive, BookOpen, Shield, Settings, X, ChevronLeft,
   ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2, Trash2, Star,
-  Sparkles,
+  Sparkles, Library,
 } from "lucide-react";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
 import { useSectionAccess } from "@/hooks/useSectionAccess";
@@ -25,7 +25,7 @@ interface SidebarProps {
   onGroupsOpen?: (v: boolean) => void;
   onSwitchGroup?: (id: string) => void;
   // active page override (for pages that don't use router)
-  activePage?: "drive" | "books" | "aiAnalytics" | "backup" | "settings" | "favorites";
+  activePage?: "drive" | "books" | "collections" | "aiAnalytics" | "backup" | "settings" | "favorites";
 }
 
 export default function Sidebar({
@@ -45,10 +45,11 @@ export default function Sidebar({
   const isRunning = backup.status === "running";
   const { isAdmin, can } = useSectionAccess();
 
-  const isActive = (page: "drive" | "books" | "aiAnalytics" | "backup" | "settings" | "trash" | "favorites") => {
+  const isActive = (page: "drive" | "books" | "collections" | "aiAnalytics" | "backup" | "settings" | "trash" | "favorites") => {
     if (activePage) return activePage === page;
     if (page === "drive") return pathname === "/";
     if (page === "books") return pathname === "/books";
+    if (page === "collections") return pathname === "/books/collections";
     if (page === "aiAnalytics") return pathname === "/books/analytics";
     if (page === "backup") return pathname === "/backup";
     if (page === "settings") return pathname === "/settings";
@@ -97,6 +98,12 @@ export default function Sidebar({
             <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`}>
               <BookOpen size={18} />
               {!collapsed && <span>Библиотека</span>}
+            </Link>
+          )}
+          {can("books") && (
+            <Link href="/books/collections" className={`${styles['navItem']} ${isActive("collections") ? styles['active'] : ""}`}>
+              <Library size={18} />
+              {!collapsed && <span>Подборки</span>}
             </Link>
           )}
           {isAdmin && (

@@ -1227,6 +1227,19 @@
   color: var(--md-sys-color-error);
 }
 
+/* Favourites star. It sits between "подробнее" and "удалить", so none of the
+   nth-child colours above reach it — it carries its own, plus a lit-up state. */
+.favBtn:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary-container) 72%, transparent);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 34%, transparent);
+  color: var(--md-sys-color-primary);
+}
+
+.favBtnActive {
+  color: var(--md-sys-color-primary);
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 34%, transparent);
+}
+
 /* Drag and Drop Overlay */
 .dropZoneOverlay {
   position: fixed;
@@ -1528,6 +1541,29 @@
 textarea.inputField {
   resize: vertical;
   min-height: 80px;
+}
+
+/* Inline "new category" form, shown under the category select in the book form. */
+.newCategoryForm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 28%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--md-sys-color-surface-variant) 18%, transparent);
+}
+
+.newCategoryFormActions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.newCategoryFormActions button {
+  padding: 8px 16px;
+  font-size: 0.9rem;
 }
 
 .bookDetailActions {

@@ -1,5 +1,6 @@
 import { getCachedSearchMeta, setSearchMetaValue } from './searchDb';
 import { loadPromptSettings } from './promptSettings';
+import { getLlmProviderConfig, isLlmProviderEnabled, requestChatCompletion } from './llmProvider';
 
 export interface ParsedQuery {
   query: string;
@@ -53,12 +54,12 @@ export function parseQueryRules(input: string): ParsedQuery {
 }
 
 export function isLlmQueryParserEnabled(): boolean {
-  return Boolean(process.env['DEEPSEEK_API_KEY']);
+  return isLlmProviderEnabled();
 }
 
 export async function expandQueryWithLlm(query: string): Promise<{ expandedQuery: string; synonyms: string[] } | null> {
-  const apiKey = process.env['DEEPSEEK_API_KEY'];
-  if (!apiKey) return null;
+  const config = getLlmProviderConfig();
+  if (!config) return null;
 
   const cacheKey = `query-expand:${query.toLowerCase().slice(0, 200)}`;
   const cached = getCachedSearchMeta(cacheKey);
@@ -69,20 +70,14 @@ export async function expandQueryWithLlm(query: string): Promise<{ expandedQuery
     } catch {}
   }
 
-  const model = process.env['DEEPSEEK_MODEL'] || 'deepseek-chat';
-  const response = await fetch('https://api.deepseek.com/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: 'system', content: loadPromptSettings().queryExpand.system },
-        { role: 'user', content: buildExpandPrompt(query) },
-      ],
-      temperature: 0.2,
-      response_format: { type: 'json_object' },
-    }),
-  });
+  const response = await requestChatCompletion({
+    messages: [
+      { role: 'system', content: loadPromptSettings().queryExpand.system },
+      { role: 'user', content: buildExpandPrompt(query) },
+    ],
+    temperature: 0.2,
+    responseFormat: { type: 'json_object' },
+  }, config);
   if (!response.ok) return null;
   const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
   const content = data.choices?.[0]?.message?.content;

@@ -41,6 +41,8 @@ data/*.db-shm
 data/*.db-wal
 data/*.db-*
 data/backups/
+# extracted book covers: a few gigabytes of regenerable cache
+data/cover-cache/
 
 # local runtime logs and state
 data/*.log

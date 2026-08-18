@@ -18,6 +18,14 @@ const ADMIN_ONLY_PATHS = ['/books/analytics', '/backup', '/settings', '/trash'];
 const ADMIN_ONLY_API_PREFIXES = [
   '/api/admin',
   '/api/backup',
+  // The AI-analytics screen: search index, worker, prompts, evaluation and the
+  // LLM-backed generators. `/api/books/collections` deliberately stays out —
+  // that is the read-only view of the finished collections a plain user gets.
+  '/api/books/ai-metadata',
+  '/api/books/prompt-settings',
+  '/api/books/recommendations',
+  '/api/books/recommendation-ratings',
+  '/api/books/search-index',
   '/api/groups',
   '/api/settings',
   '/api/trash',

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getActiveGroupId } from '@/lib/groups/storage';
-import { cancelPendingJobsByType, enqueueAiMetadataJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
+import { cancelPendingJobsByType, enqueueAiMetadataJobs, enqueueMissingCoverJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, requeueStuckBookIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
 import { getBookIndexWorker } from '@/lib/books/indexWorker';
 import { getEmbeddingProviderConfig } from '@/lib/books/embeddingProvider';
 import { cleanupStaleBookEmbeddings, exportBookSearchDbSnapshot, getBookSearchEvalSetSummary, getDefaultSearchWeights, getExtendedBookSearchStats, getSearchWeights, listEditionGroups, setSearchWeights, upsertBookSearchEvalQuery } from '@/lib/books/searchDb';
@@ -38,6 +38,13 @@ export async function POST(req: Request) {
     const groupId = getActiveGroupId();
     const startedAt = Date.now();
 
+    // A crashed worker leaves jobs in 'running', and enqueueing skips book ids that
+    // already have one. Sweep first so an enqueue can never be a silent no-op.
+    if (action?.startsWith('enqueue-') === true || action === 'rebuild') {
+      const requeued = requeueStuckBookIndexJobs();
+      if (requeued > 0) logger.info('Requeued stale running jobs', { requeued, action });
+    }
+
     if (action === 'rebuild') {
       const result = syncBookSearchIndex(groupId);
       const queueEmbeddings = searchParams.get('embeddings') === '1';
@@ -68,6 +75,16 @@ export async function POST(req: Request) {
 
     if (action === 'cancel-extract-text') {
       const cancelledJobs = cancelPendingJobsByType('extract-text');
+      return indexActionResponse(groupId, startedAt, { cancelledJobs });
+    }
+
+    if (action === 'enqueue-cover') {
+      const queuedCoverJobs = enqueueMissingCoverJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      return indexActionResponse(groupId, startedAt, { queuedCoverJobs });
+    }
+
+    if (action === 'cancel-cover') {
+      const cancelledJobs = cancelPendingJobsByType('cover');
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 

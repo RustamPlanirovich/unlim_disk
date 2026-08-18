@@ -210,7 +210,9 @@ export function isEmbeddingProviderEnabled(): boolean {
 
 function buildEmbeddingHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const apiKey = process.env['BOOK_EMBEDDINGS_API_KEY'] || process.env['DEEPSEEK_API_KEY'];
+  const apiKey = process.env['BOOK_EMBEDDINGS_API_KEY']
+    || process.env['OPENROUTER_API_KEY']
+    || process.env['DEEPSEEK_API_KEY'];
   if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
   return headers;
 }
