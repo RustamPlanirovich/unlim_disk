@@ -90,7 +90,7 @@ export async function POST(req: Request) {
 
     let indexedItem: typeof item | undefined;
     try {
-      assertGroupCanAcceptUpload(groupId, item.size);
+      await assertGroupCanAcceptUpload(groupId, item.size);
       addItem(groupId, item);
       indexedItem = item;
     } catch (indexErr) {

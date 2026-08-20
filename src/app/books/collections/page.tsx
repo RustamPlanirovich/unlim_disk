@@ -7,6 +7,12 @@ import Sidebar from "@/components/Sidebar";
 import BookReaderModal from "@/components/books/BookReaderModal";
 import { useRequireSection } from "@/hooks/useSectionAccess";
 import type { BookItem } from "@/lib/books/types";
+import {
+  DEFAULT_COLLECTION_BOOK_COUNT,
+  MAX_COLLECTION_BOOK_COUNT,
+  MIN_COLLECTION_BOOK_COUNT,
+  normalizeCollectionBookCount,
+} from "@/lib/books/collectionLimits";
 // The admin analytics screen and this one are the same visual language, so the
 // stylesheet stays in one place rather than being copied per role.
 import styles from "../analytics/page.module.css";
@@ -52,6 +58,22 @@ interface Collection {
   };
   createdAt: number;
   updatedAt: number;
+  own: boolean;
+}
+
+interface CollectionQuota {
+  limit: number;
+  used: number;
+  remaining: number;
+  periodStart: number;
+  resetsAt: number;
+}
+
+interface CollectionsResponse {
+  collections?: Collection[];
+  /** Absent for admins: they generate collections on the analytics screen. */
+  quota?: CollectionQuota | null;
+  error?: string;
 }
 
 function formatDate(value: number) {
@@ -59,17 +81,28 @@ function formatDate(value: number) {
   return new Date(value).toLocaleString([], { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+function formatResetDate(value: number) {
+  if (!value) return "";
+  return new Date(value).toLocaleDateString("ru-RU", { day: "2-digit", month: "long" });
+}
+
 /**
- * Reading view of the collections an admin generates on /books/analytics.
+ * The user's collections screen: the shared ones an admin generates on
+ * /books/analytics, plus the ones the user asks for here.
  *
- * Everything that costs money or changes the index — generating, refreshing,
- * adding books, prompts, the search index panel — lives on the admin page and
- * behind admin-only endpoints. This page only reads /api/books/collections.
+ * Everything else that costs money or changes the index — refreshing, adding
+ * books by hand, prompts, the search index panel — stays on the admin page
+ * behind admin-only endpoints. This page talks only to /api/books/collections,
+ * which meters creation against the monthly quota from settings.
  */
 export default function BookCollectionsPage() {
   const { can: canSection } = useRequireSection("books");
 
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [quota, setQuota] = useState<CollectionQuota | null>(null);
+  const [topic, setTopic] = useState("");
+  const [bookCount, setBookCount] = useState(String(DEFAULT_COLLECTION_BOOK_COUNT));
+  const [creating, setCreating] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [readerContext, setReaderContext] = useState<BookItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -82,14 +115,19 @@ export default function BookCollectionsPage() {
     [collections, selectedId]
   );
 
+  // No quota object means an admin: they are not metered here.
+  const canCreate = quota === null || quota.limit > 0;
+  const quotaExhausted = quota !== null && quota.remaining <= 0;
+
   const fetchCollections = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       const res = await fetch("/api/books/collections");
-      const data = await res.json().catch(() => ({})) as { collections?: Collection[]; error?: string };
+      const data = await res.json().catch(() => ({})) as CollectionsResponse;
       if (!res.ok) throw new Error(data.error ?? "Не удалось загрузить подборки");
       setCollections(Array.isArray(data.collections) ? data.collections : []);
+      setQuota(data.quota ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось загрузить подборки");
     } finally {
@@ -98,6 +136,31 @@ export default function BookCollectionsPage() {
   }, []);
 
   useEffect(() => { fetchCollections(); }, [fetchCollections]);
+
+  const createCollection = async () => {
+    const nextTopic = topic.trim();
+    if (nextTopic.length < 2 || creating || quotaExhausted) return;
+    setCreating(true);
+    setError("");
+    try {
+      const res = await fetch("/api/books/collections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic: nextTopic, bookCount: normalizeCollectionBookCount(bookCount) }),
+      });
+      const data = await res.json().catch(() => ({})) as { collection?: Collection; quota?: CollectionQuota | null; error?: string };
+      // A refused request still reports the quota, so the counter stays honest.
+      if (data.quota !== undefined) setQuota(data.quota ?? null);
+      if (!res.ok || !data.collection) throw new Error(data.error ?? "Не удалось создать подборку");
+      setCollections(prev => [data.collection as Collection, ...prev.filter(item => item.id !== data.collection!.id)]);
+      setTopic("");
+      setSelectedId(data.collection.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось создать подборку");
+    } finally {
+      setCreating(false);
+    }
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -136,6 +199,7 @@ export default function BookCollectionsPage() {
         <p className={styles["compactText"]}>{previewText}</p>
         <div className={styles["compactStats"]}>
           <span>{collection.books.length} книг</span>
+          {collection.own && <span>моя подборка</span>}
           {collection.studyPlan && <span>план изучения</span>}
         </div>
         <div className={styles["compactBooks"]}>
@@ -298,6 +362,50 @@ export default function BookCollectionsPage() {
         </header>
 
         <div className={styles["content"]}>
+          {!selected && canCreate && (
+            <section className={styles["compose"]}>
+              <div>
+                <h2>Своя подборка</h2>
+                <p>Опишите тему — AI пройдёт по библиотеке, выберет релевантные книги и объяснит порядок изучения.</p>
+              </div>
+              <div className={styles["controls"]}>
+                <input
+                  value={topic}
+                  onChange={e => setTopic(e.target.value)}
+                  onKeyDown={e => { if (e.key === "Enter") createCollection(); }}
+                  placeholder="Например: переговоры с заказчиком, архитектура сервисов"
+                  disabled={creating || quotaExhausted}
+                />
+                <label className={styles["countField"]} title={`Сколько книг в подборке (${MIN_COLLECTION_BOOK_COUNT}–${MAX_COLLECTION_BOOK_COUNT})`}>
+                  <span>книг</span>
+                  <input
+                    type="number"
+                    min={MIN_COLLECTION_BOOK_COUNT}
+                    max={MAX_COLLECTION_BOOK_COUNT}
+                    value={bookCount}
+                    onChange={e => setBookCount(e.target.value)}
+                    onKeyDown={e => { if (e.key === "Enter") createCollection(); }}
+                    disabled={creating || quotaExhausted}
+                  />
+                </label>
+                <button onClick={createCollection} disabled={creating || quotaExhausted || topic.trim().length < 2}>
+                  <Sparkles size={16} /> {creating ? "Подбираем..." : "Собрать подборку"}
+                </button>
+              </div>
+              {quota && (
+                <p className={styles["quotaNote"]}>
+                  {quotaExhausted
+                    ? `Лимит на этот месяц исчерпан: ${quota.used} из ${quota.limit}. Новые подборки — с ${formatResetDate(quota.resetsAt)}.`
+                    : `Осталось подборок в этом месяце: ${quota.remaining} из ${quota.limit}. Если подходящих книг меньше, чем заказано, AI соберёт столько, сколько есть.`}
+                </p>
+              )}
+            </section>
+          )}
+
+          {!selected && quota !== null && quota.limit === 0 && (
+            <p className={styles["quotaNote"]}>Создание своих подборок отключено администратором.</p>
+          )}
+
           {error && <div className={styles["error"]}>{error}</div>}
 
           {loading ? (
@@ -307,7 +415,7 @@ export default function BookCollectionsPage() {
           ) : collections.length === 0 ? (
             <div className={styles["empty"]}>
               <Sparkles size={48} opacity={0.3} />
-              <p>Подборок пока нет</p>
+              <p>{canCreate ? "Подборок пока нет — опишите тему выше" : "Подборок пока нет"}</p>
               <Link href="/books" className={styles["backLink"]}><BookOpen size={16} /> Открыть библиотеку</Link>
             </div>
           ) : (

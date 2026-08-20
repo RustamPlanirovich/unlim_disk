@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@material/material-color-utilities": "^0.4.0",
+    "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
     "@types/react-virtualized-auto-sizer": "^1.0.4",
     "@types/react-window": "^1.8.8",
@@ -27,6 +28,7 @@
     "node-fetch": "^2.7.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.6.205",
+    "pg": "^8.23.0",
     "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",

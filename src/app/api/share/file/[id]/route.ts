@@ -62,7 +62,7 @@ export async function GET(
     return expiredPage();
   }
 
-  const item = getItemById(shareToken.groupId, fileId);
+  const item = await getItemById(shareToken.groupId, fileId);
   if (!item || item.type !== "file") {
     return new Response("Not found", { status: 404 });
   }

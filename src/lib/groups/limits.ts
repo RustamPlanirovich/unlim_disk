@@ -1,4 +1,4 @@
-import { getDb } from '@/lib/diskIndex/db';
+import { getGroupTotals } from '@/lib/diskIndex/db';
 
 export const GROUP_CAPACITY_BYTES = 1024 ** 4;
 export const GROUP_UPLOAD_RESERVE_BYTES = 20 * 1024 ** 3;
@@ -13,21 +13,13 @@ export interface GroupUsage {
   isUploadBlocked: boolean;
 }
 
-export function getGroupUsageBytes(groupId: string): number {
-  const database = getDb();
-  const row = database.prepare(`
-    SELECT COALESCE(SUM(size), 0) AS usage
-    FROM items
-    WHERE group_id = ?
-      AND type = 'file'
-      AND deleted_at IS NULL
-  `).get(groupId) as { usage: number | null };
-
-  return Number(row.usage ?? 0);
+export async function getGroupUsageBytes(groupId: string): Promise<number> {
+  const totals = await getGroupTotals(groupId);
+  return totals.totalSize;
 }
 
-export function getGroupUsage(groupId: string): GroupUsage {
-  const usageBytes = getGroupUsageBytes(groupId);
+export async function getGroupUsage(groupId: string): Promise<GroupUsage> {
+  const usageBytes = await getGroupUsageBytes(groupId);
   const remainingBytes = Math.max(0, GROUP_CAPACITY_BYTES - usageBytes);
   const uploadAllowedBytes = Math.max(0, remainingBytes - GROUP_UPLOAD_RESERVE_BYTES);
 
@@ -42,8 +34,8 @@ export function getGroupUsage(groupId: string): GroupUsage {
   };
 }
 
-export function assertGroupCanAcceptUpload(groupId: string, incomingBytes: number): void {
-  const usage = getGroupUsage(groupId);
+export async function assertGroupCanAcceptUpload(groupId: string, incomingBytes: number): Promise<void> {
+  const usage = await getGroupUsage(groupId);
   if (usage.isUploadBlocked || incomingBytes > usage.uploadAllowedBytes) {
     const error = new Error('Group storage limit is reached. Select another group for upload.');
     (error as Error & { code?: string; usage?: GroupUsage }).code = 'GROUP_STORAGE_LIMIT';

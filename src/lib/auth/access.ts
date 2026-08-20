@@ -117,7 +117,7 @@ export async function checkItemAccess(
   const profile = await getAccessProfile(req);
   if (!profile) return { ok: false, status: 401, error: 'Not authenticated' };
 
-  const item = options.byAnyId ? getFileByAnyId(groupId, id) : getItemById(groupId, id);
+  const item = options.byAnyId ? await getFileByAnyId(groupId, id) : await getItemById(groupId, id);
   if (!item) return { ok: false, status: 404, error: 'Not found' };
 
   if (!canAccessItem(profile, item)) {

@@ -4,9 +4,11 @@ export interface AppSettings {
   botToken?: string;
   notifyChatId?: string;
   botReceiverEnabled?: boolean;
+  /** How many book collections one plain user may generate per calendar month. */
+  userCollectionsPerMonth?: number;
 }
 
-const SETTINGS_KEYS: Array<keyof AppSettings> = ['botToken', 'notifyChatId', 'botReceiverEnabled'];
+const SETTINGS_KEYS: Array<keyof AppSettings> = ['botToken', 'notifyChatId', 'botReceiverEnabled', 'userCollectionsPerMonth'];
 
 export function readSettings(): AppSettings {
   const database = getStateDb();

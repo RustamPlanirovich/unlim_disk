@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
       return new Response(access.error, { status: access.status });
     }
 
-    const item = getFileByAnyId(groupId, requestedIds[0]!);
+    const item = await getFileByAnyId(groupId, requestedIds[0]!);
     const file = item?.type === 'file' ? item : null;
 
     // The index already knows the type and the chunk layout, so a cached cover

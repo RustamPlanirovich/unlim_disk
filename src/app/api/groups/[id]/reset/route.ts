@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { getTelegramClient } from '@/lib/telegram/client';
-import { getDb } from '@/lib/diskIndex/db';
+import { resetGroupIndex } from '@/lib/diskIndex/db';
 import { invalidateDiskIndexCache } from '@/lib/diskIndex/storage';
 import { loadGroups } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
@@ -41,9 +41,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     }
 
     // 2. Clear DB records for this group
-    const db = getDb();
-    db.prepare('DELETE FROM items WHERE group_id = ?').run(groupId);
-    db.prepare('DELETE FROM disk_meta WHERE group_id = ?').run(groupId);
+    await resetGroupIndex(groupId);
 
     // 3. Clear backup events for this group
     try {

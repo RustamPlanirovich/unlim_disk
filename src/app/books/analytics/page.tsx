@@ -12,9 +12,11 @@ import {
   Download,
   FilePlus2,
   FileText,
+  FolderTree,
   Image as ImageIcon,
   Folder,
   HardDrive,
+  Layers,
   ListChecks,
   Menu,
   Pause,
@@ -30,6 +32,12 @@ import Sidebar from "@/components/Sidebar";
 import BookReaderModal from "@/components/books/BookReaderModal";
 import PromptSettingsModal from "@/components/books/PromptSettingsModal";
 import type { BookItem } from "@/lib/books/types";
+import {
+  DEFAULT_COLLECTION_BOOK_COUNT,
+  MAX_COLLECTION_BOOK_COUNT,
+  MIN_COLLECTION_BOOK_COUNT,
+  normalizeCollectionBookCount,
+} from "@/lib/books/collectionLimits";
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES } from "@/lib/books/types";
 import { formatSize } from "@/lib/files/formatters";
 import styles from "./page.module.css";
@@ -82,6 +90,7 @@ interface SavedBookRecommendation {
   createdAt: number;
   updatedAt: number;
   sourceBookCount: number;
+  requestedBookCount?: number;
 }
 
 interface SavedRetrievalDiagnostics {
@@ -124,6 +133,24 @@ interface SearchIndexStats {
   duplicateBookCount?: number;
   readBookCount?: number;
   ratedBookCount?: number;
+}
+
+interface FailedIndexJobBook {
+  bookId: number;
+  filename: string;
+  path: string;
+  size: number;
+  mimeType: string;
+  types: string[];
+  error: string;
+  permanent: boolean;
+  attempts: number;
+  updatedAt: number;
+}
+
+interface FailedIndexJobList {
+  items: FailedIndexJobBook[];
+  total: number;
 }
 
 interface SearchWeights {
@@ -202,6 +229,17 @@ interface SearchIndexResponse {
   queuedMetadataJobs?: number;
   queuedCoverJobs?: number;
   queuedAiMetadataJobs?: number;
+  queuedCaptionJobs?: number;
+  queuedCategorizeJobs?: number;
+  taxonomy?: CategoryTaxonomy | null;
+  retriedJobs?: number;
+}
+
+interface CategoryTaxonomy {
+  updatedAt: number;
+  model: string;
+  sampled: number;
+  categories: Array<{ id: string; name: string; description: string }>;
 }
 
 interface SearchDiagnosticResult {
@@ -264,6 +302,7 @@ function normalizeRecommendation(raw: Partial<SavedBookRecommendation>): SavedBo
     sourceBookCount: Number(raw.sourceBookCount) || 0,
   };
   if (typeof raw.title === "string") normalized.title = raw.title;
+  if (Number(raw.requestedBookCount) > 0) normalized.requestedBookCount = Number(raw.requestedBookCount);
   if (typeof raw.pitch === "string") normalized.pitch = raw.pitch;
   if (typeof raw.answer === "string") normalized.answer = raw.answer;
   if (typeof raw.mustHaveRationale === "string") normalized.mustHaveRationale = raw.mustHaveRationale;
@@ -290,6 +329,8 @@ export default function BookAnalyticsPage() {
   const [books, setBooks] = useState<BookItem[]>([]);
   const [recommendations, setRecommendations] = useState<SavedBookRecommendation[]>([]);
   const [topic, setTopic] = useState("маркетинг и переговоры");
+  // How many relevant books the AI should put into the collection.
+  const [bookCount, setBookCount] = useState(String(DEFAULT_COLLECTION_BOOK_COUNT));
   const [loading, setLoading] = useState(true);
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [planningId, setPlanningId] = useState<string | null>(null);
@@ -300,7 +341,13 @@ export default function BookAnalyticsPage() {
   const [pickerPath, setPickerPath] = useState("/");
   const [pickerSearch, setPickerSearch] = useState("");
   const [indexStats, setIndexStats] = useState<SearchIndexStats | null>(null);
+  const [taxonomy, setTaxonomy] = useState<CategoryTaxonomy | null>(null);
+  const [taxonomyOpen, setTaxonomyOpen] = useState(false);
   const [indexBusy, setIndexBusy] = useState(false);
+  const [failedJobs, setFailedJobs] = useState<FailedIndexJobList | null>(null);
+  const [failedOpen, setFailedOpen] = useState(false);
+  const [failedLoading, setFailedLoading] = useState(false);
+  const [retryingBookId, setRetryingBookId] = useState<number | null>(null);
   const [diagnosticQuery, setDiagnosticQuery] = useState("маркетинг");
   const [diagnosticResults, setDiagnosticResults] = useState<SearchDiagnosticResult[]>([]);
   const [diagnosticLoading, setDiagnosticLoading] = useState(false);
@@ -412,11 +459,12 @@ export default function BookAnalyticsPage() {
       if (readerContext) setReaderContext(null);
       else if (pickerFor) setPickerFor(null);
       else if (selectedRecommendationId) setSelectedRecommendationId(null);
+      else if (failedOpen) setFailedOpen(false);
       else if (mobileMenuOpen) setMobileMenuOpen(false);
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [readerContext, pickerFor, selectedRecommendationId, mobileMenuOpen]);
+  }, [readerContext, pickerFor, selectedRecommendationId, failedOpen, mobileMenuOpen]);
 
   const saveRecommendation = (next: SavedBookRecommendation) => {
     const normalized = normalizeRecommendation(next);
@@ -425,6 +473,7 @@ export default function BookAnalyticsPage() {
   };
 
   const applyIndexResponse = useCallback((data: SearchIndexResponse) => {
+    if (data.taxonomy !== undefined) setTaxonomy(data.taxonomy);
     if (data.stats !== undefined) setIndexStats(data.stats);
     if (data.worker !== undefined) setWorkerStatus(data.worker);
     if (data.evalSet !== undefined) setEvalSet(data.evalSet);
@@ -445,6 +494,53 @@ export default function BookAnalyticsPage() {
       setError("Не удалось обновить статистику индекса");
     }
   };
+
+  const loadFailedJobs = useCallback(async () => {
+    setFailedLoading(true);
+    try {
+      const res = await fetch("/api/books/search-index?failed=1");
+      const data = await res.json().catch(() => ({})) as { failed?: FailedIndexJobList; error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Не удалось загрузить список битых файлов");
+      setFailedJobs(data.failed ?? { items: [], total: 0 });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось загрузить список битых файлов");
+    } finally {
+      setFailedLoading(false);
+    }
+  }, []);
+
+  const toggleFailedPanel = () => setFailedOpen(open => !open);
+
+  /** Puts a book (or every failure) back in the queue and refreshes both lists. */
+  const retryFailed = async (bookId?: number) => {
+    if (retryingBookId !== null) return;
+    setRetryingBookId(bookId ?? 0);
+    setError("");
+    try {
+      const params = bookId ? `&bookId=${bookId}` : "";
+      const res = await fetch(`/api/books/search-index?action=retry-failed${params}`, { method: "POST" });
+      const data = await res.json().catch(() => ({})) as SearchIndexResponse;
+      if (!res.ok) throw new Error(data.error ?? "Не удалось повторить обработку");
+      applyIndexResponse(data);
+      if (data.worker?.running !== true) {
+        const startRes = await fetch(`/api/books/search-index?action=start-worker`, { method: "POST" });
+        const startData = await startRes.json().catch(() => ({})) as SearchIndexResponse;
+        if (startRes.ok) applyIndexResponse(startData);
+      }
+      await loadFailedJobs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Не удалось повторить обработку");
+    } finally {
+      setRetryingBookId(null);
+    }
+  };
+
+  // The open list follows the counter it was opened from: the worker keeps
+  // running underneath, and a stale list of files would be worse than none.
+  useEffect(() => {
+    if (!failedOpen) return;
+    void loadFailedJobs();
+  }, [failedOpen, indexStats?.failedJobs, loadFailedJobs]);
 
   const saveWeights = useCallback(async (next: SearchWeights) => {
     weightsAbortRef.current?.abort();
@@ -555,7 +651,7 @@ export default function BookAnalyticsPage() {
       applyIndexResponse(data);
 
       if (action.startsWith("enqueue-")) {
-        const queued = (data.queuedExtractTextJobs ?? 0) + (data.queuedEmbeddingJobs ?? 0) + (data.queuedMetadataJobs ?? 0) + (data.queuedAiMetadataJobs ?? 0) + (data.queuedCoverJobs ?? 0);
+        const queued = (data.queuedExtractTextJobs ?? 0) + (data.queuedEmbeddingJobs ?? 0) + (data.queuedMetadataJobs ?? 0) + (data.queuedAiMetadataJobs ?? 0) + (data.queuedCoverJobs ?? 0) + (data.queuedCaptionJobs ?? 0) + (data.queuedCategorizeJobs ?? 0);
         if (queued > 0 && data.worker?.running !== true) {
           const startRes = await fetch(`/api/books/search-index?action=start-worker`, { method: "POST" });
           const startData = await startRes.json().catch(() => ({})) as SearchIndexResponse;
@@ -640,13 +736,15 @@ export default function BookAnalyticsPage() {
   const generateRecommendation = async (existing?: SavedBookRecommendation) => {
     const nextTopic = (existing?.topic || topic).trim();
     if (!nextTopic || generatingId) return;
+    // A refresh keeps the size the collection was built with; a new one uses the form.
+    const nextBookCount = existing?.requestedBookCount || normalizeCollectionBookCount(bookCount);
     setGeneratingId(existing?.id || "new");
     setError("");
     try {
       const res = await fetch("/api/books/recommendations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: existing?.id, topic: nextTopic }),
+        body: JSON.stringify({ id: existing?.id, topic: nextTopic, bookCount: nextBookCount }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Не удалось сделать подборку");
@@ -742,7 +840,9 @@ export default function BookAnalyticsPage() {
     { type: "embedding", label: "Embeddings", enqueueAction: "enqueue-embeddings", cancelAction: "cancel-embeddings", icon: <Database size={16} />, title: "Посчитать векторы для смыслового поиска у книг, где их ещё нет. Без них вес semantic по книге не работает" },
     { type: "extract-text", label: "Extract", enqueueAction: "enqueue-extract-text", cancelAction: "cancel-extract-text", icon: <FileText size={16} />, title: "Вытащить оглавление и первые страницы из файлов. Нужен для AI metadata и для веса content" },
     { type: "cover", label: "Covers", enqueueAction: "enqueue-cover", cancelAction: "cancel-cover", icon: <ImageIcon size={16} />, title: "Заранее достать обложки, чтобы страница книг открывалась из кеша" },
-    { type: "extract-metadata", label: "Metadata", enqueueAction: "enqueue-metadata", cancelAction: "cancel-metadata", icon: <FilePlus2 size={16} />, title: "Прочитать метаданные из самих файлов (epub, pdf, fb2): автор, год, описание. Заполняет только пустые поля, уже введённые данные не трогает. Бесплатно, LLM не участвует" },
+    { type: "extract-metadata", label: "Metadata", enqueueAction: "enqueue-metadata", cancelAction: "cancel-metadata", icon: <FilePlus2 size={16} />, title: "Прочитать метаданные из самих файлов (epub, pdf, fb2): автор, год, описание. Заполняет только пустые поля, уже введённые данные не трогает. Если файл назван источником (156686.epub), именем становится название книги из метаданных. Бесплатно, LLM не участвует" },
+    { type: "caption-sync", label: "Captions", enqueueAction: "enqueue-captions", cancelAction: "cancel-captions", icon: <FileText size={16} />, title: "Записать найденные автора, год и описание обратно в подписи файлов в Telegram. Оттуда их читает Rebuild, поэтому без этого извлечённые данные живут только в локальной базе. Идёт медленно (20 файлов в минуту) — это записи в Telegram, а не чтения" },
+    { type: "categorize", label: "Categories", enqueueAction: "enqueue-categorize", cancelAction: "cancel-categorize", icon: <FolderTree size={16} />, title: "Разложить книги по рубрикатору: LLM выбирает для каждой книги одну категорию из собранного списка и ничего не придумывает сама. Берёт книги без категории и книги с категорией, которой в рубрикаторе нет. Платные запросы к OpenRouter, книги уходят пачками по 20. Сначала нужен «Рубрикатор»" },
     { type: "ai-metadata", label: "AI metadata", enqueueAction: "enqueue-ai-metadata", cancelAction: "cancel-ai-metadata", icon: <Sparkles size={16} />, title: "LLM дописывает описание и теги книгам, у которых их нет — по названию и первым страницам. Платные запросы к OpenRouter, сначала имеет смысл прогнать Extract и Metadata" },
   ];
 
@@ -773,7 +873,19 @@ export default function BookAnalyticsPage() {
         <div className={styles["diagnosticStats"]}>
           <span>очередь {indexStats.pendingJobs}</span>
           <span>в работе {indexStats.runningJobs}</span>
-          <span>ошибки {indexStats.failedJobs}</span>
+          {indexStats.failedJobs > 0 ? (
+            <button
+              type="button"
+              className={styles["statButton"]}
+              onClick={toggleFailedPanel}
+              aria-expanded={failedOpen}
+              title="Показать файлы, которые индексатор не смог прочитать"
+            >
+              <AlertCircle size={13} /> ошибки {indexStats.failedJobs}
+            </button>
+          ) : (
+            <span>ошибки 0</span>
+          )}
           <span>avg {formatLatency(indexStats.averageSearchLatencyMs)}</span>
           <span>p95 {formatLatency(indexStats.p95SearchLatencyMs)}</span>
           <span>замеров {indexStats.searchLatencySamples}</span>
@@ -788,6 +900,74 @@ export default function BookAnalyticsPage() {
           {indexStats.ratedBookCount !== undefined && indexStats.ratedBookCount > 0 && <span>с рейтингом {indexStats.ratedBookCount}</span>}
           {evalSet && <span>eval {evalSet.evaluatedQueryCount}/{evalSet.queryCount}</span>}
           <span>{formatSize(indexStats.dbSizeBytes)}</span>
+        </div>
+      )}
+
+      {failedOpen && (
+        <div className={styles["failedPanel"]}>
+          <div className={styles["failedHeader"]}>
+            <strong>Не удалось прочитать{failedJobs ? ` · ${failedJobs.total} файлов` : ""}</strong>
+            <div className={styles["failedActions"]}>
+              <button className={styles["indexButton"]} onClick={() => loadFailedJobs()} disabled={failedLoading}>
+                <RefreshCw size={16} className={failedLoading ? styles["spin"] : ""} /> Обновить
+              </button>
+              <button
+                className={styles["indexButton"]}
+                onClick={() => retryFailed()}
+                disabled={retryingBookId !== null || !failedJobs || failedJobs.total === 0}
+                title="Вернуть все эти файлы в очередь. Имеет смысл после того, как файлы перезалиты — иначе они упадут снова"
+              >
+                <RefreshCw size={16} /> Повторить все
+              </button>
+              <button className={styles["iconBtn"]} onClick={() => setFailedOpen(false)} title="Закрыть" aria-label="Закрыть список ошибок">
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+
+          {failedLoading && !failedJobs && <p className={styles["panelHint"]}>Загружаю список...</p>}
+
+          {failedJobs && failedJobs.items.length > 0 && (
+            <div className={styles["failedList"]}>
+              {failedJobs.items.map(item => (
+                <div key={item.bookId} className={styles["failedRow"]}>
+                  <span className={styles["failedFile"]}>
+                    <Link href={`/books?book=${item.bookId}`} title={`${item.path}/${item.filename}`}>
+                      {item.filename || `#${item.bookId}`}
+                    </Link>
+                    <small>{item.path} · {formatSize(item.size)} · {formatDate(item.updatedAt)}</small>
+                  </span>
+                  <span className={styles["failedReason"]} title={item.error}>{item.error}</span>
+                  <span className={styles["failedActions"]}>
+                    {item.types.map(type => <em key={type} className={styles["failedType"]}>{type}</em>)}
+                    <button
+                      className={styles["iconBtn"]}
+                      onClick={() => retryFailed(item.bookId)}
+                      disabled={retryingBookId !== null}
+                      title="Прочитать этот файл заново"
+                      aria-label="Прочитать этот файл заново"
+                    >
+                      <RefreshCw size={16} className={retryingBookId === item.bookId ? styles["spin"] : ""} />
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {failedJobs && failedJobs.items.length === 0 && !failedLoading && (
+            <p className={styles["panelHint"]}>Битых файлов нет.</p>
+          )}
+
+          {failedJobs && failedJobs.total > failedJobs.items.length && (
+            <p className={styles["panelHint"]}>Показаны первые {failedJobs.items.length} из {failedJobs.total}.</p>
+          )}
+
+          <p className={styles["panelHint"]}>
+            Эти файлы не удалось разобрать: чаще всего внутри лежит не то, что обещает расширение — например PDF, переименованный в <b>.epub</b>, или обрезанная закачка.
+            {" "}Такие книги не попадают ни в текстовый поиск, ни в кеш обложек. Клик по имени открывает книгу в библиотеке — там её можно перезалить, удалить или отметить как битую.
+            {" "}Повторные прогоны Extract и Covers их больше не трогают, поэтому счётчик не растёт; кнопка <b>Повторить</b> возвращает файл в очередь вручную.
+          </p>
         </div>
       )}
 
@@ -881,6 +1061,9 @@ export default function BookAnalyticsPage() {
               </Fragment>
             );
           })}
+          <button className={styles["indexButton"]} onClick={() => runIndexAction("build-categories")} disabled={indexBusy} title="Собрать рубрикатор: LLM смотрит несколько случайных выборок из библиотеки и предлагает один общий список широких категорий (обычно 15–30). Категории заводятся в том же каталоге, что и созданные вручную, поэтому фильтр в списке книг их сразу видит. Несколько платных запросов на всю библиотеку — не на книгу. Раскладку запускает кнопка Categories">
+            <Layers size={16} className={indexAction === "build-categories" ? styles["spin"] : ""} /> {indexAction === "build-categories" ? "Рубрикатор..." : "Рубрикатор"}
+          </button>
           <button className={styles["indexButton"]} onClick={() => runIndexAction("rebuild-editions")} disabled={indexBusy} title="Пересобрать группы изданий: одна и та же книга в разных файлах и форматах склеивается в одну запись. От этого зависит галочка «Свернуть издания» и счётчик дублей. Запускать после крупной загрузки книг">
             <BookOpen size={16} /> Editions
           </button>
@@ -903,6 +1086,22 @@ export default function BookAnalyticsPage() {
             <Square size={16} />
           </button>
         </div>
+        {taxonomy && (
+          <div className={styles["taxonomyRow"]}>
+            <button
+              type="button"
+              className={styles["taxonomyToggle"]}
+              onClick={() => setTaxonomyOpen(open => !open)}
+              aria-expanded={taxonomyOpen}
+              title={`Собран ${formatDate(taxonomy.updatedAt)} моделью ${taxonomy.model} по выборке из ${taxonomy.sampled} книг`}
+            >
+              <FolderTree size={13} /> рубрикатор {taxonomy.categories.length}
+            </button>
+            {taxonomyOpen && taxonomy.categories.map(category => (
+              <span key={category.id} title={category.description || category.id}>{category.name}</span>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className={styles["diagnosticSearch"]}>
@@ -1066,6 +1265,7 @@ export default function BookAnalyticsPage() {
             <h1>{recommendation.title || "Подборка книг"}</h1>
             <div className={styles["meta"]}>
               {recommendation.topic} · обновлено {formatDate(recommendation.updatedAt)} · AI просмотрел книг: {recommendation.sourceBookCount}
+              {recommendation.requestedBookCount ? ` · запрошено книг: ${recommendation.requestedBookCount}` : ""}
             </div>
             {retrieval && (
               <div className={styles["meta"]}>
@@ -1255,6 +1455,17 @@ export default function BookAnalyticsPage() {
                 </div>
                 <div className={styles["controls"]}>
                   <input value={topic} onChange={e => setTopic(e.target.value)} onKeyDown={e => { if (e.key === "Enter") generateRecommendation(); }} placeholder="Например: системный дизайн, переговоры, маркетинг B2B" />
+                  <label className={styles["countField"]} title={`Сколько книг в подборке (${MIN_COLLECTION_BOOK_COUNT}–${MAX_COLLECTION_BOOK_COUNT})`}>
+                    <span>книг</span>
+                    <input
+                      type="number"
+                      min={MIN_COLLECTION_BOOK_COUNT}
+                      max={MAX_COLLECTION_BOOK_COUNT}
+                      value={bookCount}
+                      onChange={e => setBookCount(e.target.value)}
+                      onKeyDown={e => { if (e.key === "Enter") generateRecommendation(); }}
+                    />
+                  </label>
                   <button onClick={() => generateRecommendation()} disabled={generatingId !== null}>
                     <Sparkles size={16} /> {generatingId === "new" ? "Анализ..." : "Сделать подборку"}
                   </button>

@@ -29,6 +29,18 @@ export interface PromptSettings {
   fileMetadata: {
     system: string;
   };
+  categoryTaxonomy: {
+    system: string;
+    user: string;
+  };
+  categoryTaxonomyMerge: {
+    system: string;
+    user: string;
+  };
+  bookCategorize: {
+    system: string;
+    user: string;
+  };
 }
 
 export const DEFAULT_PROMPTS: PromptSettings = {
@@ -37,6 +49,7 @@ export const DEFAULT_PROMPTS: PromptSettings = {
       'You are a rigorous learning curator. Use only the provided shortlisted book metadata.',
       'Return JSON with keys: title, pitch, answer, mustHaveRationale, books, learningPath, practiceTasks, selfCheck, reasons.',
       'books is an array of objects: bookId, priority, section, why, useFor, checkYourself, keyQuestions.',
+      'Select {{bookCount}} books: exactly that many when the shortlist has enough relevant ones, fewer only if it does not. Never more.',
       'Write in Russian. Explain why each selected book is needed and how to use it. Do not invent book ids.',
     ].join(' '),
   },
@@ -88,6 +101,52 @@ export const DEFAULT_PROMPTS: PromptSettings = {
   },
   fileMetadata: {
     system: 'Extract book metadata. Return only JSON with keys filename, author, year, description, tags. tags must be short Russian or English topic labels.',
+  },
+  categoryTaxonomy: {
+    system: 'Ты — библиотекарь-систематизатор. Возвращаешь только JSON.',
+    user: [
+      'Ниже случайная выборка книг из большой библиотеки.',
+      'Предложи черновой рубрикатор: от {{min}} до {{max}} широких категорий, которые покрыли бы такую библиотеку.',
+      'Правила:',
+      '- Категория собирает десятки и сотни книг. Категории под одну книгу недопустимы.',
+      '- Никаких синонимов и пересечений: «Программирование» и «Разработка ПО» — это одна категория.',
+      '- Название на русском, 1-3 слова, без кавычек, слэшей и уточнений в скобках.',
+      '- Смотри, чего в выборке много: крупную тему дели на несколько категорий, редкие темы объединяй.',
+      'Верни JSON: { "categories": [{ "name": "...", "description": "что попадает в категорию, одной строкой", "icon": "эмодзи" }] }',
+      'Книги:',
+      '{{books}}',
+    ].join('\n'),
+  },
+  categoryTaxonomyMerge: {
+    system: 'Ты — библиотекарь-систематизатор. Возвращаешь только JSON.',
+    user: [
+      'Ниже несколько черновых рубрикаторов одной и той же библиотеки и список категорий, которые в ней уже есть.',
+      'Сведи их в один рубрикатор: от {{min}} до {{max}} категорий, без синонимов и пересечений.',
+      'Правила:',
+      '- Если категория по смыслу совпадает с уже существующей, возьми её название дословно из списка существующих.',
+      '- Близкие по смыслу черновые категории объединяй в одну, узкие и редкие — в более общую.',
+      '- Рубрикатор должен покрывать всю библиотеку: тема, которая была в черновиках, не должна пропасть.',
+      '- Название на русском, 1-3 слова, без кавычек и слэшей.',
+      'Верни JSON: { "categories": [{ "name": "...", "description": "что попадает в категорию, одной строкой", "icon": "эмодзи" }] }',
+      'Существующие категории:',
+      '{{existing}}',
+      'Черновые рубрикаторы:',
+      '{{drafts}}',
+    ].join('\n'),
+  },
+  bookCategorize: {
+    system: 'Ты — библиотекарь-каталогизатор. Возвращаешь только JSON.',
+    user: [
+      'Разложи книги по готовому рубрикатору. Придумывать категории нельзя — только выбрать из списка.',
+      'Для каждой книги выбери одну категорию по её смыслу, а не по случайному слову в названии.',
+      'Если книга не подходит ни к одной категории, поставь "{{fallback}}".',
+      'Верни JSON: { "items": [{ "id": <id книги как в списке>, "category": "<id категории>" }] }',
+      'Ответ должен содержать все книги из списка.',
+      'Категории (id | название — что входит):',
+      '{{categories}}',
+      'Книги (id | файл | автор | фрагмент):',
+      '{{books}}',
+    ].join('\n'),
   },
 };
 

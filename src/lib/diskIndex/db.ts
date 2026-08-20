@@ -1,652 +1,473 @@
-import fs from 'fs';
-import path from 'path';
-import Database from 'better-sqlite3';
 import type { DiskIndex, DiskIndexFileItem, DiskIndexFolderItem, DiskIndexItem } from './types';
-import { getDataDir } from '@/lib/paths';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES, type BookFacets } from '@/lib/books/types';
-
-const DATA_DIR = getDataDir();
-const DB_FILE = path.join(DATA_DIR, 'disk.db');
-
-let db: Database.Database | null = null;
-
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-function getDatabase(): Database.Database {
-  if (db) return db;
-
-  ensureDataDir();
-  db = new Database(DB_FILE);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  // SQLite's own lower() only folds ASCII, so a search for "толстой" would miss
-  // "Толстой". The library search runs through this instead, which keeps the
-  // matching identical to the client-side matchesDiskIndexSearch it replaced.
-  db.function('lower_u', { deterministic: true }, (value: unknown) => (
-    typeof value === 'string' ? value.toLowerCase() : value as null
-  ));
-  initDb(db);
-  runMigrations(db);
-  return db;
-}
-
-// ---------------------------------------------------------------------------
-// Migrations
-// ---------------------------------------------------------------------------
+import { query, withTransaction } from '@/lib/pg/client';
+import { ensureDiskIndexSchema } from './pgSchema';
 
 /**
- * Each entry is applied exactly once, in order.
- * To add a new migration — append to this array; never edit existing entries.
+ * The library index, in Postgres.
  *
- * user_version is kept in sync: after all migrations run it equals
- * MIGRATIONS.length, so SQLite itself tracks the schema version.
+ * It lived in its own SQLite file next to the search index, which meant the two
+ * descriptions of the same file could not be written in one transaction — the
+ * metadata mirror exists precisely because they could drift. Sharing a database
+ * with `books` removes that constraint; sharing a *row* is the next step.
+ *
+ * Postgres notes, since the SQL is not a literal translation:
+ *   - `COLLATE NOCASE` becomes `lower(...)` in ORDER BY. Postgres collations
+ *     are locale objects, not per-column flags, and lower() is Unicode-aware,
+ *     which is also why the hand-written `lower_u` function is gone.
+ *   - `json_each(chunk_ids)` becomes `jsonb_array_elements_text`.
+ *   - SQLite's `LIMIT -1` (meaning "no limit") becomes `LIMIT ALL`.
  */
-const MIGRATIONS: Array<{ description: string; up: string | ((database: Database.Database) => void) }> = [
-  {
-    description: 'initial schema',
-    up: `
-      CREATE TABLE IF NOT EXISTS items (
-        id INTEGER PRIMARY KEY,
-        group_id TEXT NOT NULL,
-        type TEXT NOT NULL,
-        name TEXT NOT NULL,
-        path TEXT NOT NULL,
-        size INTEGER,
-        mime_type TEXT,
-        date INTEGER,
-        description TEXT,
-        author TEXT,
-        year TEXT,
-        cover_url TEXT,
-        category TEXT,
-        is_chunked INTEGER DEFAULT 0,
-        chunk_ids TEXT,
-        source_group_id TEXT,
-        source_message_id INTEGER
-      );
 
-      CREATE INDEX IF NOT EXISTS idx_items_group_path ON items(group_id, path);
-      CREATE INDEX IF NOT EXISTS idx_items_group_id   ON items(group_id, id);
-      CREATE INDEX IF NOT EXISTS idx_items_source_key ON items(group_id, source_group_id, source_message_id);
-
-      CREATE TABLE IF NOT EXISTS disk_meta (
-        group_id TEXT PRIMARY KEY,
-        index_message_id INTEGER,
-        updated_at INTEGER
-      );
-    `,
-  },
-  {
-    description: 'add soft-delete column',
-    up: `ALTER TABLE items ADD COLUMN deleted_at INTEGER DEFAULT NULL`,
-  },
-  {
-    description: 'add favorites table',
-    up: `
-      CREATE TABLE IF NOT EXISTS favorites (
-        group_id TEXT NOT NULL,
-        item_id  INTEGER NOT NULL,
-        added_at INTEGER NOT NULL,
-        PRIMARY KEY (group_id, item_id)
-      );
-    `,
-  },
-  {
-    description: 'add file tags column',
-    up: (database) => {
-      ensureColumn(database, 'items', 'tags', 'TEXT');
-      database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_tags ON items(group_id, tags)');
-    },
-  },
-  {
-    description: 'add broken file flag',
-    up: (database) => {
-      ensureColumn(database, 'items', 'is_broken', 'INTEGER DEFAULT 0');
-      database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_broken ON items(group_id, is_broken)');
-    },
-  },
-  {
-    description: 'make favorites per-user',
-    up: (database) => {
-      database.exec(`
-        CREATE TABLE IF NOT EXISTS favorites_temp (
-          group_id TEXT NOT NULL,
-          item_id  INTEGER NOT NULL,
-          username TEXT NOT NULL,
-          added_at INTEGER NOT NULL,
-          PRIMARY KEY (group_id, item_id, username)
-        );
-      `);
-
-      const tableExists = database.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='favorites'").get();
-      if (tableExists) {
-        database.exec(`
-          INSERT OR IGNORE INTO favorites_temp (group_id, item_id, username, added_at)
-          SELECT group_id, item_id, 'admin', added_at FROM favorites;
-        `);
-        database.exec("DROP TABLE favorites;");
-      }
-      
-      database.exec("ALTER TABLE favorites_temp RENAME TO favorites;");
-    },
-  },
-  {
-    description: 'add rebuild_chunks table',
-    up: `
-      CREATE TABLE IF NOT EXISTS rebuild_chunks (
-        group_id TEXT NOT NULL,
-        upload_id TEXT NOT NULL,
-        chunk_index INTEGER NOT NULL,
-        msg_id INTEGER NOT NULL,
-        filename TEXT NOT NULL,
-        path TEXT NOT NULL,
-        size INTEGER NOT NULL,
-        mime_type TEXT NOT NULL,
-        date INTEGER NOT NULL,
-        description TEXT,
-        author TEXT,
-        year TEXT,
-        cover_url TEXT,
-        category TEXT,
-        tags TEXT,
-        is_broken INTEGER NOT NULL,
-        PRIMARY KEY (group_id, upload_id, chunk_index)
-      );
-    `,
-  },
-  {
-    // `id` holds the Telegram message id, which is unique only *within a chat*.
-    // As a bare PRIMARY KEY it was global, so `INSERT OR REPLACE` for one group
-    // silently destroyed the row another group happened to hold under the same
-    // id: copying a file into the backup group deleted a file from the source
-    // index, and re-indexing the source deleted what the backup had copied.
-    // The index kept losing rows and the same files were re-uploaded forever.
-    //
-    // The key has to be (group_id, id). SQLite cannot redefine a primary key in
-    // place, so the table is rebuilt. Rows that already collided are long gone
-    // and cannot be recovered here — re-index the affected group afterwards.
-    description: 'scope item primary key to the group',
-    up: (database) => {
-      database.exec(`
-        CREATE TABLE items_migrated (
-          id INTEGER NOT NULL,
-          group_id TEXT NOT NULL,
-          type TEXT NOT NULL,
-          name TEXT NOT NULL,
-          path TEXT NOT NULL,
-          size INTEGER,
-          mime_type TEXT,
-          date INTEGER,
-          description TEXT,
-          author TEXT,
-          year TEXT,
-          cover_url TEXT,
-          category TEXT,
-          is_chunked INTEGER DEFAULT 0,
-          chunk_ids TEXT,
-          source_group_id TEXT,
-          source_message_id INTEGER,
-          deleted_at INTEGER DEFAULT NULL,
-          tags TEXT,
-          is_broken INTEGER DEFAULT 0,
-          PRIMARY KEY (group_id, id)
-        );
-
-        INSERT INTO items_migrated (
-          id, group_id, type, name, path, size, mime_type, date,
-          description, author, year, cover_url, category, is_chunked, chunk_ids,
-          source_group_id, source_message_id, deleted_at, tags, is_broken
-        )
-        SELECT
-          id, group_id, type, name, path, size, mime_type, date,
-          description, author, year, cover_url, category, is_chunked, chunk_ids,
-          source_group_id, source_message_id, deleted_at, tags, is_broken
-        FROM items;
-
-        DROP TABLE items;
-        ALTER TABLE items_migrated RENAME TO items;
-
-        CREATE INDEX IF NOT EXISTS idx_items_group_path   ON items(group_id, path);
-        CREATE INDEX IF NOT EXISTS idx_items_group_id     ON items(group_id, id);
-        CREATE INDEX IF NOT EXISTS idx_items_source_key   ON items(group_id, source_group_id, source_message_id);
-        CREATE INDEX IF NOT EXISTS idx_items_group_tags   ON items(group_id, tags);
-        CREATE INDEX IF NOT EXISTS idx_items_group_broken ON items(group_id, is_broken);
-
-        -- Backup matching joins a target row to its source by
-        -- (source_group_id, source_message_id). Without this index every
-        -- candidate scans the whole source group.
-        CREATE INDEX IF NOT EXISTS idx_items_backup_link  ON items(source_group_id, source_message_id);
-
-        -- Covers the per-folder size/count rollups: the range scan runs over
-        -- files only and reads size straight out of the index.
-        CREATE INDEX IF NOT EXISTS idx_items_folder_stats ON items(group_id, type, path, size) WHERE deleted_at IS NULL;
-
-      `);
-    },
-  },
-  {
-    // Backup matching pairs a target row with its source either by the backup
-    // link or, for rows predating it, by identity. Without this index the
-    // identity branch scans the whole target group once per source file, which
-    // is what made picking backup candidates take minutes.
-    description: 'index items by identity for backup matching',
-    up: `CREATE INDEX IF NOT EXISTS idx_items_identity ON items(group_id, path, name) WHERE deleted_at IS NULL AND type = 'file'`,
-  },
-  {
-    // The library lists a group's files ordered by name, which is not the same
-    // order as idx_items_group_path (path first). Without this index the default
-    // sort has to read and sort every file in the group — ~40k rows, ~170ms —
-    // for each page of fifty. With it the first pages come straight off the
-    // index in single-digit milliseconds.
-    description: 'index files by name for library paging',
-    up: `CREATE INDEX IF NOT EXISTS idx_items_group_type_name ON items(group_id, type, name COLLATE NOCASE, id) WHERE deleted_at IS NULL`,
-  },
-];
-
-function initDb(_database: Database.Database): void {
-  // Nothing to do here — all schema work is handled by runMigrations.
-}
-
-export function runMigrations(database: Database.Database): void {
-  const currentVersion = (database.pragma('user_version', { simple: true }) as number) ?? 0;
-  const pending = MIGRATIONS.slice(currentVersion);
-
-  if (pending.length === 0) return;
-
-  for (let i = 0; i < pending.length; i++) {
-    const version = currentVersion + i + 1;
-    const migration = pending[i];
-    if (!migration) continue;
-
-    database.transaction(() => {
-      if (typeof migration.up === 'string') {
-        database.exec(migration.up);
-      } else {
-        migration.up(database);
-      }
-      // user_version cannot be set via a bound parameter — interpolation is safe
-      // here because `version` is always a plain integer derived from array length.
-      database.pragma(`user_version = ${version}`);
-    })();
-  }
-}
-
-function ensureColumn(database: Database.Database, table: string, column: string, definition: string): void {
-  const columns = database.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  if (columns.some(c => c.name === column)) return;
-  database.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`).run();
-}
-
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
-
-/**
- * Close the live connection and clear the singleton so the next `getDb()` call
- * opens a fresh connection. Must be called before atomically replacing the DB
- * file on disk (e.g. during a restore from Telegram).
- */
-export function closeDb(): void {
-  if (db) {
-    db.close();
-    db = null;
-  }
-}
-
-export function getDb(): Database.Database {
-  return getDatabase();
-}
-
-export function checkpointDiskDb(): void {
-  getDatabase().pragma('wal_checkpoint(TRUNCATE)');
-}
-
-export function getDiskDbPath(): string {
-  return DB_FILE;
-}
-
-export function isDiskDbEmpty(): boolean {
-  const database = getDatabase();
-  const row = database.prepare('SELECT COUNT(*) AS count FROM items').get() as { count: number };
-  return row.count === 0;
-}
-
-export function isGroupDbEmpty(groupId: string): boolean {
-  const database = getDatabase();
-  const row = database.prepare('SELECT COUNT(*) AS count FROM items WHERE group_id = ? AND deleted_at IS NULL').get(groupId) as { count: number };
-  return row.count === 0;
-}
-
-export function upsertItems(groupId: string, items: DiskIndexItem[]): void {
-  const database = getDatabase();
-  const insert = database.prepare(`
-    INSERT OR REPLACE INTO items (
-      id, group_id, type, name, path, size, mime_type, date,
-      description, author, year, cover_url, category, is_chunked, chunk_ids,
-      source_group_id, source_message_id, tags, is_broken
-    ) VALUES (
-      @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
-      @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds,
-      @source_group_id, @source_message_id, @tags, @isBroken
-    )
-  `);
-
-  const transaction = database.transaction((rows: DiskIndexItem[]) => {
-    for (const item of rows) {
-      insert.run(serializeItem(groupId, item));
-    }
-  });
-
-  transaction(items);
-}
-
-export function replaceGroupItems(groupId: string, items: DiskIndexItem[]): void {
-  const database = getDatabase();
-  const deleteStatement = database.prepare('DELETE FROM items WHERE group_id = ?');
-  const insert = database.prepare(`
-    INSERT OR REPLACE INTO items (
-      id, group_id, type, name, path, size, mime_type, date,
-      description, author, year, cover_url, category, is_chunked, chunk_ids,
-      source_group_id, source_message_id, tags, is_broken
-    ) VALUES (
-      @id, @groupId, @type, @name, @path, @size, @mimeType, @date,
-      @description, @author, @year, @coverUrl, @category, @isChunked, @chunkIds,
-      @source_group_id, @source_message_id, @tags, @isBroken
-    )
-  `);
-
-  const transaction = database.transaction((rows: DiskIndexItem[]) => {
-    deleteStatement.run(groupId);
-    for (const item of rows) {
-      insert.run(serializeItem(groupId, item));
-    }
-  });
-
-  transaction(items);
-}
-
-export function deleteItems(groupId: string, ids: number[]): void {
-  if (ids.length === 0) return;
-  const database = getDatabase();
-  const idSet = new Set(ids);
-
-  const transaction = database.transaction(() => {
-    inBatches(ids, batch => {
-      const placeholders = batch.map(() => '?').join(', ');
-      database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...batch);
-    });
-    const rows = database.prepare('SELECT id, chunk_ids FROM items WHERE group_id = ? AND is_chunked = 1 AND deleted_at IS NULL').all(groupId) as Array<{ id: number; chunk_ids: string | null }>;
-    for (const row of rows) {
-      if (!row.chunk_ids) continue;
-      const chunkIds = JSON.parse(row.chunk_ids) as number[];
-      // Set lookup rather than ids.includes(): this runs per chunked row, and
-      // the id list can hold tens of thousands of entries.
-      if (chunkIds.some(id => idSet.has(id))) {
-        database.prepare('DELETE FROM items WHERE group_id = ? AND id = ?').run(groupId, row.id);
-      }
-    }
-  });
-
-  transaction();
-}
-
-export function softDeleteItems(groupId: string, ids: number[], deletedAt: number): void {
-  if (ids.length === 0) return;
-  const database = getDatabase();
-  database.transaction(() => {
-    inBatches(ids, batch => {
-      const placeholders = batch.map(() => '?').join(', ');
-      database.prepare(`UPDATE items SET deleted_at = ? WHERE group_id = ? AND id IN (${placeholders})`).run(deletedAt, groupId, ...batch);
-    });
-  })();
-}
-
-export function restoreItemsDb(groupId: string, ids: number[]): void {
-  if (ids.length === 0) return;
-  const database = getDatabase();
-  database.transaction(() => {
-    inBatches(ids, batch => {
-      const placeholders = batch.map(() => '?').join(', ');
-      database.prepare(`UPDATE items SET deleted_at = NULL WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...batch);
-    });
-  })();
-}
-
-export function getTrashedItems(groupId: string): Array<any> {
-  const database = getDatabase();
-  return database.prepare('SELECT * FROM items WHERE group_id = ? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC').all(groupId);
-}
-
-export function purgeExpiredItems(groupId: string): number[] {
-  const database = getDatabase();
-  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  const rows = database.prepare('SELECT id FROM items WHERE group_id = ? AND deleted_at IS NOT NULL AND deleted_at < ?').all(groupId, cutoff) as Array<{ id: number }>;
-  const ids = rows.map(r => r.id);
-  if (ids.length > 0) {
-    const placeholders = ids.map(() => '?').join(', ');
-    database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...ids);
-  }
-  return ids;
-}
-
-// SQLite caps the number of bound parameters per statement (32766 by default),
-// so an `IN (...)` built from a caller-supplied id list is only safe while that
-// list stays small. Bulk operations — emptying a large trash, de-duplicating a
-// backup group — blow straight past it with "too many SQL variables", after the
-// caller has already done the irreversible half of the work. Every id list is
-// therefore spent in slices.
 const SQL_PARAM_BATCH = 500;
 
-function inBatches<T>(items: T[], run: (batch: T[]) => void): void {
+function inBatches<T>(items: T[], run: (batch: T[]) => Promise<void>): Promise<void[]> {
+  const batches: Array<Promise<void>> = [];
   for (let i = 0; i < items.length; i += SQL_PARAM_BATCH) {
-    run(items.slice(i, i + SQL_PARAM_BATCH));
+    batches.push(run(items.slice(i, i + SQL_PARAM_BATCH)));
   }
+  return Promise.all(batches);
 }
 
-export function purgeItemsByIds(groupId: string, ids: number[]): void {
-  if (ids.length === 0) return;
-  const database = getDatabase();
-  database.transaction(() => {
-    inBatches(ids, batch => {
-      const placeholders = batch.map(() => '?').join(', ');
-      database.prepare(`DELETE FROM items WHERE group_id = ? AND id IN (${placeholders})`).run(groupId, ...batch);
-    });
-  })();
+const ITEM_COLUMNS = [
+  'id', 'group_id', 'type', 'name', 'path', 'size', 'mime_type', 'date',
+  'description', 'author', 'year', 'cover_url', 'category', 'is_chunked', 'chunk_ids',
+  'source_group_id', 'source_message_id', 'tags', 'is_broken',
+] as const;
+
+export function ensureDiskDb(): Promise<void> {
+  return ensureDiskIndexSchema();
 }
 
-export function getLiveChildCount(groupId: string, folderPath: string): number {
-  const database = getDatabase();
-  const like = folderPath.endsWith('/') ? `${folderPath}%` : `${folderPath}/%`;
-  const row = database.prepare(
-    `SELECT COUNT(*) AS count FROM items WHERE group_id = ? AND deleted_at IS NULL AND (path = ? OR path LIKE ?)`
-  ).get(groupId, folderPath, like) as { count: number };
-  return row.count;
+export async function isDiskDbEmpty(): Promise<boolean> {
+  await ensureDiskDb();
+  const rows = await query<{ count: number }>('SELECT COUNT(*) AS count FROM items');
+  return Number(rows[0]?.count ?? 0) === 0;
 }
 
-export function getItemsByIds(groupId: string, ids: number[]): Array<{ id: number; type: string; name: string; path: string }> {
-  if (ids.length === 0) return [];
-  const database = getDatabase();
-  const out: Array<{ id: number; type: string; name: string; path: string }> = [];
-  inBatches(ids, batch => {
-    const placeholders = batch.map(() => '?').join(', ');
-    out.push(...database.prepare(
-      `SELECT id, type, name, path FROM items WHERE group_id = ? AND id IN (${placeholders}) AND deleted_at IS NULL`
-    ).all(groupId, ...batch) as Array<{ id: number; type: string; name: string; path: string }>);
-  });
-  return out;
+export async function isGroupDbEmpty(groupId: string): Promise<boolean> {
+  await ensureDiskDb();
+  const rows = await query<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND deleted_at IS NULL', [groupId]);
+  return Number(rows[0]?.count ?? 0) === 0;
 }
 
-export function getLiveChildIds(groupId: string, folderPath: string): number[] {
-  const database = getDatabase();
-  const like = folderPath.endsWith('/') ? `${folderPath}%` : `${folderPath}/%`;
-  const rows = database.prepare(
-    `SELECT id FROM items WHERE group_id = ? AND deleted_at IS NULL AND (path = ? OR path LIKE ?)`
-  ).all(groupId, folderPath, like) as Array<{ id: number }>;
-  return rows.map(r => r.id);
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+function itemValues(groupId: string, item: DiskIndexItem): unknown[] {
+  const row = serializeItem(groupId, item);
+  return ITEM_COLUMNS.map(column => row[column] ?? null);
 }
 
-export function renameItem(groupId: string, id: number, newName: string): void {
-  const database = getDatabase();
-  database.prepare('UPDATE items SET name = ? WHERE group_id = ? AND id = ?').run(newName, groupId, id);
-}
+const ITEM_UPSERT_SET = ITEM_COLUMNS
+  .filter(column => column !== 'id' && column !== 'group_id')
+  .map(column => `${column} = EXCLUDED.${column}`)
+  .join(', ');
 
-export function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): void {
-  if (ids.length === 0) return;
-  const database = getDatabase();
-  const transaction = database.transaction(() => {
-    for (const id of ids) {
-      database.prepare('UPDATE items SET path = ?, name = ? WHERE group_id = ? AND id = ?').run(newPath, newFilename, groupId, id);
+export async function upsertItems(groupId: string, items: DiskIndexItem[]): Promise<void> {
+  if (items.length === 0) return;
+  await ensureDiskDb();
+  await withTransaction(async client => {
+    for (let offset = 0; offset < items.length; offset += SQL_PARAM_BATCH) {
+      const chunk = items.slice(offset, offset + SQL_PARAM_BATCH);
+      const values: unknown[] = [];
+      const tuples = chunk.map((item, index) => {
+        const base = index * ITEM_COLUMNS.length;
+        values.push(...itemValues(groupId, item));
+        return `(${ITEM_COLUMNS.map((_, k) => `$${base + k + 1}`).join(', ')})`;
+      }).join(', ');
+      await client.query(
+        `INSERT INTO items (${ITEM_COLUMNS.join(', ')}) VALUES ${tuples}
+         ON CONFLICT (group_id, id) DO UPDATE SET ${ITEM_UPSERT_SET}`,
+        values,
+      );
     }
   });
-  transaction();
 }
 
-export function updateFileMetadata(groupId: string, ids: number[], fields: Record<string, any>): void {
+/** Replaces a group's rows wholesale — what a full rebuild produces. */
+export async function replaceGroupItems(groupId: string, items: DiskIndexItem[]): Promise<void> {
+  await ensureDiskDb();
+  await withTransaction(async client => {
+    await client.query('DELETE FROM items WHERE group_id = $1', [groupId]);
+    for (let offset = 0; offset < items.length; offset += SQL_PARAM_BATCH) {
+      const chunk = items.slice(offset, offset + SQL_PARAM_BATCH);
+      const values: unknown[] = [];
+      const tuples = chunk.map((item, index) => {
+        const base = index * ITEM_COLUMNS.length;
+        values.push(...itemValues(groupId, item));
+        return `(${ITEM_COLUMNS.map((_, k) => `$${base + k + 1}`).join(', ')})`;
+      }).join(', ');
+      await client.query(
+        `INSERT INTO items (${ITEM_COLUMNS.join(', ')}) VALUES ${tuples}
+         ON CONFLICT (group_id, id) DO UPDATE SET ${ITEM_UPSERT_SET}`,
+        values,
+      );
+    }
+  });
+}
+
+/**
+ * Removes rows outright, together with any chunked file that owned one of the
+ * removed ids as a part — a file missing a chunk is not a file.
+ */
+export async function deleteItems(groupId: string, ids: number[]): Promise<void> {
   if (ids.length === 0) return;
+  await ensureDiskDb();
+  await query('DELETE FROM items WHERE group_id = $1 AND id = ANY($2::bigint[])', [groupId, ids]);
+  await query(
+    `
+      DELETE FROM items
+      WHERE group_id = $1
+        AND is_chunked = 1
+        AND deleted_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(COALESCE(chunk_ids, '[]')::jsonb) AS chunk(value)
+          WHERE chunk.value::bigint = ANY($2::bigint[])
+        )
+    `,
+    [groupId, ids],
+  );
+}
 
-  const columnMap: Record<string, string> = {
-    filename: 'name',
-    author: 'author',
-    year: 'year',
-    description: 'description',
-    coverUrl: 'cover_url',
-    category: 'category',
-    path: 'path',
-    tags: 'tags',
-    isBroken: 'is_broken',
-  };
+export async function softDeleteItems(groupId: string, ids: number[], deletedAt: number): Promise<void> {
+  if (ids.length === 0) return;
+  await ensureDiskDb();
+  await query('UPDATE items SET deleted_at = $3 WHERE group_id = $1 AND id = ANY($2::bigint[])', [groupId, ids, deletedAt]);
+}
 
+export async function restoreItemsDb(groupId: string, ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await ensureDiskDb();
+  await query('UPDATE items SET deleted_at = NULL WHERE group_id = $1 AND id = ANY($2::bigint[])', [groupId, ids]);
+}
+
+export async function getTrashedItems(groupId: string): Promise<any[]> {
+  await ensureDiskDb();
+  return query<any>('SELECT * FROM items WHERE group_id = $1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC', [groupId]);
+}
+
+/** Trash older than thirty days, removed for good. */
+export async function purgeExpiredItems(groupId: string): Promise<number[]> {
+  await ensureDiskDb();
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const rows = await query<{ id: number }>(
+    'DELETE FROM items WHERE group_id = $1 AND deleted_at IS NOT NULL AND deleted_at < $2 RETURNING id',
+    [groupId, cutoff],
+  );
+  return rows.map(row => Number(row.id));
+}
+
+export async function purgeItemsByIds(groupId: string, ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await ensureDiskDb();
+  await query('DELETE FROM items WHERE group_id = $1 AND id = ANY($2::bigint[])', [groupId, ids]);
+}
+
+export async function renameItem(groupId: string, id: number, newName: string): Promise<void> {
+  await ensureDiskDb();
+  await query('UPDATE items SET name = $3 WHERE group_id = $1 AND id = $2', [groupId, id, newName]);
+}
+
+export async function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): Promise<void> {
+  if (ids.length === 0) return;
+  await ensureDiskDb();
+  await query('UPDATE items SET path = $3, name = $4 WHERE group_id = $1 AND id = ANY($2::bigint[])',
+    [groupId, ids, newPath, newFilename]);
+}
+
+const METADATA_COLUMNS: Record<string, string> = {
+  filename: 'name',
+  author: 'author',
+  year: 'year',
+  description: 'description',
+  coverUrl: 'cover_url',
+  category: 'category',
+  path: 'path',
+  tags: 'tags',
+  isBroken: 'is_broken',
+};
+
+/** Matches the given ids, and any chunked file that owns one of them. */
+function idOrChunkMatch(idsParam: string): string {
+  return `(
+    id = ANY(${idsParam}::bigint[])
+    OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(COALESCE(chunk_ids, '[]')::jsonb) AS chunk(value)
+      WHERE chunk.value::bigint = ANY(${idsParam}::bigint[])
+    )
+  )`;
+}
+
+export async function updateFileMetadata(groupId: string, ids: number[], fields: Record<string, any>): Promise<void> {
+  if (ids.length === 0) return;
   const assignments: string[] = [];
-  const values: any[] = [];
-  for (const [key, column] of Object.entries(columnMap)) {
-    if (!(key in fields)) continue;
-    assignments.push(`${column} = ?`);
-    values.push(key === 'tags' ? JSON.stringify(fields[key] ?? []) : key === 'isBroken' ? (fields[key] ? 1 : 0) : fields[key]);
-  }
+  const values: unknown[] = [groupId, ids];
 
+  for (const [key, column] of Object.entries(METADATA_COLUMNS)) {
+    if (!(key in fields)) continue;
+    const value = key === 'tags'
+      ? JSON.stringify(fields[key] ?? [])
+      : key === 'isBroken' ? (fields[key] ? 1 : 0) : fields[key];
+    values.push(value);
+    assignments.push(`${column} = $${values.length}`);
+  }
   if (assignments.length === 0) return;
 
-  const database = getDatabase();
-  const placeholders = ids.map(() => '?').join(', ');
-  database.prepare(`
-    UPDATE items
-    SET ${assignments.join(', ')}
-    WHERE group_id = ? AND type = 'file' AND deleted_at IS NULL AND (
-      id IN (${placeholders})
-      OR EXISTS (
-        SELECT 1 FROM json_each(COALESCE(items.chunk_ids, '[]'))
-        WHERE CAST(json_each.value AS INTEGER) IN (${placeholders})
-      )
-    )
-  `).run(...values, groupId, ...ids, ...ids);
+  await ensureDiskDb();
+  await query(
+    `UPDATE items SET ${assignments.join(', ')}
+     WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${idOrChunkMatch('$2')}`,
+    values,
+  );
 }
 
-export function addFolderRecord(groupId: string, item: DiskIndexFolderItem): void {
-  upsertItems(groupId, [item]);
+/**
+ * Writes metadata into the library index, but only where the field is still
+ * empty — a slow background job must not overwrite what a person typed while
+ * it was running.
+ */
+export async function fillEmptyFileMetadata(
+  groupId: string,
+  ids: number[],
+  fields: { author?: string; year?: string; description?: string },
+): Promise<number> {
+  if (ids.length === 0) return 0;
+  const assignments: string[] = [];
+  const values: unknown[] = [groupId, ids];
+
+  for (const column of ['author', 'year', 'description'] as const) {
+    const value = fields[column];
+    if (typeof value !== 'string' || value.trim() === '') continue;
+    values.push(value);
+    assignments.push(`${column} = CASE WHEN ${column} IS NULL OR ${column} = '' THEN $${values.length} ELSE ${column} END`);
+  }
+  if (assignments.length === 0) return 0;
+
+  await ensureDiskDb();
+  const rows = await query<{ id: number }>(
+    `UPDATE items SET ${assignments.join(', ')}
+     WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${idOrChunkMatch('$2')}
+     RETURNING id`,
+    values,
+  );
+  return rows.length;
 }
 
-export function setDiskMeta(groupId: string, indexMessageId: number): void {
-  const database = getDatabase();
-  database.prepare(`
-    INSERT OR REPLACE INTO disk_meta (group_id, index_message_id, updated_at)
-    VALUES (?, ?, ?)
-  `).run(groupId, indexMessageId, Date.now());
+export interface EnrichedItemMetadata {
+  id: number;
+  author: string;
+  year: string;
+  description: string;
 }
 
-export function addFavorite(groupId: string, itemId: number, username = 'admin'): void {
-  const database = getDatabase();
-  database.prepare(`INSERT OR IGNORE INTO favorites (group_id, item_id, username, added_at) VALUES (?, ?, ?, ?)`).run(groupId, itemId, username, Date.now());
+/**
+ * The author, year and description a group currently holds. A rebuild replaces
+ * every row from what the messages say, so this is taken first and put back
+ * afterwards — otherwise hours of extraction vanish.
+ */
+export async function snapshotEnrichedMetadata(groupId: string): Promise<EnrichedItemMetadata[]> {
+  await ensureDiskDb();
+  const rows = await query<EnrichedItemMetadata>(
+    `
+      SELECT id, COALESCE(author, '') AS author, COALESCE(year, '') AS year, COALESCE(description, '') AS description
+      FROM items
+      WHERE group_id = $1
+        AND type = 'file'
+        AND (
+          (author IS NOT NULL AND author <> '')
+          OR (year IS NOT NULL AND year <> '')
+          OR (description IS NOT NULL AND description <> '')
+        )
+    `,
+    [groupId],
+  );
+  return rows.map(row => ({ ...row, id: Number(row.id) }));
 }
 
-export function removeFavorite(groupId: string, itemId: number, username = 'admin'): void {
-  const database = getDatabase();
-  database.prepare(`DELETE FROM favorites WHERE group_id = ? AND item_id = ? AND username = ?`).run(groupId, itemId, username);
+/** Puts a snapshot back, leaving alone whatever the rebuild filled in itself. */
+export async function restoreEnrichedMetadata(groupId: string, snapshot: EnrichedItemMetadata[]): Promise<number> {
+  if (snapshot.length === 0) return 0;
+  await ensureDiskDb();
+  let restored = 0;
+  await withTransaction(async client => {
+    for (let offset = 0; offset < snapshot.length; offset += SQL_PARAM_BATCH) {
+      const chunk = snapshot.slice(offset, offset + SQL_PARAM_BATCH);
+      const result = await client.query(
+        `
+          UPDATE items AS i
+          SET author = CASE WHEN i.author IS NULL OR i.author = '' THEN s.author ELSE i.author END,
+              year = CASE WHEN i.year IS NULL OR i.year = '' THEN s.year ELSE i.year END,
+              description = CASE WHEN i.description IS NULL OR i.description = '' THEN s.description ELSE i.description END
+          FROM unnest($2::bigint[], $3::text[], $4::text[], $5::text[]) AS s(id, author, year, description)
+          WHERE i.group_id = $1 AND i.id = s.id AND i.type = 'file' AND i.deleted_at IS NULL
+        `,
+        [
+          groupId,
+          chunk.map(row => row.id),
+          chunk.map(row => row.author),
+          chunk.map(row => row.year),
+          chunk.map(row => row.description),
+        ],
+      );
+      restored += result.rowCount ?? 0;
+    }
+  });
+  return restored;
 }
 
-export function getFavoriteIds(groupId: string, username = 'admin'): number[] {
-  const database = getDatabase();
-  const rows = database.prepare(`SELECT item_id FROM favorites WHERE group_id = ? AND username = ? ORDER BY added_at DESC`).all(groupId, username) as Array<{ item_id: number }>;
-  return rows.map(r => r.item_id);
+export async function addFolderRecord(groupId: string, item: DiskIndexFolderItem): Promise<void> {
+  await upsertItems(groupId, [item]);
 }
 
-export function getFavoriteItems(groupId: string, username = 'admin'): Array<any> {
-  const database = getDatabase();
-  return database.prepare(`
-    SELECT i.* FROM items i
-    INNER JOIN favorites f ON f.group_id = i.group_id AND f.item_id = i.id
-    WHERE i.group_id = ? AND i.deleted_at IS NULL AND f.username = ?
-    ORDER BY f.added_at DESC
-  `).all(groupId, username);
+export async function setDiskMeta(groupId: string, indexMessageId: number): Promise<void> {
+  await ensureDiskDb();
+  await query(
+    `INSERT INTO disk_meta (group_id, index_message_id, updated_at) VALUES ($1, $2, $3)
+     ON CONFLICT (group_id) DO UPDATE SET index_message_id = EXCLUDED.index_message_id, updated_at = EXCLUDED.updated_at`,
+    [groupId, indexMessageId, Date.now()],
+  );
 }
 
-export function getDiskMeta(groupId: string): { indexMessageId: number } | null {
-  const database = getDatabase();
-  const row = database.prepare('SELECT index_message_id FROM disk_meta WHERE group_id = ?').get(groupId) as { index_message_id: number } | undefined;
-  return row ? { indexMessageId: row.index_message_id } : null;
+export async function getDiskMeta(groupId: string): Promise<{ indexMessageId: number } | null> {
+  await ensureDiskDb();
+  const rows = await query<{ index_message_id: number }>(
+    'SELECT index_message_id FROM disk_meta WHERE group_id = $1', [groupId]);
+  const row = rows[0];
+  return row ? { indexMessageId: Number(row.index_message_id) } : null;
 }
 
-export function countLiveFiles(groupId: string): number {
-  const database = getDatabase();
-  const row = database.prepare(`
-    SELECT COUNT(*) AS count
-    FROM items
-    WHERE group_id = ? AND type = 'file' AND deleted_at IS NULL
-  `).get(groupId) as { count: number };
-  return row.count;
+// ---------------------------------------------------------------------------
+// Favorites
+// ---------------------------------------------------------------------------
+
+export async function addFavorite(groupId: string, itemId: number, username = 'admin'): Promise<void> {
+  await ensureDiskDb();
+  await query(
+    `INSERT INTO favorites (group_id, item_id, username, added_at) VALUES ($1, $2, $3, $4)
+     ON CONFLICT DO NOTHING`,
+    [groupId, itemId, username, Date.now()],
+  );
+}
+
+export async function removeFavorite(groupId: string, itemId: number, username = 'admin'): Promise<void> {
+  await ensureDiskDb();
+  await query('DELETE FROM favorites WHERE group_id = $1 AND item_id = $2 AND username = $3', [groupId, itemId, username]);
+}
+
+export async function getFavoriteIds(groupId: string, username = 'admin'): Promise<number[]> {
+  await ensureDiskDb();
+  const rows = await query<{ item_id: number }>(
+    'SELECT item_id FROM favorites WHERE group_id = $1 AND username = $2 ORDER BY added_at DESC', [groupId, username]);
+  return rows.map(row => Number(row.item_id));
+}
+
+export async function getFavoriteItems(groupId: string, username = 'admin'): Promise<any[]> {
+  await ensureDiskDb();
+  return query<any>(
+    `
+      SELECT i.* FROM items i
+      INNER JOIN favorites f ON f.group_id = i.group_id AND f.item_id = i.id
+      WHERE i.group_id = $1 AND i.deleted_at IS NULL AND f.username = $2
+      ORDER BY f.added_at DESC
+    `,
+    [groupId, username],
+  );
 }
 
 // ---------------------------------------------------------------------------
 // Browsing
 //
-// The drive and the library used to be served by building the *entire* index
-// for a group into memory on every request and walking it in JS. At forty
-// thousand files that is tens of megabytes of objects per request, plus a
-// folder-stats pass that compares every file against every folder. Reading one
-// page of one folder straight out of SQLite keeps the first batch instant no
-// matter how large the group grows.
+// The drive and the library used to be served by building a group's entire
+// index in memory on every request. These queries answer with the one page
+// actually on screen, whatever the group's size.
 // ---------------------------------------------------------------------------
 
-/** Totals for a whole group, aggregated by SQLite rather than in JS. */
-export function getGroupTotals(groupId: string): { totalCount: number; totalFileCount: number; totalSize: number } {
-  const row = getDatabase().prepare(`
-    SELECT
-      COUNT(*) AS totalCount,
-      COALESCE(SUM(type = 'file'), 0) AS totalFileCount,
-      COALESCE(SUM(CASE WHEN type = 'file' THEN COALESCE(size, 0) ELSE 0 END), 0) AS totalSize
-    FROM items
-    WHERE group_id = ? AND deleted_at IS NULL
-  `).get(groupId) as { totalCount: number; totalFileCount: number; totalSize: number };
-  return row;
+export async function countLiveFiles(groupId: string): Promise<number> {
+  await ensureDiskDb();
+  const rows = await query<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL`, [groupId]);
+  return Number(rows[0]?.count ?? 0);
 }
 
-/** Number of direct children of `path`, for the caller's paging maths. */
-export function countFolderItems(groupId: string, path: string): number {
-  const row = getDatabase().prepare(`
-    SELECT COUNT(*) AS count FROM items
-    WHERE group_id = ? AND deleted_at IS NULL AND path = ?
-  `).get(groupId, path) as { count: number };
-  return row.count;
+export async function getLiveChildCount(groupId: string, folderPath: string): Promise<number> {
+  await ensureDiskDb();
+  const like = folderPath.endsWith('/') ? `${folderPath}%` : `${folderPath}/%`;
+  const rows = await query<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND deleted_at IS NULL AND (path = $2 OR path LIKE $3)',
+    [groupId, folderPath, like]);
+  return Number(rows[0]?.count ?? 0);
+}
+
+export async function getLiveChildIds(groupId: string, folderPath: string): Promise<number[]> {
+  await ensureDiskDb();
+  const like = folderPath.endsWith('/') ? `${folderPath}%` : `${folderPath}/%`;
+  const rows = await query<{ id: number }>(
+    'SELECT id FROM items WHERE group_id = $1 AND deleted_at IS NULL AND (path = $2 OR path LIKE $3)',
+    [groupId, folderPath, like]);
+  return rows.map(row => Number(row.id));
+}
+
+export async function getItemsByIds(
+  groupId: string,
+  ids: number[],
+): Promise<Array<{ id: number; type: string; name: string; path: string }>> {
+  if (ids.length === 0) return [];
+  await ensureDiskDb();
+  const rows = await query<{ id: number; type: string; name: string; path: string }>(
+    `SELECT id, type, name, path FROM items WHERE group_id = $1 AND id = ANY($2::bigint[]) AND deleted_at IS NULL`,
+    [groupId, ids]);
+  return rows.map(row => ({ ...row, id: Number(row.id) }));
+}
+
+export async function getGroupTotals(groupId: string): Promise<{ totalCount: number; totalFileCount: number; totalSize: number }> {
+  await ensureDiskDb();
+  const rows = await query<{ totalcount: number; totalfilecount: number; totalsize: number }>(
+    `
+      SELECT
+        COUNT(*) AS totalCount,
+        COUNT(*) FILTER (WHERE type = 'file') AS totalFileCount,
+        COALESCE(SUM(CASE WHEN type = 'file' THEN COALESCE(size, 0) ELSE 0 END), 0) AS totalSize
+      FROM items
+      WHERE group_id = $1 AND deleted_at IS NULL
+    `,
+    [groupId]);
+  const row = rows[0];
+  return {
+    totalCount: Number(row?.totalcount ?? 0),
+    totalFileCount: Number(row?.totalfilecount ?? 0),
+    totalSize: Number(row?.totalsize ?? 0),
+  };
+}
+
+export async function countFolderItems(groupId: string, path: string): Promise<number> {
+  await ensureDiskDb();
+  const rows = await query<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND deleted_at IS NULL AND path = $2', [groupId, path]);
+  return Number(rows[0]?.count ?? 0);
 }
 
 /**
  * One page of a folder's direct children, folders first then files, each block
- * by name. The ordering is stable so paging cannot skip or repeat an item.
+ * by name. The order is total, so paging cannot skip or repeat an item.
  */
-export function listFolderItems(
+export async function listFolderItems(
   groupId: string,
   path: string,
   options: { limit?: number; offset?: number } = {},
-): DiskIndexItem[] {
+): Promise<DiskIndexItem[]> {
+  await ensureDiskDb();
   const { limit, offset = 0 } = options;
-  const rows = getDatabase().prepare(`
-    SELECT * FROM items
-    WHERE group_id = @groupId AND deleted_at IS NULL AND path = @path
-    ORDER BY (type = 'folder') DESC, name COLLATE NOCASE ASC, id ASC
-    LIMIT @limit OFFSET @offset
-  `).all({ groupId, path, limit: limit ?? -1, offset }) as any[];
+  const rows = await query<any>(
+    `
+      SELECT * FROM items
+      WHERE group_id = $1 AND deleted_at IS NULL AND path = $2
+      ORDER BY (type = 'folder') DESC, lower(name) ASC, id ASC
+      LIMIT ${limit && limit > 0 ? '$3' : 'ALL'} OFFSET ${limit && limit > 0 ? '$4' : '$3'}
+    `,
+    limit && limit > 0 ? [groupId, path, limit, offset] : [groupId, path, offset]);
   return rows.map(deserializeRow);
 }
 
@@ -654,77 +475,120 @@ export function listFolderItems(
  * File count and byte total for the given folders, counting everything nested
  * beneath each one.
  *
- * The two halves of the UNION are deliberate. Expressed as a single
- * `path = @f OR (path >= ... AND path < ...)` SQLite gives up on the index and
- * scans every file in the group — for a folder holding forty thousand files
- * that is seconds. As two branches both run as index range scans.
- *
- * The children bound is `[@f || '/', @f || '0')`: '/' is 0x2F and '0' is 0x30,
- * so the range holds exactly the paths starting with `@f || '/'`. Widening it
- * to start at `@f` would be wrong — a sibling like `/Book/Бизнес и деньги`
- * sorts inside `['/Book/Бизнес', '/Book/Бизнес0')` and would be counted as a
- * child of `/Book/Бизнес`.
+ * The children bound is `[folder || '/', folder || '0')`: '/' is 0x2F and '0'
+ * is 0x30, so the range holds exactly the paths starting with `folder || '/'`.
+ * Widening it to start at the folder itself would be wrong — a sibling like
+ * `/Book/Бизнес и деньги` sorts inside `['/Book/Бизнес', '/Book/Бизнес0')` and
+ * would be counted as a child of `/Book/Бизнес`.
  */
-export function getFolderStats(groupId: string, folderPaths: string[]): Map<string, { fileCount: number; folderSize: number }> {
+export async function getFolderStats(
+  groupId: string,
+  folderPaths: string[],
+): Promise<Map<string, { fileCount: number; folderSize: number }>> {
   const stats = new Map<string, { fileCount: number; folderSize: number }>();
   if (folderPaths.length === 0) return stats;
+  await ensureDiskDb();
 
-  const stmt = getDatabase().prepare(`
-    SELECT COALESCE(SUM(fileCount), 0) AS fileCount, COALESCE(SUM(folderSize), 0) AS folderSize
-    FROM (
-      SELECT COUNT(*) AS fileCount, COALESCE(SUM(COALESCE(size, 0)), 0) AS folderSize
-      FROM items
-      WHERE group_id = @groupId AND type = 'file' AND deleted_at IS NULL
-        AND path = @folderPath
-      UNION ALL
-      SELECT COUNT(*), COALESCE(SUM(COALESCE(size, 0)), 0)
-      FROM items
-      WHERE group_id = @groupId AND type = 'file' AND deleted_at IS NULL
-        AND path >= @folderPath || '/' AND path < @folderPath || '0'
-    )
-  `);
+  const rows = await query<{ folder: string; filecount: number; foldersize: number }>(
+    `
+      SELECT f.folder AS folder,
+             COUNT(i.id) AS fileCount,
+             COALESCE(SUM(COALESCE(i.size, 0)), 0) AS folderSize
+      FROM unnest($2::text[]) AS f(folder)
+      LEFT JOIN items i
+        ON i.group_id = $1
+       AND i.type = 'file'
+       AND i.deleted_at IS NULL
+       AND (i.path = f.folder OR (i.path >= f.folder || '/' AND i.path < f.folder || '0'))
+      GROUP BY f.folder
+    `,
+    [groupId, folderPaths]);
 
-  for (const folderPath of folderPaths) {
-    stats.set(folderPath, stmt.get({ groupId, folderPath }) as { fileCount: number; folderSize: number });
+  for (const folderPath of folderPaths) stats.set(folderPath, { fileCount: 0, folderSize: 0 });
+  for (const row of rows) {
+    stats.set(row.folder, { fileCount: Number(row.filecount), folderSize: Number(row.foldersize) });
   }
   return stats;
 }
 
-/** How many live files a group holds. */
-export function countGroupFiles(groupId: string): number {
-  const row = getDatabase().prepare(`
-    SELECT COUNT(*) AS count FROM items
-    WHERE group_id = ? AND type = 'file' AND deleted_at IS NULL
-  `).get(groupId) as { count: number };
-  return row.count;
+export async function countGroupFiles(groupId: string): Promise<number> {
+  return countLiveFiles(groupId);
 }
 
-/**
- * One page of a group's files, in a stable order so paging cannot skip or
- * repeat a row while the caller walks through it.
- */
-export function listGroupFiles(
+export async function listGroupFiles(
   groupId: string,
   options: { limit?: number; offset?: number } = {},
-): DiskIndexFileItem[] {
+): Promise<DiskIndexFileItem[]> {
+  await ensureDiskDb();
   const { limit, offset = 0 } = options;
-  const rows = getDatabase().prepare(`
-    SELECT * FROM items
-    WHERE group_id = @groupId AND type = 'file' AND deleted_at IS NULL
-    ORDER BY path COLLATE NOCASE ASC, name COLLATE NOCASE ASC, id ASC
-    LIMIT @limit OFFSET @offset
-  `).all({ groupId, limit: limit ?? -1, offset }) as any[];
+  const rows = await query<any>(
+    `
+      SELECT * FROM items
+      WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL
+      ORDER BY lower(path) ASC, lower(name) ASC, id ASC
+      LIMIT ${limit && limit > 0 ? '$2' : 'ALL'} OFFSET ${limit && limit > 0 ? '$3' : '$2'}
+    `,
+    limit && limit > 0 ? [groupId, limit, offset] : [groupId, offset]);
   return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+}
+
+/** Every live item in a group. Only for callers that genuinely need them all. */
+export async function listGroupItems(groupId: string): Promise<DiskIndexItem[]> {
+  await ensureDiskDb();
+  const rows = await query<any>(
+    `
+      SELECT * FROM items
+      WHERE group_id = $1 AND deleted_at IS NULL
+      ORDER BY (type = 'folder') DESC, lower(name) ASC, id ASC
+    `,
+    [groupId]);
+  return rows.map(deserializeRow);
+}
+
+export async function listAllPaths(groupId: string): Promise<string[]> {
+  await ensureDiskDb();
+  const rows = await query<{ full_path: string }>(
+    `
+      SELECT DISTINCT CASE WHEN path = '/' THEN '/' || name ELSE path || '/' || name END AS full_path
+      FROM items
+      WHERE group_id = $1 AND deleted_at IS NULL AND type = 'folder'
+    `,
+    [groupId]);
+  return ['/', ...rows.map(row => row.full_path)];
+}
+
+export async function getItemById(groupId: string, id: number): Promise<DiskIndexItem | null> {
+  await ensureDiskDb();
+  const rows = await query<any>(
+    'SELECT * FROM items WHERE group_id = $1 AND id = $2 AND deleted_at IS NULL', [groupId, id]);
+  return rows[0] ? deserializeRow(rows[0]) : null;
+}
+
+/** Finds a file by its own id or by the id of any chunk it is made of. */
+export async function getFileByAnyId(groupId: string, id: number): Promise<DiskIndexItem | null> {
+  await ensureDiskDb();
+  const rows = await query<any>(
+    `
+      SELECT * FROM items
+      WHERE group_id = $1 AND deleted_at IS NULL AND (
+        id = $2
+        OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements_text(COALESCE(chunk_ids, '[]')::jsonb) AS chunk(value)
+          WHERE chunk.value::bigint = $2
+        )
+      )
+      LIMIT 1
+    `,
+    [groupId, id]);
+  return rows[0] ? deserializeRow(rows[0]) : null;
 }
 
 // ---------------------------------------------------------------------------
 // Library
 //
-// The books page used to pull every row of the group into the browser — ~16 MB
-// of JSON for forty thousand files, in forty sequential requests — and filter,
-// sort and page it there. These queries do that work in SQLite, so painting the
-// library costs one query for the fifty rows actually on screen plus two
-// aggregates for the counters, whatever the library's size.
+// The books page used to pull every row of a group into the browser and filter,
+// sort and page it there. These queries do that work in the database, so a
+// screen costs one query for its fifty rows plus two aggregates.
 // ---------------------------------------------------------------------------
 
 export type BookSortField = 'title' | 'author' | 'year' | 'date' | 'size';
@@ -742,205 +606,159 @@ export interface BookQuery {
 }
 
 /**
- * Identifies a book row the way the library used to in the browser: by mime
- * type, falling back to the filename extension. Both lists are our own
- * constants, but they are checked before interpolation so that editing one
- * cannot turn it into SQL.
+ * Identifies a book row by mime type, falling back to the filename extension.
+ * Both lists are our own constants, but they are checked before interpolation
+ * so that editing one cannot turn it into SQL.
  */
 const BOOK_FILTER_SQL = (() => {
   const mimes = BOOK_MIME_TYPES.filter(mime => /^[a-z0-9.+/-]+$/i.test(mime));
   const extensions = BOOK_EXTENSIONS.filter(ext => /^[a-z0-9]+$/i.test(ext));
   const byMime = `mime_type IN (${mimes.map(mime => `'${mime}'`).join(', ')})`;
-  // LIKE is ASCII-case-insensitive, so this catches '.PDF' as well as '.pdf'.
-  const byExtension = extensions.map(ext => `name LIKE '%.${ext}'`).join(' OR ');
+  const byExtension = extensions.map(ext => `lower(name) LIKE '%.${ext}'`).join(' OR ');
   return `(${byMime} OR ${byExtension})`;
 })();
 
 const BOOK_CATEGORY_SQL = `COALESCE(NULLIF(category, ''), 'uncategorized')`;
-
 const BOOK_SEARCH_COLUMNS = ['name', 'author', 'description', 'year', 'tags'];
 
 const BOOK_SORT_SQL: Record<BookSortField, (direction: 'ASC' | 'DESC') => string> = {
-  title:  direction => `name COLLATE NOCASE ${direction}, id ASC`,
-  author: direction => `COALESCE(author, '') COLLATE NOCASE ${direction}, name COLLATE NOCASE ASC, id ASC`,
-  year:   direction => `CAST(COALESCE(NULLIF(year, ''), '0') AS INTEGER) ${direction}, name COLLATE NOCASE ASC, id ASC`,
+  title:  direction => `lower(name) ${direction}, id ASC`,
+  author: direction => `lower(COALESCE(author, '')) ${direction}, lower(name) ASC, id ASC`,
+  year:   direction => `NULLIF(regexp_replace(COALESCE(year, ''), '\\D', '', 'g'), '')::bigint ${direction} NULLS LAST, lower(name) ASC, id ASC`,
   date:   direction => `COALESCE(date, 0) ${direction}, id ${direction}`,
-  size:   direction => `COALESCE(size, 0) ${direction}, name COLLATE NOCASE ASC, id ASC`,
+  size:   direction => `COALESCE(size, 0) ${direction}, lower(name) ASC, id ASC`,
 };
 
-function bookWhere(query: BookQuery): { sql: string; params: Record<string, unknown> } {
-  const params: Record<string, unknown> = {};
-  let sql = `group_id = @groupId AND type = 'file' AND deleted_at IS NULL AND ${BOOK_FILTER_SQL}`;
+function bookWhere(groupId: string, queryInput: BookQuery): { sql: string; params: unknown[] } {
+  const params: unknown[] = [groupId];
+  let sql = `group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${BOOK_FILTER_SQL}`;
 
-  if (query.category && query.category !== 'all') {
-    sql += ` AND ${BOOK_CATEGORY_SQL} = @category`;
-    params['category'] = query.category;
+  if (queryInput.category && queryInput.category !== 'all') {
+    params.push(queryInput.category);
+    sql += ` AND ${BOOK_CATEGORY_SQL} = $${params.length}`;
   }
 
-  const search = query.search?.trim().toLowerCase();
+  const search = queryInput.search?.trim();
   if (search) {
-    // Already lowercased here, so lower_u only has to run on the column side.
-    const clauses = BOOK_SEARCH_COLUMNS.map(column => `instr(lower_u(COALESCE(${column}, '')), @search) > 0`);
-    sql += ` AND (${clauses.join(' OR ')})`;
-    params['search'] = search;
+    params.push(`%${search}%`);
+    const placeholder = `$${params.length}`;
+    // ILIKE rather than a hand-rolled lower(): Postgres folds case for
+    // non-ASCII too, which is what the custom SQLite function existed for.
+    sql += ` AND (${BOOK_SEARCH_COLUMNS.map(column => `COALESCE(${column}, '') ILIKE ${placeholder}`).join(' OR ')})`;
   }
 
   return { sql, params };
 }
 
-function bookOrderBy(query: BookQuery): string {
-  const direction = query.sortOrder === 'desc' ? 'DESC' : 'ASC';
-  const field: BookSortField = query.sortBy && query.sortBy in BOOK_SORT_SQL ? query.sortBy : 'title';
+function bookOrderBy(queryInput: BookQuery): string {
+  const direction = queryInput.sortOrder === 'desc' ? 'DESC' : 'ASC';
+  const field: BookSortField = queryInput.sortBy && queryInput.sortBy in BOOK_SORT_SQL ? queryInput.sortBy : 'title';
   return BOOK_SORT_SQL[field](direction);
 }
 
-/** One page of the group's books — filtered, sorted and sliced by SQLite. */
-export function listBooks(groupId: string, query: BookQuery = {}): DiskIndexFileItem[] {
-  const { sql, params } = bookWhere(query);
-  const rows = getDatabase().prepare(`
-    SELECT * FROM items
-    WHERE ${sql}
-    ORDER BY ${bookOrderBy(query)}
-    LIMIT @limit OFFSET @offset
-  `).all({
-    ...params,
-    groupId,
-    limit: query.limit && query.limit > 0 ? query.limit : -1,
-    offset: query.offset ?? 0,
-  }) as any[];
+export async function listBooks(groupId: string, queryInput: BookQuery = {}): Promise<DiskIndexFileItem[]> {
+  await ensureDiskDb();
+  const { sql, params } = bookWhere(groupId, queryInput);
+  const hasLimit = Boolean(queryInput.limit && queryInput.limit > 0);
+  if (hasLimit) params.push(queryInput.limit);
+  const limitClause = hasLimit ? `LIMIT $${params.length}` : 'LIMIT ALL';
+  params.push(queryInput.offset ?? 0);
+
+  const rows = await query<any>(
+    `SELECT * FROM items WHERE ${sql} ORDER BY ${bookOrderBy(queryInput)} ${limitClause} OFFSET $${params.length}`,
+    params);
   return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
 }
 
-/** How many books match `query`, ignoring its paging. */
-export function countBooks(groupId: string, query: BookQuery = {}): number {
-  const { sql, params } = bookWhere(query);
-  const row = getDatabase().prepare(`
-    SELECT COUNT(*) AS count FROM items WHERE ${sql}
-  `).get({ ...params, groupId }) as { count: number };
-  return row.count;
+/** Specific books by id — lets a link carry one book, whatever page it is on. */
+export async function listBooksByIds(groupId: string, ids: number[]): Promise<DiskIndexFileItem[]> {
+  if (ids.length === 0) return [];
+  await ensureDiskDb();
+  const rows = await query<any>(
+    `SELECT * FROM items WHERE group_id = $1 AND id = ANY($2::bigint[]) AND type = 'file' AND deleted_at IS NULL`,
+    [groupId, ids]);
+  return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+}
+
+export async function countBooks(groupId: string, queryInput: BookQuery = {}): Promise<number> {
+  await ensureDiskDb();
+  const { sql, params } = bookWhere(groupId, queryInput);
+  const rows = await query<{ count: number }>(`SELECT COUNT(*) AS count FROM items WHERE ${sql}`, params);
+  return Number(rows[0]?.count ?? 0);
 }
 
 /**
  * Counters for the category sidebar and the header line. Deliberately over the
- * whole library rather than the current query — that is what the counts meant
- * when they were computed from the full client-side list.
+ * whole library rather than the current query.
  */
-export function getBookFacets(groupId: string): BookFacets {
-  const { sql } = bookWhere({});
-  const database = getDatabase();
+export async function getBookFacets(groupId: string): Promise<BookFacets> {
+  await ensureDiskDb();
+  const { sql, params } = bookWhere(groupId, {});
 
-  const totals = database.prepare(`
-    SELECT
-      COUNT(*) AS total,
-      COALESCE(SUM(COALESCE(size, 0)), 0) AS totalSize,
-      COUNT(DISTINCT NULLIF(author, '')) AS authorCount
-    FROM items WHERE ${sql}
-  `).get({ groupId }) as { total: number; totalSize: number; authorCount: number };
-
-  const rows = database.prepare(`
-    SELECT ${BOOK_CATEGORY_SQL} AS category, COUNT(*) AS count
-    FROM items WHERE ${sql}
-    GROUP BY category
-  `).all({ groupId }) as Array<{ category: string; count: number }>;
+  const totals = await query<{ total: number; totalsize: number; authorcount: number }>(
+    `
+      SELECT COUNT(*) AS total,
+             COALESCE(SUM(COALESCE(size, 0)), 0) AS totalSize,
+             COUNT(DISTINCT NULLIF(author, '')) AS authorCount
+      FROM items WHERE ${sql}
+    `,
+    params);
+  const rows = await query<{ category: string; count: number }>(
+    `SELECT ${BOOK_CATEGORY_SQL} AS category, COUNT(*) AS count FROM items WHERE ${sql} GROUP BY category`,
+    params);
 
   const categories: Record<string, number> = {};
-  for (const row of rows) categories[row.category] = row.count;
-
-  return { ...totals, categories };
+  for (const row of rows) categories[row.category] = Number(row.count);
+  return {
+    total: Number(totals[0]?.total ?? 0),
+    totalSize: Number(totals[0]?.totalsize ?? 0),
+    authorCount: Number(totals[0]?.authorcount ?? 0),
+    categories,
+  };
 }
 
-/** Every live item in a group. Only for callers that genuinely need them all. */
-export function listGroupItems(groupId: string): DiskIndexItem[] {
-  const rows = getDatabase().prepare(`
-    SELECT * FROM items
-    WHERE group_id = ? AND deleted_at IS NULL
-    ORDER BY (type = 'folder') DESC, name COLLATE NOCASE ASC, id ASC
-  `).all(groupId) as any[];
-  return rows.map(deserializeRow);
-}
-
-/** Every folder path in a group, including the root. */
-export function listAllPaths(groupId: string): string[] {
-  const rows = getDatabase().prepare(`
-    SELECT DISTINCT CASE WHEN path = '/' THEN '/' || name ELSE path || '/' || name END AS full_path
-    FROM items
-    WHERE group_id = ? AND deleted_at IS NULL AND type = 'folder'
-  `).all(groupId) as { full_path: string }[];
-  return ['/', ...rows.map(row => row.full_path)];
-}
-
-export function getBackupCandidateItems(sourceGroupId: string, targetGroupIds: string[]): DiskIndexFileItem[] {
-  if (targetGroupIds.length === 0) return [];
-
-  const database = getDatabase();
-
-  const allSource = database.prepare(`
-    SELECT * FROM items
-    WHERE group_id = ? AND type = 'file' AND deleted_at IS NULL
-  `).all(sourceGroupId) as any[];
-
-  const sourceMap = new Map<number, DiskIndexFileItem>();
-  for (const row of allSource) {
-    const item = deserializeRow(row);
-    if (item.type === 'file') sourceMap.set(item.id, item);
-  }
-
-  if (sourceMap.size === 0) return [];
-
-  const presentInTarget = new Set<number>();
-
-  for (const targetGroupId of targetGroupIds) {
-    const rows = getPresentSourceIds(database, sourceGroupId, targetGroupId);
-    for (const row of rows) {
-      presentInTarget.add(row.id);
-    }
-  }
-
-  // Only the *file* has to be copied. Metadata drift used to disqualify a match
-  // here, which meant a file whose description or tags had changed after the
-  // copy was treated as missing and uploaded to Telegram all over again — every
-  // single run, forever, since a caption older than 48h can no longer be
-  // edited. Drift is handled by getBackupMetadataDriftItems() instead, which
-  // never re-uploads the file itself.
-  return [...sourceMap.entries()]
-    .filter(([id]) => !presentInTarget.has(id))
-    .map(([, item]) => item)
-    .sort((a, b) => a.path.localeCompare(b.path) || a.date - b.date || a.id - b.id);
-}
+// ---------------------------------------------------------------------------
+// Backup
+// ---------------------------------------------------------------------------
 
 /**
- * Source ids whose file already sits in `targetGroupId` — matched by the backup
- * link the copier writes, or, for rows predating it, by identity (same path,
- * name, size and type). Deliberately says nothing about metadata.
+ * Source files that no target group holds yet.
+ *
+ * Written as two EXISTS branches rather than a join with an OR: the OR form
+ * leaves the planner unable to use either index, and matching forty thousand
+ * files then takes minutes. Deliberately says nothing about metadata — drift is
+ * `getBackupMetadataDriftItems`' business, and treating it as "missing" here
+ * used to re-upload the same file on every run, forever.
  */
-function getPresentSourceIds(
-  database: Database.Database,
+export async function getBackupCandidateItems(
   sourceGroupId: string,
-  targetGroupId: string,
-): { id: number }[] {
-  // Written as two EXISTS subqueries rather than a join with an OR. The OR
-  // form left SQLite unable to use either index, so matching forty thousand
-  // source files against the target took minutes; this way each branch is an
-  // index lookup and the whole thing runs in well under a second.
-  return database.prepare(`
-    SELECT s.id
-    FROM items s
-    WHERE s.group_id = @sourceGroupId AND s.type = 'file' AND s.deleted_at IS NULL
-      AND (
-        EXISTS (
+  targetGroupIds: string[],
+): Promise<DiskIndexFileItem[]> {
+  if (targetGroupIds.length === 0) return [];
+  await ensureDiskDb();
+
+  const rows = await query<any>(
+    `
+      SELECT s.*
+      FROM items s
+      WHERE s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
+        AND NOT EXISTS (
           SELECT 1 FROM items t
-          WHERE t.group_id = @targetGroupId AND t.type = 'file' AND t.deleted_at IS NULL
-            AND t.source_group_id = @sourceGroupId AND t.source_message_id = s.id
+          WHERE t.group_id = ANY($2::text[]) AND t.type = 'file' AND t.deleted_at IS NULL
+            AND t.source_group_id = $1 AND t.source_message_id = s.id
         )
-        OR EXISTS (
+        AND NOT EXISTS (
           SELECT 1 FROM items t
-          WHERE t.group_id = @targetGroupId AND t.type = 'file' AND t.deleted_at IS NULL
+          WHERE t.group_id = ANY($2::text[]) AND t.type = 'file' AND t.deleted_at IS NULL
             AND t.path = s.path AND t.name = s.name
             AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
             AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
         )
-      )
-  `).all({ sourceGroupId, targetGroupId }) as { id: number }[];
+      ORDER BY s.path ASC, s.date ASC, s.id ASC
+    `,
+    [sourceGroupId, targetGroupIds]);
+
+  return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
 }
 
 /** One source file whose copy exists but carries stale metadata. */
@@ -950,77 +768,58 @@ export interface BackupMetadataDrift {
   target: DiskIndexFileItem;
 }
 
+const DRIFT_PREDICATE = `
+  COALESCE(t.name, '') <> COALESCE(s.name, '')
+  OR COALESCE(t.path, '') <> COALESCE(s.path, '')
+  OR COALESCE(t.description, '') <> COALESCE(s.description, '')
+  OR COALESCE(t.author, '') <> COALESCE(s.author, '')
+  OR COALESCE(t.year, '') <> COALESCE(s.year, '')
+  OR COALESCE(t.cover_url, '') <> COALESCE(s.cover_url, '')
+  OR COALESCE(t.category, '') <> COALESCE(s.category, '')
+  OR COALESCE(t.tags, '[]') <> COALESCE(s.tags, '[]')
+  OR COALESCE(t.is_broken, 0) <> COALESCE(s.is_broken, 0)
+`;
+
 /**
- * Files already present in a target whose descriptive fields have since drifted
- * apart from the source. These need a metadata sync, never a re-upload — the
- * bytes in Telegram are already correct.
+ * Copies already present in a target whose descriptive fields have drifted from
+ * the source. These need a metadata sync, never a re-upload — the bytes in
+ * Telegram are already correct.
  */
-export function getBackupMetadataDriftItems(
+export async function getBackupMetadataDriftItems(
   sourceGroupId: string,
   targetGroupIds: string[],
-): BackupMetadataDrift[] {
+): Promise<BackupMetadataDrift[]> {
   if (targetGroupIds.length === 0) return [];
-
-  const database = getDatabase();
+  await ensureDiskDb();
   const drift: BackupMetadataDrift[] = [];
 
-  // Same reason as getPresentSourceIds: each matching rule gets its own
-  // indexed branch instead of an OR that defeats both indexes. The identity
-  // branch cannot report a name or path drift — matching on those two fields
-  // and then requiring them to differ is a contradiction — so a renamed copy
-  // is only ever found through the backup link, which is exactly right.
-  const driftPredicate = `
-    COALESCE(t.name, '') <> COALESCE(s.name, '')
-    OR COALESCE(t.path, '') <> COALESCE(s.path, '')
-    OR COALESCE(t.description, '') <> COALESCE(s.description, '')
-    OR COALESCE(t.author, '') <> COALESCE(s.author, '')
-    OR COALESCE(t.year, '') <> COALESCE(s.year, '')
-    OR COALESCE(t.cover_url, '') <> COALESCE(s.cover_url, '')
-    OR COALESCE(t.category, '') <> COALESCE(s.category, '')
-    OR COALESCE(t.tags, '[]') <> COALESCE(s.tags, '[]')
-    OR COALESCE(t.is_broken, 0) <> COALESCE(s.is_broken, 0)
-  `;
-
-  // Run as two statements and merge here rather than as one UNION: joined by
-  // UNION, SQLite re-plans and one branch loses its index, turning a fifth of
-  // a second into minutes.
-  const byLinkStmt = database.prepare(`
-    SELECT s.id AS source_id, t.id AS target_id
-    FROM items s
-    JOIN items t ON t.group_id = @targetGroupId AND t.type = 'file' AND t.deleted_at IS NULL
-      AND t.source_group_id = @sourceGroupId AND t.source_message_id = s.id
-    WHERE s.group_id = @sourceGroupId AND s.type = 'file' AND s.deleted_at IS NULL
-      AND (${driftPredicate})
-  `);
-
-  const byIdentityStmt = database.prepare(`
-    SELECT s.id AS source_id, t.id AS target_id
-    FROM items s
-    JOIN items t ON t.group_id = @targetGroupId AND t.type = 'file' AND t.deleted_at IS NULL
-      AND t.path = s.path AND t.name = s.name
-      AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
-      AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
-    WHERE s.group_id = @sourceGroupId AND s.type = 'file' AND s.deleted_at IS NULL
-      AND (${driftPredicate})
-  `);
-
-  const selectById = database.prepare(`SELECT * FROM items WHERE group_id = ? AND id = ?`);
-
   for (const targetGroupId of targetGroupIds) {
-    const params = { sourceGroupId, targetGroupId };
-    const pairs = [
-      ...byLinkStmt.all(params) as { source_id: number; target_id: number }[],
-      ...byIdentityStmt.all(params) as { source_id: number; target_id: number }[],
-    ];
+    // The identity branch cannot report a name or path drift — matching on
+    // those and then requiring them to differ is a contradiction — so a renamed
+    // copy is only ever found through the backup link, which is correct.
+    const rows = await query<any>(
+      `
+        SELECT DISTINCT ON (s.id, t.id)
+               to_jsonb(s) AS source, to_jsonb(t) AS target
+        FROM items s
+        JOIN items t
+          ON t.group_id = $2 AND t.type = 'file' AND t.deleted_at IS NULL
+         AND (
+           (t.source_group_id = $1 AND t.source_message_id = s.id)
+           OR (
+             t.path = s.path AND t.name = s.name
+             AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
+             AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
+           )
+         )
+        WHERE s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
+          AND (${DRIFT_PREDICATE})
+      `,
+      [sourceGroupId, targetGroupId]);
 
-    const seen = new Set<string>();
-    for (const pair of pairs) {
-      const key = `${pair.source_id} ${pair.target_id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      const source = deserializeRow(selectById.get(sourceGroupId, pair.source_id));
-      const target = deserializeRow(selectById.get(targetGroupId, pair.target_id));
+    for (const row of rows) {
+      const source = deserializeRow(row.source);
+      const target = deserializeRow(row.target);
       if (source.type !== 'file' || target.type !== 'file') continue;
       drift.push({ targetGroupId, source, target });
     }
@@ -1029,46 +828,115 @@ export function getBackupMetadataDriftItems(
   return drift;
 }
 
-export function findBackupTargetItem(
+export async function findBackupTargetItem(
   sourceGroupId: string,
   targetGroupId: string,
   source: Pick<DiskIndexFileItem, 'id' | 'filename' | 'path' | 'size' | 'mimeType'>,
-): DiskIndexFileItem | null {
-  const database = getDatabase();
-  const row = database.prepare(`
-    SELECT *
-    FROM items
-    WHERE group_id = @targetGroupId
-      AND type = 'file'
-      AND deleted_at IS NULL
-      AND (
-        (source_group_id = @sourceGroupId AND source_message_id = @sourceMessageId)
-        OR (
-          path = @path
-          AND name = @filename
-          AND COALESCE(size, 0) = @size
-          AND COALESCE(mime_type, '') = @mimeType
+): Promise<DiskIndexFileItem | null> {
+  await ensureDiskDb();
+  const rows = await query<any>(
+    `
+      SELECT * FROM items
+      WHERE group_id = $2
+        AND type = 'file'
+        AND deleted_at IS NULL
+        AND (
+          (source_group_id = $1 AND source_message_id = $3)
+          OR (path = $4 AND name = $5 AND COALESCE(size, 0) = $6 AND COALESCE(mime_type, '') = $7)
         )
-      )
-    ORDER BY CASE
-      WHEN source_group_id = @sourceGroupId AND source_message_id = @sourceMessageId THEN 0
-      ELSE 1
-    END
-    LIMIT 1
-  `).get({
-    sourceGroupId,
-    targetGroupId,
-    sourceMessageId: source.id,
-    path: source.path,
-    filename: source.filename,
-    size: source.size ?? 0,
-    mimeType: source.mimeType ?? '',
-  }) as any;
+      ORDER BY CASE WHEN source_group_id = $1 AND source_message_id = $3 THEN 0 ELSE 1 END
+      LIMIT 1
+    `,
+    [sourceGroupId, targetGroupId, source.id, source.path, source.filename, source.size ?? 0, source.mimeType ?? '']);
 
-  if (!row) return null;
-  const item = deserializeRow(row);
+  if (!rows[0]) return null;
+  const item = deserializeRow(rows[0]);
   return item.type === 'file' ? item : null;
 }
+
+// ---------------------------------------------------------------------------
+// Chunked uploads recovered during a rebuild
+// ---------------------------------------------------------------------------
+
+export async function insertRebuildChunk(groupId: string, chunk: {
+  uploadId: string;
+  chunkIndex: number;
+  msgId: number;
+  filename: string;
+  path: string;
+  size: number;
+  mimeType: string;
+  date: number;
+  description?: string;
+  author?: string;
+  year?: string;
+  coverUrl?: string;
+  category?: string;
+  tags?: string[];
+  isBroken?: boolean;
+}): Promise<void> {
+  await ensureDiskDb();
+  await query(
+    `
+      INSERT INTO rebuild_chunks (
+        group_id, upload_id, chunk_index, msg_id, filename, path, size, mime_type, date,
+        description, author, year, cover_url, category, tags, is_broken
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+      ON CONFLICT (group_id, upload_id, chunk_index) DO UPDATE SET
+        msg_id = EXCLUDED.msg_id, filename = EXCLUDED.filename, path = EXCLUDED.path,
+        size = EXCLUDED.size, mime_type = EXCLUDED.mime_type, date = EXCLUDED.date,
+        description = EXCLUDED.description, author = EXCLUDED.author, year = EXCLUDED.year,
+        cover_url = EXCLUDED.cover_url, category = EXCLUDED.category, tags = EXCLUDED.tags,
+        is_broken = EXCLUDED.is_broken
+    `,
+    [
+      groupId, chunk.uploadId, chunk.chunkIndex, chunk.msgId, chunk.filename, chunk.path,
+      chunk.size, chunk.mimeType, chunk.date, chunk.description ?? null, chunk.author ?? null,
+      chunk.year ?? null, chunk.coverUrl ?? null, chunk.category ?? null,
+      chunk.tags ? JSON.stringify(chunk.tags) : null, chunk.isBroken ? 1 : 0,
+    ]);
+}
+
+/** Turns the collected parts into one chunked file per upload. */
+export async function processRebuildChunks(groupId: string): Promise<void> {
+  await ensureDiskDb();
+  await withTransaction(async client => {
+    await client.query(
+      `
+        INSERT INTO items (
+          id, group_id, type, name, path, size, mime_type, date,
+          description, author, year, cover_url, category, is_chunked, chunk_ids,
+          source_group_id, source_message_id, tags, is_broken
+        )
+        SELECT
+          first.msg_id, $1, 'file', first.filename, first.path, first.size, first.mime_type, first.date,
+          first.description, first.author, first.year, first.cover_url, first.category, 1,
+          to_jsonb(parts.chunk_ids)::text,
+          NULL, NULL, first.tags, first.is_broken
+        FROM (
+          SELECT upload_id, array_agg(msg_id ORDER BY chunk_index) AS chunk_ids
+          FROM rebuild_chunks WHERE group_id = $1 GROUP BY upload_id
+        ) parts
+        JOIN LATERAL (
+          SELECT * FROM rebuild_chunks
+          WHERE group_id = $1 AND upload_id = parts.upload_id
+          ORDER BY chunk_index ASC LIMIT 1
+        ) first ON true
+        ON CONFLICT (group_id, id) DO UPDATE SET
+          name = EXCLUDED.name, path = EXCLUDED.path, size = EXCLUDED.size,
+          mime_type = EXCLUDED.mime_type, date = EXCLUDED.date, description = EXCLUDED.description,
+          author = EXCLUDED.author, year = EXCLUDED.year, cover_url = EXCLUDED.cover_url,
+          category = EXCLUDED.category, is_chunked = EXCLUDED.is_chunked,
+          chunk_ids = EXCLUDED.chunk_ids, tags = EXCLUDED.tags, is_broken = EXCLUDED.is_broken
+      `,
+      [groupId]);
+    await client.query('DELETE FROM rebuild_chunks WHERE group_id = $1', [groupId]);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Shape helpers — pure, and unchanged by the move
+// ---------------------------------------------------------------------------
 
 function normalizeFolderPath(pathValue: string): string {
   if (!pathValue || pathValue === '/') return '/';
@@ -1268,138 +1136,99 @@ function parseTags(value: unknown): string[] | undefined {
   return tags.length ? tags : undefined;
 }
 
-function migrateSourceIdentityColumns(database: Database.Database): void {
-  ensureColumn(database, 'items', 'source_group_id', 'TEXT');
-  ensureColumn(database, 'items', 'source_message_id', 'INTEGER');
-  ensureColumn(database, 'items', 'tags', 'TEXT');
-  ensureColumn(database, 'items', 'is_broken', 'INTEGER DEFAULT 0');
-  database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_tags ON items(group_id, tags)');
-  database.exec('CREATE INDEX IF NOT EXISTS idx_items_group_broken ON items(group_id, is_broken)');
+
+/**
+ * The raw item rows the book indexer reads to build its own documents.
+ *
+ * It used to reach for the SQLite handle and write its own query; keeping the
+ * access here means the search index does not have to know how the library
+ * index is stored.
+ */
+export async function listDiskFileRows(groupId: string, ids?: number[]): Promise<any[]> {
+  await ensureDiskDb();
+  const columns = `id, group_id, name, path, size, mime_type, description, author, year,
+                   cover_url, category, is_chunked, chunk_ids, tags, deleted_at`;
+  return ids
+    ? query<any>(
+        `SELECT ${columns} FROM items
+         WHERE group_id = $1 AND id = ANY($2::bigint[]) AND type = 'file' AND deleted_at IS NULL
+         ORDER BY id`,
+        [groupId, ids])
+    : query<any>(
+        `SELECT ${columns} FROM items WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL ORDER BY id`,
+        [groupId]);
 }
 
-function ensureSourceIdentityColumns(database: Database.Database): void {
-  migrateSourceIdentityColumns(database);
+/** Every row a group holds, deleted ones included — what a snapshot needs. */
+export async function listAllGroupRows(groupId: string): Promise<any[]> {
+  await ensureDiskDb();
+  return query<any>('SELECT * FROM items WHERE group_id = $1 ORDER BY path, date, id', [groupId]);
 }
 
-export function getItemById(groupId: string, id: number): DiskIndexItem | null {
-  const database = getDatabase();
-  const row = database.prepare(
-    'SELECT * FROM items WHERE group_id = ? AND id = ? AND deleted_at IS NULL'
-  ).get(groupId, id) as any;
-  return row ? deserializeRow(row) : null;
-}
+/** Replaces one group's rows from a snapshot, or merges when the snapshot is
+ *  behind: a copy holding fewer live rows than we do predates work that only
+ *  exists here, and replacing wholesale would throw that work away. */
+export async function restoreGroupSnapshot(
+  groupId: string,
+  rows: any[],
+  favorites: any[],
+): Promise<{ merged: boolean; localCount: number; remoteCount: number }> {
+  await ensureDiskDb();
+  const localRows = await query<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND deleted_at IS NULL', [groupId]);
+  const localCount = Number(localRows[0]?.count ?? 0);
+  const remoteCount = rows.filter(row => row['deleted_at'] == null).length;
+  const merged = remoteCount < localCount;
 
-export function getFileByAnyId(groupId: string, id: number): DiskIndexItem | null {
-  const database = getDatabase();
-  const row = database.prepare(`
-    SELECT * FROM items
-    WHERE group_id = ? AND deleted_at IS NULL AND (
-      id = ?
-      OR EXISTS (
-        SELECT 1 FROM json_each(COALESCE(chunk_ids, '[]'))
-        WHERE CAST(json_each.value AS INTEGER) = ?
-      )
-    )
-    LIMIT 1
-  `).get(groupId, id, id) as any;
-  return row ? deserializeRow(row) : null;
-}
+  await withTransaction(async client => {
+    if (!merged) await client.query('DELETE FROM items WHERE group_id = $1', [groupId]);
 
-export function insertRebuildChunk(groupId: string, chunk: {
-  uploadId: string;
-  chunkIndex: number;
-  msgId: number;
-  filename: string;
-  path: string;
-  size: number;
-  mimeType: string;
-  date: number;
-  description?: string;
-  author?: string;
-  year?: string;
-  coverUrl?: string;
-  category?: string;
-  tags?: string[];
-  isBroken?: boolean;
-}): void {
-  const database = getDatabase();
-  database.prepare(`
-    INSERT OR REPLACE INTO rebuild_chunks (
-      group_id, upload_id, chunk_index, msg_id, filename, path, size, mime_type, date,
-      description, author, year, cover_url, category, tags, is_broken
-    ) VALUES (
-      ?, ?, ?, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?, ?
-    )
-  `).run(
-    groupId,
-    chunk.uploadId,
-    chunk.chunkIndex,
-    chunk.msgId,
-    chunk.filename,
-    chunk.path,
-    chunk.size,
-    chunk.mimeType,
-    chunk.date,
-    chunk.description ?? null,
-    chunk.author ?? null,
-    chunk.year ?? null,
-    chunk.coverUrl ?? null,
-    chunk.category ?? null,
-    chunk.tags ? JSON.stringify(chunk.tags) : null,
-    chunk.isBroken ? 1 : 0
-  );
-}
-
-export function processRebuildChunks(groupId: string): void {
-  const database = getDatabase();
-  
-  // Get all unique upload_ids for this group
-  const uploadIds = database.prepare('SELECT DISTINCT upload_id FROM rebuild_chunks WHERE group_id = ?').all(groupId) as Array<{ upload_id: string }>;
-  
-  const selectChunks = database.prepare('SELECT * FROM rebuild_chunks WHERE group_id = ? AND upload_id = ? ORDER BY chunk_index ASC');
-  const insertItem = database.prepare(`
-    INSERT OR REPLACE INTO items (
-      id, group_id, type, name, path, size, mime_type, date,
-      description, author, year, cover_url, category, is_chunked, chunk_ids,
-      source_group_id, source_message_id, tags, is_broken
-    ) VALUES (
-      ?, ?, 'file', ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, 1, ?,
-      NULL, NULL, ?, ?
-    )
-  `);
-
-  database.transaction(() => {
-    for (const { upload_id } of uploadIds) {
-      const chunks = selectChunks.all(groupId, upload_id) as any[];
-      if (chunks.length === 0) continue;
-      
-      const firstChunk = chunks[0];
-      const chunkIds = chunks.map(c => c.msg_id);
-      
-      insertItem.run(
-        firstChunk.msg_id,
-        groupId,
-        firstChunk.filename,
-        firstChunk.path,
-        firstChunk.size,
-        firstChunk.mime_type,
-        firstChunk.date,
-        firstChunk.description,
-        firstChunk.author,
-        firstChunk.year,
-        firstChunk.cover_url,
-        firstChunk.category,
-        JSON.stringify(chunkIds),
-        firstChunk.tags,
-        firstChunk.is_broken
-      );
+    for (let offset = 0; offset < rows.length; offset += SQL_PARAM_BATCH) {
+      const chunk = rows.slice(offset, offset + SQL_PARAM_BATCH);
+      const values: unknown[] = [];
+      const columns = [...ITEM_COLUMNS, 'deleted_at'];
+      const tuples = chunk.map((row, index) => {
+        const base = index * columns.length;
+        for (const column of columns) values.push(column === 'group_id' ? groupId : row[column] ?? null);
+        return `(${columns.map((_, k) => `$${base + k + 1}`).join(', ')})`;
+      }).join(', ');
+      await client.query(
+        `INSERT INTO items (${columns.join(', ')}) VALUES ${tuples} ON CONFLICT (group_id, id) DO NOTHING`,
+        values);
     }
-    
-    // Clear rebuild_chunks
-    database.prepare('DELETE FROM rebuild_chunks WHERE group_id = ?').run(groupId);
-  })();
+
+    await client.query('DELETE FROM favorites WHERE group_id = $1', [groupId]);
+    for (const favorite of favorites) {
+      await client.query(
+        `INSERT INTO favorites (group_id, item_id, username, added_at) VALUES ($1, $2, $3, $4)
+         ON CONFLICT DO NOTHING`,
+        [groupId, favorite['item_id'], favorite['username'] ?? 'admin', favorite['added_at'] ?? Date.now()]);
+    }
+  });
+
+  return { merged, localCount, remoteCount };
 }
 
-ensureSourceIdentityColumns(getDatabase());
+/** A group's favorites, for a snapshot. */
+export async function listGroupFavorites(groupId: string): Promise<any[]> {
+  await ensureDiskDb();
+  return query<any>('SELECT * FROM favorites WHERE group_id = $1', [groupId]);
+}
+
+/** Empties a group before a full rebuild refills it. */
+export async function clearGroupRows(groupId: string): Promise<void> {
+  await ensureDiskDb();
+  await withTransaction(async client => {
+    await client.query('DELETE FROM items WHERE group_id = $1', [groupId]);
+    await client.query('DELETE FROM rebuild_chunks WHERE group_id = $1', [groupId]);
+  });
+}
+
+/** Forgets a group entirely — its rows and the pointer to its backup. */
+export async function resetGroupIndex(groupId: string): Promise<void> {
+  await ensureDiskDb();
+  await withTransaction(async client => {
+    await client.query('DELETE FROM items WHERE group_id = $1', [groupId]);
+    await client.query('DELETE FROM disk_meta WHERE group_id = $1', [groupId]);
+  });
+}

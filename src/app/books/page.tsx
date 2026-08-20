@@ -355,7 +355,7 @@ export default function LibraryPage() {
     }
   };
 
-  const openBookDetail = (book: BookItem) => {
+  const openBookDetail = useCallback((book: BookItem) => {
     const nextMetaForm = { filename: book.filename || '', description: book.description || '', author: book.author || '', year: book.year || '', coverUrl: book.coverUrl || '', tags: (book.tags || []).join(', ') };
     setBookDetail(book);
     setAiError('');
@@ -363,7 +363,30 @@ export default function LibraryPage() {
     setShowUnsavedBookDialog(false);
     setMetaForm(nextMetaForm);
     setInitialMetaForm(nextMetaForm);
-  };
+  }, []);
+
+  // `/books?book=123` opens that one book, whatever page of the library it
+  // would otherwise sit on — the analytics page links here from its list of
+  // files the indexer could not read. Read straight from the location: pulling
+  // in useSearchParams for one parameter would put a Suspense boundary around
+  // the whole page.
+  useEffect(() => {
+    const requested = Number(new URLSearchParams(window.location.search).get('book'));
+    if (!Number.isInteger(requested) || requested <= 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/books/library?ids=${requested}`);
+        const data = await res.json().catch(() => ({})) as { items?: BookItem[] };
+        const book = data.items?.[0];
+        if (!cancelled && book) openBookDetail(book);
+      } catch {}
+      // Dropping the parameter keeps a reload from reopening a modal the user
+      // has already closed.
+      window.history.replaceState(null, '', window.location.pathname);
+    })();
+    return () => { cancelled = true; };
+  }, [openBookDetail]);
 
   const handleDownload = (book: BookItem) => {
     const filename = book.filename || 'download';

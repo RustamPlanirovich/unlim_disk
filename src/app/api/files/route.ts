@@ -17,8 +17,8 @@ import { matchesDiskIndexSearch } from "@/lib/search/search";
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 1000;
 
-function searchDiskIndex(groupId: string, query: string): DiskIndexItem[] {
-  return listGroupItems(groupId).filter(item => matchesDiskIndexSearch(item, query));
+async function searchDiskIndex(groupId: string, query: string): Promise<DiskIndexItem[]> {
+  return (await listGroupItems(groupId)).filter(item => matchesDiskIndexSearch(item, query));
 }
 
 export async function GET(req: NextRequest) {
@@ -98,24 +98,24 @@ export async function GET(req: NextRequest) {
     if (searchQuery) {
       // Search still has to consider every row, so it is read once and paged in
       // memory. Only the requested slice is serialised into the response.
-      const matches = applyAcl(searchDiskIndex(groupId, searchQuery));
+      const matches = applyAcl(await searchDiskIndex(groupId, searchQuery));
       matchedCount = matches.length;
       pageItems = limit > 0 ? matches.slice(offset, offset + limit) : matches.slice(offset);
     } else if (unrestricted) {
       // The common case: SQLite hands back exactly one page.
-      matchedCount = countFolderItems(groupId, targetPath);
-      pageItems = listFolderItems(groupId, targetPath, limit > 0 ? { limit, offset } : { offset });
+      matchedCount = await countFolderItems(groupId, targetPath);
+      pageItems = await listFolderItems(groupId, targetPath, limit > 0 ? { limit, offset } : { offset });
     } else {
       // With an ACL in play the page boundaries move, so the folder is read
       // whole — one folder, not the whole group — filtered, then sliced.
-      const visible = applyAcl(listFolderItems(groupId, targetPath));
+      const visible = applyAcl(await listFolderItems(groupId, targetPath));
       matchedCount = visible.length;
       pageItems = limit > 0 ? visible.slice(offset, offset + limit) : visible.slice(offset);
     }
 
     // Folder tiles show how much sits inside them — rolled up only for the
     // folders actually on this page, not for every folder in the group.
-    const folderStats = getFolderStats(
+    const folderStats = await getFolderStats(
       groupId,
       pageItems.filter(item => item.type === 'folder').map(getItemPath),
     );
@@ -129,9 +129,9 @@ export async function GET(req: NextRequest) {
 
     const filteredPaths = restrictFolders
       ? ['/']
-      : listAllPaths(groupId).filter(p => isPathAllowed(p, allowedPathsStr));
+      : (await listAllPaths(groupId)).filter(p => isPathAllowed(p, allowedPathsStr));
 
-    const totals = getGroupTotals(groupId);
+    const totals = await getGroupTotals(groupId);
 
     return NextResponse.json({
       items,

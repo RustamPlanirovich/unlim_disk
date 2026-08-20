@@ -95,6 +95,26 @@ export async function requestChatCompletion(
   return fetch(config.url, init);
 }
 
+/**
+ * The JSON object an LLM answered with.
+ *
+ * `response_format: json_object` is a request, not a guarantee: answers still
+ * arrive wrapped in ```json fences or with a sentence in front of them, so the
+ * object is cut out of the text when a straight parse fails.
+ */
+export function parseLlmJsonObject(value: string): Record<string, unknown> {
+  const trimmed = value.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = fenced?.[1]?.trim() || trimmed;
+  try {
+    return JSON.parse(candidate) as Record<string, unknown>;
+  } catch {}
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end === -1 || end <= start) throw new Error('LLM returned no JSON');
+  return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+}
+
 export function extractChatCompletionContent(data: unknown): string | null {
   const content = (data as { choices?: Array<{ message?: { content?: string } }> } | null)
     ?.choices?.[0]?.message?.content;

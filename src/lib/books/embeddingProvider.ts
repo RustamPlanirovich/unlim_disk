@@ -120,7 +120,11 @@ export function createEmbeddingProvider(): EmbeddingProvider {
         response = await fetch(apiUrl, {
           method: 'POST',
           headers: buildEmbeddingHeaders(),
-          body: JSON.stringify({ model: config.model, input: contents }),
+          body: JSON.stringify({
+            model: config.model,
+            input: contents,
+            ...(config.dimensions ? { dimensions: config.dimensions } : {}),
+          }),
           signal: controller.signal,
         });
       } finally {
@@ -192,7 +196,10 @@ export function getEmbeddingProviderConfig(): EmbeddingProviderConfig {
       enabled: true,
       mode: 'remote',
       model,
-      dimensions: null,
+      // Pinned rather than inferred from whatever the API returns: the vector
+      // column has one fixed width, and a model quietly answering in a
+      // different size would poison the index instead of failing loudly.
+      dimensions: parseOptionalPositiveInt(process.env['BOOK_EMBEDDINGS_DIMENSIONS']),
     };
   }
 
@@ -256,6 +263,12 @@ function toFloat32(raw: any[]): Float32Array {
     vector[i] = value;
   }
   return vector;
+}
+
+function parseOptionalPositiveInt(value: string | undefined): number | null {
+  if (!value) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
 }
 
 function parsePositiveInt(value: string | undefined, fallback: number): number {

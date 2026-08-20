@@ -81,7 +81,7 @@ export async function POST(req: Request) {
     }
 
     updateFileMetadata(groupId, idsToUpdate, sanitizedMetadata);
-    syncBookSearchIndexForIds(groupId, idsToUpdate);
+    await syncBookSearchIndexForIds(groupId, idsToUpdate);
     invalidateDiskIndexCache(groupId);
 
     return NextResponse.json({ success: true });

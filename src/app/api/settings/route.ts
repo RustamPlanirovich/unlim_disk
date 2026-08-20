@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readSettings, writeSettings, AppSettings } from '@/lib/settings/storage';
+import { getUserCollectionsPerMonth } from '@/lib/books/collectionQuota';
+import { MAX_USER_COLLECTIONS_PER_MONTH } from '@/lib/books/collectionLimits';
 
 export async function GET() {
   const settings = readSettings();
@@ -8,6 +10,7 @@ export async function GET() {
     botTokenSet: !!settings.botToken,
     notifyChatId: settings.notifyChatId || '',
     botReceiverEnabled: settings.botReceiverEnabled ?? true,
+    userCollectionsPerMonth: getUserCollectionsPerMonth(),
   });
 }
 
@@ -23,6 +26,17 @@ export async function POST(req: Request) {
 
   if (typeof body.botReceiverEnabled === 'boolean') {
     updated.botReceiverEnabled = body.botReceiverEnabled;
+  }
+
+  if (body.userCollectionsPerMonth !== undefined) {
+    const parsed = Math.floor(Number(body.userCollectionsPerMonth));
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_USER_COLLECTIONS_PER_MONTH) {
+      return NextResponse.json(
+        { error: `userCollectionsPerMonth must be between 0 and ${MAX_USER_COLLECTIONS_PER_MONTH}` },
+        { status: 400 }
+      );
+    }
+    updated.userCollectionsPerMonth = parsed;
   }
 
   // Only update token if a real value was provided (not the masked placeholder)

@@ -1,6 +1,25 @@
-import { getDb } from '@/lib/diskIndex/db';
+import { fillEmptyFileMetadata, listDiskFileRows, updateFileMetadata } from '@/lib/diskIndex/db';
+import { invalidateDiskIndexCache, queueIndexBackup } from '@/lib/diskIndex/storage';
+import { syncBookCaption } from './captionSync';
+import { upsertEmbedding } from './embeddingStore';
+import { getBook, getBooksByIds, listBookIds, type BookRow } from './bookStore';
+import {
+  FILE_READING_JOB_TYPES,
+  claimJobs,
+  deferJob,
+  deletePendingJobsForGroup,
+  enqueueJobs,
+  markJobDone,
+  markJobFailed,
+  requeueStuckJobs,
+  retryFailedJobs,
+  touchJob,
+  type IndexJob,
+} from './jobStore';
+export { cancelPendingJobsByType, requeueStuckJobs as requeueStuckBookIndexJobs, retryFailedJobs as retryFailedIndexJobs } from './jobStore';
+import { createLogger } from '@/lib/logger';
 import { buildEmbeddingContent, contentHash, createEmbeddingProvider, getEmbeddingProviderConfig, isEmbeddingProviderEnabled, type EmbeddingRequest } from './embeddingProvider';
-import { MAX_STRUCTURED_SAMPLE_BYTES, downloadBookSample, extractBookText, getBookExtension } from './textExtractor';
+import { extractBookText, getBookExtension } from './textExtractor';
 import { coverCacheKey, hasCachedCover, withCoverCache } from './coverCache';
 import { PERMANENT_PREFIX } from './zipRange';
 import { loadEpubCover } from './coverService';
@@ -13,11 +32,22 @@ import {
   recordBookSearchRebuild,
   type BookSearchDocument,
   upsertBookSearchDocuments,
-  upsertBookEmbedding,
+  getBookSearchFlag,
+  markBookEmbedded,
+  setBookSearchFlag,
   updateBookExtractedText,
 } from './searchDb';
-import { extractFileMetadata } from './metadataExtractor';
+import { extractBookMetadata } from './metadataExtractor';
+import { proposeBookDisplayName } from './displayName';
+import { getCategoryTaxonomy, taxonomyCategoryIds, type CategoryTaxonomy } from './categoryTaxonomy';
+import { classifyBooksIntoCategories, type CategorizeBookInput } from './bookCategorizer';
+import { isLlmProviderEnabled } from './llmProvider';
 import { enrichBookMetadata, isAiMetadataProviderEnabled } from './aiMetadataProvider';
+
+const logger = createLogger('book-indexer');
+
+/** Above this a single book is worth investigating, not just counting. */
+const SLOW_METADATA_JOB_MS = 30_000;
 
 interface DiskBookRow {
   id: number;
@@ -37,13 +67,6 @@ interface DiskBookRow {
   deleted_at: number | null;
 }
 
-interface BookIndexJobRow {
-  id: number;
-  book_id: number;
-  type: string;
-  attempts: number;
-}
-
 export interface BookIndexSyncResult {
   indexed: number;
   deleted: number;
@@ -56,100 +79,87 @@ export interface BookIndexJobResult {
   disabled: boolean;
 }
 
-export function syncBookSearchIndex(groupId: string): BookIndexSyncResult {
-  const database = getDb();
-  const rows = database.prepare(`
-    SELECT id, group_id, name, path, size, mime_type, description, author, year, cover_url,
-           category, is_chunked, chunk_ids, tags, deleted_at
-    FROM items
-    WHERE group_id = ?
-      AND type = 'file'
-      AND deleted_at IS NULL
-    ORDER BY id
-  `).all(groupId) as DiskBookRow[];
+export async function syncBookSearchIndex(groupId: string): Promise<BookIndexSyncResult> {
+  const rows = await listDiskFileRows(groupId);
 
   const books = rows.filter(isBookRow).map(rowToBookSearchDocument);
-  upsertBookSearchDocuments(books);
-  const deleted = markMissingBooksDeleted(groupId, books.map(book => book.id));
+  await upsertBookSearchDocuments(books);
+  const deleted = await markMissingBooksDeleted(groupId, books.map(book => book.id));
   recordBookSearchRebuild(groupId);
   return { indexed: books.length, deleted };
 }
 
-export function syncBookSearchIndexForIds(groupId: string, ids: number[]): BookIndexSyncResult {
+export async function syncBookSearchIndexForIds(groupId: string, ids: number[]): Promise<BookIndexSyncResult> {
   const uniqueIds = [...new Set(ids.filter(Number.isFinite))];
   if (uniqueIds.length === 0) return { indexed: 0, deleted: 0 };
 
-  const database = getDb();
-  const placeholders = uniqueIds.map(() => '?').join(', ');
-  const rows = database.prepare(`
-    SELECT id, group_id, name, path, size, mime_type, description, author, year, cover_url,
-           category, is_chunked, chunk_ids, tags, deleted_at
-    FROM items
-    WHERE group_id = ?
-      AND id IN (${placeholders})
-      AND type = 'file'
-      AND deleted_at IS NULL
-    ORDER BY id
-  `).all(groupId, ...uniqueIds) as DiskBookRow[];
+  const rows = await listDiskFileRows(groupId, uniqueIds);
 
   const books = rows.filter(isBookRow).map(rowToBookSearchDocument);
-  upsertBookSearchDocuments(books);
+  await upsertBookSearchDocuments(books);
   const indexedIds = new Set(books.map(book => book.id));
-  const deleted = markBookSearchItemsDeleted(groupId, uniqueIds.filter(id => !indexedIds.has(id)));
+  const deleted = await markBookSearchItemsDeleted(groupId, uniqueIds.filter(id => !indexedIds.has(id)));
   return { indexed: books.length, deleted };
 }
 
-export function removeBookSearchIndexItems(groupId: string, ids: number[]): number {
+export async function removeBookSearchIndexItems(groupId: string, ids: number[]): Promise<number> {
   return markBookSearchItemsDeleted(groupId, [...new Set(ids.filter(Number.isFinite))]);
 }
 
-export function queueBookIndexJobs(bookId: number, types: string[] = ['fts-refresh', 'embedding']): void {
-  for (const type of types) enqueueBookIndexJobs([bookId], type, 100);
+/**
+ * Filling a book's metadata invalidates its vector, and re-embedding it right
+ * away is usually what you want — but a model switch turns that into thousands
+ * of paid calls nobody asked for, in the middle of a backfill. Off means the
+ * vectors are refreshed when someone runs Embeddings deliberately.
+ */
+const AUTO_EMBED_ON_METADATA = process.env['BOOK_AUTO_EMBED_ON_METADATA'] !== '0';
+
+export async function queueBookIndexJobs(
+  groupId: string,
+  bookId: number,
+  types: string[] = ['fts-refresh', 'embedding'],
+): Promise<void> {
+  for (const type of types) {
+    if (type === 'embedding' && !AUTO_EMBED_ON_METADATA) continue;
+    await enqueueBookIndexJobs(groupId, [bookId], type, 100);
+  }
 }
 
-export function enqueueMissingEmbeddingJobs(groupId: string, limit = 1000): number {
+export async function enqueueMissingEmbeddingJobs(groupId: string, limit = 1000): Promise<number> {
   const embeddingConfig = getEmbeddingProviderConfig();
   if (!embeddingConfig.enabled) return 0;
-  const database = getBookSearchDb();
   const modelClause = embeddingConfig.dimensions == null
-    ? `AND (embedding_model IS NULL OR embedding_model = '' OR embedding_model != @model)`
+    ? `AND (embedding_model IS NULL OR embedding_model = '' OR embedding_model <> $2)`
     : `AND (
         embedding_model IS NULL
         OR embedding_model = ''
-        OR embedding_model != @model
+        OR embedding_model <> $2
         OR embedding_dimensions IS NULL
-        OR embedding_dimensions != @dimensions
+        OR embedding_dimensions <> $3
       )`;
-  const rows = database.prepare(`
+  const ids = await listBookIds(`
     SELECT id
-    FROM books
-    WHERE group_id = @groupId
+    FROM book_documents
+    WHERE group_id = $1
       AND deleted_at IS NULL
       ${modelClause}
     ORDER BY metadata_score DESC, updated_at DESC
-    LIMIT @limit
-  `).all({
-    groupId,
-    model: embeddingConfig.model,
-    dimensions: embeddingConfig.dimensions,
-    limit,
-  }) as Array<{ id: number }>;
-  return enqueueBookIndexJobs(rows.map(row => row.id), 'embedding', 120);
+    LIMIT $4
+  `, [groupId, embeddingConfig.model, embeddingConfig.dimensions, limit]);
+  return enqueueBookIndexJobs(groupId, ids, 'embedding', 120);
 }
 
-export function enqueueMissingExtractTextJobs(groupId: string, limit = 200): number {
-  const database = getBookSearchDb();
-  const rows = database.prepare(`
-    SELECT b.id
-    FROM books b
-    LEFT JOIN book_extracted_text et ON et.book_id = b.id
-    WHERE b.group_id = ?
-      AND b.deleted_at IS NULL
-      AND (et.first_pages IS NULL OR et.first_pages = '')
-    ORDER BY b.metadata_score DESC, b.updated_at DESC
-    LIMIT ?
-  `).all(groupId, limit) as Array<{ id: number }>;
-  return enqueueBookIndexJobs(rows.map(row => row.id), 'extract-text', 160);
+export async function enqueueMissingExtractTextJobs(groupId: string, limit = 200): Promise<number> {
+  const ids = await listBookIds(`
+    SELECT id
+    FROM book_documents
+    WHERE group_id = $1
+      AND deleted_at IS NULL
+      AND extracted_text = ''
+    ORDER BY metadata_score DESC, updated_at DESC
+    LIMIT $2
+  `, [groupId, limit]);
+  return enqueueBookIndexJobs(groupId, ids, 'extract-text', 160);
 }
 
 /**
@@ -157,123 +167,129 @@ export function enqueueMissingExtractTextJobs(groupId: string, limit = 200): num
  * is served from disk instead of paying several Telegram round trips per card
  * the first time someone scrolls past it.
  */
-export function enqueueMissingCoverJobs(groupId: string, limit = 500): number {
-  const database = getBookSearchDb();
-  const rows = database.prepare(`
+export async function enqueueMissingCoverJobs(groupId: string, limit = 500): Promise<number> {
+  const ids = await listBookIds(`
     SELECT id
-    FROM books
-    WHERE group_id = ?
+    FROM book_documents
+    WHERE group_id = $1
       AND deleted_at IS NULL
       AND lower(filename) LIKE '%.epub'
     ORDER BY metadata_score DESC, updated_at DESC
-  `).all(groupId) as Array<{ id: number }>;
+  `, [groupId]);
 
   const pending: number[] = [];
-  for (const row of rows) {
+  for (const id of ids) {
     if (pending.length >= limit) break;
-    if (!hasCachedCover(coverCacheKey(groupId, row.id))) pending.push(row.id);
+    if (!hasCachedCover(coverCacheKey(groupId, id))) pending.push(id);
   }
-  return enqueueBookIndexJobs(pending, 'cover', 170);
+  return enqueueBookIndexJobs(groupId, pending, 'cover', 170);
 }
 
-export function enqueueMissingMetadataJobs(groupId: string, limit = 500): number {
-  const database = getBookSearchDb();
-  const rows = database.prepare(`
+/**
+ * Queues caption writes for books whose metadata never made it to Telegram —
+ * everything indexed before captions were written back. The job itself is a
+ * no-op when the caption already agrees, so a too-wide sweep costs reads
+ * rather than writes.
+ */
+export async function enqueueCaptionSyncJobs(groupId: string, limit = 500): Promise<number> {
+  resumeCaptionSync(groupId);
+  const ids = await listBookIds(`
     SELECT id
-    FROM books
-    WHERE group_id = ?
+    FROM book_documents
+    WHERE group_id = $1
+      AND deleted_at IS NULL
+      AND (
+        (author IS NOT NULL AND author <> '')
+        OR (year IS NOT NULL AND year <> '')
+        OR (description IS NOT NULL AND description <> '')
+      )
+    ORDER BY updated_at DESC
+    LIMIT $2
+  `, [groupId, limit]);
+  return enqueueBookIndexJobs(groupId, ids, 'caption-sync', 200);
+}
+
+export async function enqueueMissingMetadataJobs(groupId: string, limit = 500): Promise<number> {
+  const ids = await listBookIds(`
+    SELECT id
+    FROM book_documents
+    WHERE group_id = $1
       AND deleted_at IS NULL
       AND (
         author IS NULL OR author = ''
         OR description IS NULL OR description = ''
         OR year IS NULL OR year = ''
+        -- Имя без единой буквы (156686.epub) — повод перечитать файл даже
+        -- когда все поля уже заполнены: название оттуда станет именем.
+        OR regexp_replace(filename, '\\.[A-Za-z0-9]{1,8}$', '') !~ '[[:alpha:]]'
       )
     ORDER BY metadata_score ASC, updated_at DESC
-    LIMIT ?
-  `).all(groupId, limit) as Array<{ id: number }>;
-  return enqueueBookIndexJobs(rows.map(row => row.id), 'extract-metadata', 150);
+    LIMIT $2
+  `, [groupId, limit]);
+  return enqueueBookIndexJobs(groupId, ids, 'extract-metadata', 150);
 }
 
-export function enqueueAiMetadataJobs(groupId: string, limit = 500): number {
-  const database = getBookSearchDb();
-  const rows = database.prepare(`
-    SELECT b.id
-    FROM books b
-    LEFT JOIN book_extracted_text et ON et.book_id = b.id
-    WHERE b.group_id = ?
-      AND b.deleted_at IS NULL
+export async function enqueueAiMetadataJobs(groupId: string, limit = 500): Promise<number> {
+  const ids = await listBookIds(`
+    SELECT id
+    FROM book_documents
+    WHERE group_id = $1
+      AND deleted_at IS NULL
       AND (
-        (b.description IS NULL OR b.description = '')
-        OR (b.tags_json IS NULL OR b.tags_json = '' OR b.tags_json = '[]')
+        (description IS NULL OR description = '')
+        OR (tags_json IS NULL OR tags_json = '' OR tags_json = '[]')
       )
       AND (
-        (b.title IS NOT NULL AND b.title != '')
-        OR (et.first_pages IS NOT NULL AND et.first_pages != '')
+        (title IS NOT NULL AND title <> '')
+        OR extracted_text <> ''
       )
-    ORDER BY b.metadata_score ASC, b.updated_at DESC
-    LIMIT ?
-  `).all(groupId, limit) as Array<{ id: number }>;
-  return enqueueBookIndexJobs(rows.map(row => row.id), 'ai-metadata', 200);
+    ORDER BY metadata_score ASC, updated_at DESC
+    LIMIT $2
+  `, [groupId, limit]);
+  return enqueueBookIndexJobs(groupId, ids, 'ai-metadata', 200);
 }
-
-function enqueueBookIndexJobs(bookIds: number[], type: string, priority: number): number {
-  if (bookIds.length === 0) return 0;
-  const database = getBookSearchDb();
-  const now = Date.now();
-  const insert = database.prepare(`
-    INSERT INTO book_index_jobs (book_id, type, status, attempts, priority, created_at, updated_at, run_after)
-    SELECT ?, ?, 'pending', 0, ?, ?, ?, 0
-    WHERE NOT EXISTS (
-      SELECT 1 FROM book_index_jobs
-      WHERE book_id = ?
-        AND type = ?
-        AND status IN ('pending', 'running')
-    )
-  `);
-  let queued = 0;
-  database.transaction((ids: number[]) => {
-    for (const bookId of ids) queued += insert.run(bookId, type, priority, now, now, bookId, type).changes;
-  })(bookIds);
-  return queued;
-}
-
-export function cancelPendingJobsByType(type: string): number {
-  const database = getBookSearchDb();
-  const result = database.prepare(`DELETE FROM book_index_jobs WHERE type = ? AND status = 'pending'`).run(type);
-  return result.changes;
-}
-
-/** Headroom over the slowest single job (a 16 MB Telegram download) so the sweep only catches truly abandoned rows. */
-const STUCK_JOB_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
- * Resets jobs stuck in 'running' state (e.g. from a crashed/restarted worker).
- * Must stay callable without the worker: if it only ran inside the job loop, a
- * dead worker would leave those jobs blocked forever.
+ * Ставит в очередь раскладку по рубрикатору.
+ *
+ * Берутся книги без категории и книги с категорией, которой в рубрикаторе нет:
+ * так повторный прогон переразложит остатки от прежнего списка категорий, а
+ * выбранное человеком из того же каталога останется как есть.
  */
-export function requeueStuckBookIndexJobs(): number {
-  return getBookSearchDb().prepare(`
-    UPDATE book_index_jobs
-    SET status = 'pending', run_after = 0
-    WHERE status = 'running'
-      AND updated_at < ?
-  `).run(Date.now() - STUCK_JOB_TIMEOUT_MS).changes;
+export async function enqueueCategorizeJobs(groupId: string, limit = 500): Promise<number> {
+  const taxonomy = getCategoryTaxonomy(groupId);
+  if (!taxonomy) throw new Error('Рубрикатор не собран: сначала нажмите «Рубрикатор»');
+  const ids = await listBookIds(`
+    SELECT id
+    FROM book_documents
+    WHERE group_id = $1
+      AND deleted_at IS NULL
+      AND (
+        category IS NULL
+        OR category = ''
+        OR NOT (category = ANY($3::text[]))
+      )
+    ORDER BY metadata_score DESC, updated_at DESC
+    LIMIT $2
+  `, [groupId, limit, taxonomyCategoryIds(taxonomy)]);
+  return enqueueBookIndexJobs(groupId, ids, 'categorize', 210);
+}
+
+/**
+ * Adds jobs for these books. The queue itself lives in Postgres now — the
+ * guards that keep permanently broken files out of it are part of the same
+ * statement that inserts, so two workers cannot both decide to add one.
+ */
+async function enqueueBookIndexJobs(groupId: string, bookIds: number[], type: string, priority: number): Promise<number> {
+  return enqueueJobs(groupId, bookIds, type, priority);
 }
 
 export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResult> {
-  const database = getBookSearchDb();
-  const now = Date.now();
+  await requeueStuckJobs();
 
-  requeueStuckBookIndexJobs();
-
-  const jobs = database.prepare(`
-    SELECT id, book_id, type, attempts
-    FROM book_index_jobs
-    WHERE status = 'pending'
-      AND run_after <= ?
-    ORDER BY priority ASC, created_at ASC
-    LIMIT ?
-  `).all(now, limit) as BookIndexJobRow[];
+  // Claimed and marked running in one statement, so a second worker on the
+  // same database picks up different work rather than the same work.
+  const jobs = await claimJobs(limit);
 
   const provider = createEmbeddingProvider();
   const embeddingEnabled = isEmbeddingProviderEnabled();
@@ -281,8 +297,8 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
   let failed = 0;
   let disabled = false;
 
-  const embeddingJobs: typeof jobs = [];
-  const otherJobs: typeof jobs = [];
+  const embeddingJobs: IndexJob[] = [];
+  const otherJobs: IndexJob[] = [];
   for (const job of jobs) {
     if (job.type === 'embedding') embeddingJobs.push(job);
     else otherJobs.push(job);
@@ -290,14 +306,8 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
 
   if (embeddingJobs.length > 0 && !embeddingEnabled) {
     disabled = true;
-    const stmt = database.prepare(`
-      UPDATE book_index_jobs
-      SET error = 'Embedding provider disabled', updated_at = ?, run_after = ?
-      WHERE id = ?
-    `);
-    const updateAt = Date.now();
     for (const job of embeddingJobs) {
-      stmt.run(updateAt, updateAt + 60 * 60 * 1000, job.id);
+      await deferJob(job.id, 'Embedding provider disabled', 60 * 60 * 1000);
     }
   } else if (embeddingJobs.length > 0) {
     const batchSize = Math.max(1, provider.maxBatchSize ?? 1);
@@ -309,23 +319,27 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
     }
   }
 
-  for (const job of otherJobs) {
-    database.prepare(`UPDATE book_index_jobs SET status = 'running', updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
-  }
-
+  const captionJobs = otherJobs.filter(job => job.type === 'caption-sync');
   const extractTextJobs = otherJobs.filter(job => job.type === 'extract-text');
   const extractMetadataJobs = otherJobs.filter(job => job.type === 'extract-metadata');
   const aiMetadataJobs = otherJobs.filter(job => job.type === 'ai-metadata');
+  const categorizeJobs = otherJobs.filter(job => job.type === 'categorize');
   const coverJobs = otherJobs.filter(job => job.type === 'cover');
-  const handledTypes = new Set(['extract-text', 'extract-metadata', 'ai-metadata', 'cover']);
+  const handledTypes = new Set(['extract-text', 'extract-metadata', 'ai-metadata', 'categorize', 'cover', 'caption-sync']);
   const remainingJobs = otherJobs.filter(job => !handledTypes.has(job.type));
 
   if (coverJobs.length > 0) {
     const result = await processConcurrentJobs(
       coverJobs,
       parsePositiveInt(process.env['BOOK_COVER_CONCURRENCY'], 4),
-      job => processCoverJob(job.book_id),
+      job => processCoverJob(job.groupId, job.bookId),
     );
+    completed += result.completed;
+    failed += result.failed;
+  }
+
+  if (captionJobs.length > 0) {
+    const result = await processCaptionJobs(captionJobs);
     completed += result.completed;
     failed += result.failed;
   }
@@ -334,7 +348,7 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
     const result = await processConcurrentJobs(
       extractTextJobs,
       parsePositiveInt(process.env['BOOK_EXTRACT_TEXT_CONCURRENCY'], 4),
-      job => processExtractTextJob(job.book_id),
+      job => processExtractTextJob(job.groupId, job.bookId),
     );
     completed += result.completed;
     failed += result.failed;
@@ -344,7 +358,7 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
     const result = await processConcurrentJobs(
       extractMetadataJobs,
       parsePositiveInt(process.env['BOOK_EXTRACT_METADATA_CONCURRENCY'], 2),
-      job => processExtractMetadataJob(job.book_id),
+      job => processExtractMetadataJob(job.groupId, job.bookId),
     );
     completed += result.completed;
     failed += result.failed;
@@ -353,15 +367,24 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
   if (aiMetadataJobs.length > 0) {
     if (!isAiMetadataProviderEnabled()) {
       disabled = true;
-      const stmt = database.prepare(`UPDATE book_index_jobs SET error = 'OPENROUTER_API_KEY missing', updated_at = ?, run_after = ? WHERE id = ?`);
-      const updateAt = Date.now();
-      for (const job of aiMetadataJobs) stmt.run(updateAt, updateAt + 60 * 60 * 1000, job.id);
+      for (const job of aiMetadataJobs) await deferJob(job.id, 'OPENROUTER_API_KEY missing', 60 * 60 * 1000);
     } else {
       const result = await processConcurrentJobs(
         aiMetadataJobs,
         parsePositiveInt(process.env['BOOK_AI_METADATA_CONCURRENCY'], 2),
-        job => processAiMetadataJob(job.book_id),
+        job => processAiMetadataJob(job.groupId, job.bookId),
       );
+      completed += result.completed;
+      failed += result.failed;
+    }
+  }
+
+  if (categorizeJobs.length > 0) {
+    if (!isLlmProviderEnabled()) {
+      disabled = true;
+      for (const job of categorizeJobs) await deferJob(job.id, 'OPENROUTER_API_KEY missing', 60 * 60 * 1000);
+    } else {
+      const result = await processCategorizeJobs(categorizeJobs);
       completed += result.completed;
       failed += result.failed;
     }
@@ -369,11 +392,11 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
 
   for (const job of remainingJobs) {
     try {
-      database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`).run(Date.now(), job.id);
+      await markJobDone(job.id);
       completed += 1;
     } catch (error) {
       failed += 1;
-      markJobFailed(database, job, error);
+      await markJobFailed(job, error);
     }
   }
 
@@ -382,20 +405,14 @@ export async function processBookIndexJobs(limit = 20): Promise<BookIndexJobResu
 
 async function processEmbeddingJobBatch(
   provider: ReturnType<typeof createEmbeddingProvider>,
-  jobs: Array<{ id: number; book_id: number; attempts: number }>,
+  jobs: IndexJob[],
 ): Promise<{ completed: number; failed: number }> {
-  const database = getBookSearchDb();
-  const startedAt = Date.now();
-  const updateRunning = database.prepare(`UPDATE book_index_jobs SET status = 'running', updated_at = ? WHERE id = ?`);
-  database.transaction((items: typeof jobs) => {
-    for (const job of items) updateRunning.run(startedAt, job.id);
-  })(jobs);
 
-  const toEmbed: Array<{ jobId: number; bookId: number; input: EmbeddingRequest; nextHash: string }> = [];
+  const toEmbed: Array<{ jobId: number; groupId: string; bookId: number; input: EmbeddingRequest; nextHash: string }> = [];
   const skipDone: number[] = [];
 
   for (const job of jobs) {
-    const built = buildEmbeddingInput(job.book_id);
+    const built = await buildEmbeddingInput(job.groupId, job.bookId);
     if (!built) {
       skipDone.push(job.id);
       continue;
@@ -405,18 +422,16 @@ async function processEmbeddingJobBatch(
       skipDone.push(job.id);
       continue;
     }
-    toEmbed.push({ jobId: job.id, bookId: job.book_id, input: built.input, nextHash });
+    toEmbed.push({ jobId: job.id, groupId: job.groupId, bookId: job.bookId, input: built.input, nextHash });
   }
 
-  const markDone = database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`);
   let completed = 0;
   let failed = 0;
 
+  // Nothing to embed for these — an empty book, or content that has not
+  // changed since the last vector was made.
   if (skipDone.length > 0) {
-    const ts = Date.now();
-    database.transaction((ids: number[]) => {
-      for (const id of ids) markDone.run(ts, id);
-    })(skipDone);
+    for (const jobId of skipDone) await markJobDone(jobId);
     completed += skipDone.length;
   }
 
@@ -433,33 +448,249 @@ async function processEmbeddingJobBatch(
       const result = vectors[i];
       if (!result) {
         failed += 1;
-        markJobFailed(database, { id: item.jobId, attempts: jobs.find(j => j.id === item.jobId)?.attempts ?? 0 }, new Error('Embedding provider returned no vector'));
+        await markJobFailed({ id: item.jobId, attempts: jobs.find(j => j.id === item.jobId)?.attempts ?? 0 }, new Error('Embedding provider returned no vector'));
         continue;
       }
-      upsertBookEmbedding(item.bookId, result.model, result.dimensions, result.vector, result.contentHash);
-      markDone.run(ts, item.jobId);
-      completed += 1;
+      // Stored one at a time on purpose: a vector the store rejects — a model
+      // that answered in the wrong width, say — should cost its own job and
+      // not the other sixty-three in the batch.
+      try {
+        await upsertEmbedding({
+          groupId: item.groupId,
+          bookId: item.bookId,
+          model: result.model,
+          contentHash: result.contentHash,
+          vector: result.vector,
+        });
+        await markBookEmbedded(item.groupId, item.bookId, result.model, result.dimensions, result.contentHash);
+        await markJobDone(item.jobId);
+        completed += 1;
+      } catch (error) {
+        failed += 1;
+        await markJobFailed({ id: item.jobId, attempts: jobs.find(j => j.id === item.jobId)?.attempts ?? 0 }, error);
+      }
     }
   } catch (error) {
     for (const item of toEmbed) {
       failed += 1;
       const job = jobs.find(j => j.id === item.jobId);
-      markJobFailed(database, { id: item.jobId, attempts: job?.attempts ?? 0 }, error);
+      await markJobFailed({ id: item.jobId, attempts: job?.attempts ?? 0 }, error);
     }
   }
 
   return { completed, failed };
 }
 
+/**
+ * Editing a message is a write to someone else's service, and Telegram answers
+ * a burst of them with FLOOD_WAIT — which pauses every other request this
+ * process makes, including the ones a person is waiting on. So captions go out
+ * one at a time on a fixed drip, and the rate is a setting rather than a
+ * constant because the safe value depends on the account.
+ */
+const CAPTION_SYNC_PER_MINUTE = parsePositiveInt(process.env['BOOK_CAPTION_SYNC_PER_MINUTE'], 20);
+
+/**
+ * A library assembled by transferring files from another account holds nothing
+ * this one may edit, and every attempt still costs a read to find that out. So
+ * the sync gives up on a group after this many books in a row turn out to
+ * belong to someone else — files uploaded through the app later are ours and
+ * will start the counter over.
+ */
+const CAPTION_FOREIGN_STREAK_LIMIT = 50;
+const captionForeignStreak = new Map<string, number>();
+
+/** Kept in the database rather than in memory: a conclusion that took fifty
+ *  reads to reach should not be forgotten by the next deploy. */
+function captionPausedKey(groupId: string): string {
+  return `caption_sync_paused:${groupId}`;
+}
+
+export function isCaptionSyncPaused(groupId: string): boolean {
+  return getBookSearchFlag(captionPausedKey(groupId));
+}
+
+/** The Captions button means "try again", whatever the streak concluded. */
+export function resumeCaptionSync(groupId: string): void {
+  setBookSearchFlag(captionPausedKey(groupId), false);
+  captionForeignStreak.delete(groupId);
+}
+
+async function noteCaptionOutcome(groupId: string, result: { edited: number; foreign: number }): Promise<void> {
+  if (result.edited > 0) {
+    captionForeignStreak.delete(groupId);
+    return;
+  }
+  if (result.foreign === 0) return;
+
+  const streak = (captionForeignStreak.get(groupId) ?? 0) + 1;
+  captionForeignStreak.set(groupId, streak);
+  if (streak < CAPTION_FOREIGN_STREAK_LIMIT || isCaptionSyncPaused(groupId)) return;
+
+  setBookSearchFlag(captionPausedKey(groupId), true);
+  const dropped = await deletePendingJobsForGroup('caption-sync', groupId);
+  logger.info('Caption sync paused: this account owns none of these messages', { groupId, streak, dropped });
+}
+
+async function processCaptionJobs(jobs: IndexJob[]): Promise<{ completed: number; failed: number }> {
+  const gapMs = Math.ceil(60_000 / Math.max(1, CAPTION_SYNC_PER_MINUTE));
+  let completed = 0;
+  let failed = 0;
+  let edited = 0;
+  let foreign = 0;
+
+  for (const job of jobs) {
+    const startedAt = Date.now();
+    try {
+      const result = await processCaptionJob(job.groupId, job.bookId);
+      edited += result.edited;
+      foreign += result.foreign;
+      if (result.groupId) await noteCaptionOutcome(result.groupId, result);
+      await markJobDone(job.id);
+      completed += 1;
+    } catch (error) {
+      failed += 1;
+      await markJobFailed(job, error);
+    }
+    const remaining = gapMs - (Date.now() - startedAt);
+    if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+  }
+
+  logger.info('Caption sync batch', { jobs: jobs.length, edited, foreign, failed });
+  return { completed, failed };
+}
+
+async function processCaptionJob(groupId: string, bookId: number): Promise<{ edited: number; foreign: number; groupId?: string }> {
+  const row = await getBook(groupId, bookId);
+  if (!row) return { edited: 0, foreign: 0 };
+  if (isCaptionSyncPaused(row.group_id)) return { edited: 0, foreign: 0 };
+
+  const chunkIds = parseNumberArray(row.chunk_ids_json);
+  // A chunked upload carries its metadata on every part, because a rebuild
+  // reassembles the file from whichever parts it finds.
+  const messageIds = row.is_chunked === 1 && chunkIds.length > 0 ? chunkIds : [row.id];
+
+  const result = await syncBookCaption(row.group_id, messageIds, {
+    author: row.author ?? '',
+    year: row.year ?? '',
+    description: row.description ?? '',
+    // Имя тоже: Metadata мог переименовать книгу по названию из файла, а
+    // rebuild собирает индекс из подписей и вернул бы `156686.epub`.
+    filename: row.filename ?? '',
+  });
+  return { ...result, groupId: row.group_id };
+}
+
+/** Книг в одном запросе к модели: на 80 тысячах файлов запрос на книгу стоит
+ *  в двадцать раз дороже, а точность от этого не растёт. */
+const CATEGORIZE_BATCH_SIZE = parsePositiveInt(process.env['BOOK_CATEGORIZE_BATCH'], 20);
+
+/**
+ * Раскладка книг по рубрикатору.
+ *
+ * Задачи приходят по одной на книгу — так их видно в очереди и по отдельности
+ * пересчитывает счётчик, — но к модели уходят пачками: рубрикатор в запросе
+ * длиннее самих книг, и платить за него двадцать раз вместо одного не за что.
+ */
+async function processCategorizeJobs(jobs: IndexJob[]): Promise<{ completed: number; failed: number }> {
+  let completed = 0;
+  let failed = 0;
+
+  // Рубрикатор у каждой группы свой, и запись категории идёт по группе.
+  const byGroup = new Map<string, IndexJob[]>();
+  for (const job of jobs) {
+    const bucket = byGroup.get(job.groupId) ?? [];
+    bucket.push(job);
+    byGroup.set(job.groupId, bucket);
+  }
+
+  for (const [groupId, groupJobs] of byGroup) {
+    const taxonomy = getCategoryTaxonomy(groupId);
+    if (!taxonomy) {
+      // Рубрикатор могли пересобрать или удалить уже после постановки задач:
+      // выбирать не из чего, но и ошибкой книги это не делает.
+      for (const job of groupJobs) await deferJob(job.id, 'Category taxonomy is not built', 60 * 60 * 1000);
+      continue;
+    }
+    for (let offset = 0; offset < groupJobs.length; offset += CATEGORIZE_BATCH_SIZE) {
+      const result = await processCategorizeBatch(groupId, taxonomy, groupJobs.slice(offset, offset + CATEGORIZE_BATCH_SIZE));
+      completed += result.completed;
+      failed += result.failed;
+    }
+  }
+  return { completed, failed };
+}
+
+async function processCategorizeBatch(
+  groupId: string,
+  taxonomy: CategoryTaxonomy,
+  jobs: IndexJob[],
+): Promise<{ completed: number; failed: number }> {
+  const rows = await getBooksByIds(groupId, jobs.map(job => job.bookId));
+  const inputs: CategorizeBookInput[] = rows.map(row => ({
+    id: Number(row.id),
+    filename: row.filename ?? '',
+    author: row.author ?? '',
+    tags: parseTags(row.tags_json),
+    // Описание точнее, но есть у немногих; иначе — первые страницы.
+    snippet: (row.description ?? '') || (row.extracted_text ?? ''),
+  }));
+
+  let completed = 0;
+  // Книга могла быть удалена между постановкой задачи и её разбором.
+  const known = new Set(inputs.map(input => input.id));
+  const live = jobs.filter(job => known.has(job.bookId));
+  for (const job of jobs) {
+    if (known.has(job.bookId)) continue;
+    await markJobDone(job.id);
+    completed += 1;
+  }
+  if (inputs.length === 0) return { completed, failed: 0 };
+
+  let assignments: Map<number, string>;
+  try {
+    assignments = await classifyBooksIntoCategories(taxonomy, inputs);
+  } catch (error) {
+    let failed = 0;
+    for (const job of live) {
+      failed += 1;
+      await markJobFailed(job, error);
+    }
+    return { completed, failed };
+  }
+
+  // Одним UPDATE на категорию: пачка из двадцати книг попадает в несколько
+  // рубрик, а не в двадцать.
+  const byCategory = new Map<string, number[]>();
+  for (const [bookId, category] of assignments) {
+    const bucket = byCategory.get(category) ?? [];
+    bucket.push(bookId);
+    byCategory.set(category, bucket);
+  }
+  for (const [category, ids] of byCategory) {
+    await updateFileMetadata(groupId, ids, { category });
+  }
+  if (byCategory.size > 0) {
+    invalidateDiskIndexCache(groupId);
+    queueIndexBackup(groupId);
+  }
+
+  for (const job of live) {
+    await markJobDone(job.id);
+    completed += 1;
+  }
+  // Категория не входит ни в полнотекстовый индекс, ни в metadata_score, так
+  // что переписывать поисковые документы после раскладки нечего.
+  logger.info('Categorize batch', { groupId, books: inputs.length, assigned: assignments.size, categories: byCategory.size });
+  return { completed, failed: 0 };
+}
+
 async function processConcurrentJobs(
-  jobs: BookIndexJobRow[],
+  jobs: IndexJob[],
   concurrencyLimit: number,
-  handler: (job: BookIndexJobRow) => Promise<void>,
+  handler: (job: IndexJob) => Promise<void>,
 ): Promise<{ completed: number; failed: number }> {
   if (jobs.length === 0) return { completed: 0, failed: 0 };
-  const database = getBookSearchDb();
-  const markDone = database.prepare(`UPDATE book_index_jobs SET status = 'done', error = NULL, updated_at = ? WHERE id = ?`);
-  const touch = database.prepare(`UPDATE book_index_jobs SET updated_at = ? WHERE id = ?`);
   const concurrency = Math.max(1, Math.min(jobs.length, concurrencyLimit));
   let cursor = 0;
   let completed = 0;
@@ -472,14 +703,14 @@ async function processConcurrentJobs(
       if (job === undefined) return;
       // Stamp when this job actually starts, not when the batch did: the stuck-job
       // sweep reads updated_at, and a long batch must not look abandoned.
-      touch.run(Date.now(), job.id);
+      await touchJob(job.id);
       try {
         await handler(job);
-        markDone.run(Date.now(), job.id);
+        await markJobDone(job.id);
         completed += 1;
       } catch (error) {
         failed += 1;
-        markJobFailed(database, job, error);
+        await markJobFailed(job, error);
       }
     }
   });
@@ -487,30 +718,8 @@ async function processConcurrentJobs(
   return { completed, failed };
 }
 
-function markJobFailed(database: ReturnType<typeof getBookSearchDb>, job: { id: number; attempts: number }, error: unknown): void {
-  const attempts = job.attempts + 1;
-  const message = error instanceof Error ? error.message : String(error);
-  // A file that is not a ZIP will not become one. Retrying such jobs five times
-  // apiece keeps them at the head of the queue and starves the books that can
-  // actually be processed.
-  const permanent = message.startsWith(PERMANENT_PREFIX);
-  const status = permanent || attempts >= 5 ? 'failed' : 'pending';
-  const backoffMs = Math.min(60 * 60 * 1000, 2 ** attempts * 30 * 1000);
-  database.prepare(`
-    UPDATE book_index_jobs
-    SET status = ?, attempts = ?, error = ?, updated_at = ?, run_after = ?
-    WHERE id = ?
-  `).run(
-    status,
-    attempts,
-    message.slice(0, 1000),
-    Date.now(),
-    Date.now() + backoffMs,
-    job.id,
-  );
-}
 
-function buildEmbeddingInput(bookId: number): {
+async function buildEmbeddingInput(groupId: string, bookId: number): Promise<{
   input: {
     id: number;
     title: string;
@@ -523,27 +732,8 @@ function buildEmbeddingInput(bookId: number): {
     extractedText: string;
   };
   embeddingHash: string;
-} | null {
-  const database = getBookSearchDb();
-  const row = database.prepare(`
-    SELECT b.id, b.title, b.author, b.year, b.category, b.tags_json, b.description, b.path,
-           COALESCE(et.first_pages, '') AS extracted_text, b.embedding_hash
-    FROM books b
-    LEFT JOIN book_extracted_text et ON et.book_id = b.id
-    WHERE b.id = ?
-      AND b.deleted_at IS NULL
-  `).get(bookId) as {
-    id: number;
-    title: string | null;
-    author: string | null;
-    year: string | null;
-    category: string | null;
-    tags_json: string | null;
-    description: string | null;
-    path: string | null;
-    extracted_text: string | null;
-    embedding_hash: string | null;
-  } | undefined;
+} | null> {
+  const row = await getBook(groupId, bookId);
   if (!row) return null;
   return {
     input: {
@@ -561,20 +751,8 @@ function buildEmbeddingInput(bookId: number): {
   };
 }
 
-async function processExtractTextJob(bookId: number): Promise<void> {
-  const database = getBookSearchDb();
-  const row = database.prepare(`
-    SELECT id, group_id, filename, is_chunked, chunk_ids_json
-    FROM books
-    WHERE id = ?
-      AND deleted_at IS NULL
-  `).get(bookId) as {
-    id: number;
-    group_id: string;
-    filename: string | null;
-    is_chunked: number | null;
-    chunk_ids_json: string | null;
-  } | undefined;
+async function processExtractTextJob(groupId: string, bookId: number): Promise<void> {
+  const row = await getBook(groupId, bookId);
   if (!row) return;
 
   const chunkIds = parseNumberArray(row.chunk_ids_json);
@@ -583,22 +761,11 @@ async function processExtractTextJob(bookId: number): Promise<void> {
   const messageIds = row.is_chunked === 1 && chunkIds.length > 0 ? chunkIds : [row.id];
   const extension = getBookExtension(row.filename ?? '');
   const firstPages = await extractBookText(row.group_id, messageIds, extension);
-  updateBookExtractedText(row.id, firstPages);
+  await updateBookExtractedText(row.group_id, Number(row.id), firstPages);
 }
 
-async function processCoverJob(bookId: number): Promise<void> {
-  const database = getBookSearchDb();
-  const row = database.prepare(`
-    SELECT id, group_id, is_chunked, chunk_ids_json
-    FROM books
-    WHERE id = ?
-      AND deleted_at IS NULL
-  `).get(bookId) as {
-    id: number;
-    group_id: string;
-    is_chunked: number | null;
-    chunk_ids_json: string | null;
-  } | undefined;
+async function processCoverJob(groupId: string, bookId: number): Promise<void> {
+  const row = await getBook(groupId, bookId);
   if (!row) return;
 
   // Keyed by the book id the page links to, so the route reads exactly what
@@ -611,51 +778,67 @@ async function processCoverJob(bookId: number): Promise<void> {
   await withCoverCache(key, () => loadEpubCover(row.group_id, targetIds));
 }
 
-async function processExtractMetadataJob(bookId: number): Promise<void> {
-  const database = getBookSearchDb();
-  const row = database.prepare(`
-    SELECT id, group_id, filename, is_chunked, chunk_ids_json
-    FROM books
-    WHERE id = ?
-      AND deleted_at IS NULL
-  `).get(bookId) as {
-    id: number;
-    group_id: string;
-    filename: string | null;
-    is_chunked: number | null;
-    chunk_ids_json: string | null;
-  } | undefined;
+async function processExtractMetadataJob(groupId: string, bookId: number): Promise<void> {
+  const row = await getBook(groupId, bookId);
   if (!row) return;
   const extension = getBookExtension(row.filename ?? '');
   if (extension !== 'epub' && extension !== 'pdf' && extension !== 'fb2') return;
   const chunkIds = parseNumberArray(row.chunk_ids_json);
-  const messageId = row.is_chunked === 1 && chunkIds[0] !== undefined ? chunkIds[0] : row.id;
-  const sample = await downloadBookSample(row.group_id, messageId, extension === 'pdf' ? MAX_STRUCTURED_SAMPLE_BYTES : undefined);
-  const metadata = await extractFileMetadata(sample, extension);
+  // Every part of a chunked upload, the same as text extraction: the index of
+  // an EPUB or a PDF lives at the end, which is in the last part.
+  const messageIds = row.is_chunked === 1 && chunkIds.length > 0 ? chunkIds : [row.id];
+  const startedAt = Date.now();
+  const metadata = await extractBookMetadata(row.group_id, messageIds, extension);
+  // Only the outliers: a book that takes half a minute is worth a line, the
+  // ordinary ten-second ones would bury the log.
+  const elapsedMs = Date.now() - startedAt;
+  if (elapsedMs >= SLOW_METADATA_JOB_MS) {
+    logger.info('Slow metadata job', { bookId, extension, parts: messageIds.length, ms: elapsedMs, fields: Object.keys(metadata).length });
+  }
   if (Object.keys(metadata).length === 0) return;
-  const result = applyPartialBookMetadata({ bookId: row.id, fields: metadata, fillEmptyOnly: true });
-  if (result.updated) queueBookIndexJobs(row.id, ['embedding']);
+  const result = await applyPartialBookMetadata({
+    groupId: row.group_id,
+    bookId: Number(row.id),
+    fields: metadata,
+    fillEmptyOnly: true,
+  });
+  const renamed = await applyExtractedTitleToFilename(row, metadata.title ?? '');
+  if (result.updated || renamed) await queueBookIndexJobs(row.group_id, Number(row.id), ['embedding']);
 }
 
-async function processAiMetadataJob(bookId: number): Promise<void> {
-  const database = getBookSearchDb();
-  const row = database.prepare(`
-    SELECT b.id, b.title, b.author, b.year, b.description, b.tags_json, b.category, b.path, COALESCE(et.first_pages, '') AS first_pages
-    FROM books b
-    LEFT JOIN book_extracted_text et ON et.book_id = b.id
-    WHERE b.id = ?
-      AND b.deleted_at IS NULL
-  `).get(bookId) as {
-    id: number;
-    title: string | null;
-    author: string | null;
-    year: string | null;
-    description: string | null;
-    tags_json: string | null;
-    category: string | null;
-    path: string | null;
-    first_pages: string | null;
-  } | undefined;
+/**
+ * Название из файла становится и отображаемым именем.
+ *
+ * В списке книг видно имя файла, а не заголовок из поискового индекса, поэтому
+ * `156686.epub` так и оставался `156686.epub`, хотя внутри уже прочитано «100
+ * величайших открытий мира». Меняется только имя, которое о книге ничего не
+ * говорит — решает это `proposeBookDisplayName`.
+ */
+async function applyExtractedTitleToFilename(row: BookRow, extractedTitle: string): Promise<boolean> {
+  const proposal = proposeBookDisplayName(row.filename ?? '', extractedTitle);
+  if (!proposal) return false;
+
+  const bookId = Number(row.id);
+  // Имя файла живёт в библиотечном индексе, и он же чинит чанки: у составной
+  // загрузки имя лежит на строке-владельце, а не на кусках.
+  await updateFileMetadata(row.group_id, [bookId], { filename: proposal.filename });
+  invalidateDiskIndexCache(row.group_id);
+  queueIndexBackup(row.group_id);
+
+  // Заголовок в поиске выводится из имени файла, а его посчитали до
+  // переименования — поэтому он записывается явно, поверх старого.
+  await applyPartialBookMetadata({
+    groupId: row.group_id,
+    bookId,
+    fields: { title: proposal.title },
+    fillEmptyOnly: false,
+  });
+  logger.info('Book renamed from file metadata', { bookId, from: row.filename, to: proposal.filename });
+  return true;
+}
+
+async function processAiMetadataJob(groupId: string, bookId: number): Promise<void> {
+  const row = await getBook(groupId, bookId);
   if (!row) return;
   const enrichment = await enrichBookMetadata({
     title: row.title ?? '',
@@ -664,12 +847,17 @@ async function processAiMetadataJob(bookId: number): Promise<void> {
     description: row.description ?? '',
     category: row.category ?? '',
     path: row.path ?? '',
-    extractedText: row.first_pages ?? '',
+    extractedText: row.extracted_text ?? '',
     tags: parseTags(row.tags_json),
   });
   if (!enrichment) return;
-  const result = applyPartialBookMetadata({ bookId, fields: enrichment, fillEmptyOnly: true });
-  if (result.updated) queueBookIndexJobs(bookId, ['embedding']);
+  const result = await applyPartialBookMetadata({
+    groupId: row.group_id,
+    bookId,
+    fields: enrichment,
+    fillEmptyOnly: true,
+  });
+  if (result.updated) await queueBookIndexJobs(row.group_id, bookId, ['embedding']);
 }
 
 function isBookRow(row: DiskBookRow): boolean {

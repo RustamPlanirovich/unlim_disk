@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { canAccessItem, canUseSection, getAccessProfile, type AccessProfile } from '@/lib/auth/access';
-import { countBooks, getBookFacets, listBooks, type BookQuery, type BookSortField } from '@/lib/diskIndex/db';
+import { countBooks, getBookFacets, listBooks, listBooksByIds, type BookQuery, type BookSortField } from '@/lib/diskIndex/db';
 import type { BookFacets } from '@/lib/books/types';
 import { ensureDiskIndexReady } from '@/lib/diskIndex/storage';
 import { getActiveGroupId } from '@/lib/groups/storage';
@@ -30,6 +30,15 @@ const EMPTY_FACETS: BookFacets = { total: 0, totalSize: 0, authorCount: 0, categ
 
 function parseSortBy(value: string | null): BookSortField {
   return SORT_FIELDS.includes(value as BookSortField) ? value as BookSortField : 'title';
+}
+
+/** Comma-separated book ids, capped so a crafted URL cannot ask for the world. */
+function parseIds(value: string | null): number[] {
+  if (!value) return [];
+  const ids = value.split(',')
+    .map(part => Number(part.trim()))
+    .filter(id => Number.isInteger(id) && id > 0);
+  return [...new Set(ids)].slice(0, MAX_LIMIT);
 }
 
 function parseCount(value: string | null, fallback: number, max: number): number {
@@ -93,6 +102,19 @@ export async function GET(req: NextRequest) {
     const groupId = getActiveGroupId();
     await ensureDiskIndexReady(groupId);
 
+    // A single book by id, for links that point at one file rather than at a
+    // filtered page — the ACL still decides whether it comes back.
+    const requestedIds = parseIds(searchParams.get('ids'));
+    if (requestedIds.length > 0) {
+      const found = profile.restrictFiles
+        ? []
+        : (await listBooksByIds(groupId, requestedIds)).filter(item => canAccessItem(profile, item));
+      return NextResponse.json(
+        { items: found, total: found.length, offset: 0, limit: found.length, facets: EMPTY_FACETS },
+        { headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
     const query: BookQuery = { category, search, sortBy, sortOrder };
 
     let items: DiskIndexFileItem[];
@@ -100,9 +122,9 @@ export async function GET(req: NextRequest) {
     let facets: BookFacets;
 
     if (seesEveryFile(profile)) {
-      items = listBooks(groupId, { ...query, limit, offset });
-      total = countBooks(groupId, query);
-      facets = getBookFacets(groupId);
+      items = await listBooks(groupId, { ...query, limit, offset });
+      total = await countBooks(groupId, query);
+      facets = await getBookFacets(groupId);
     } else if (profile.restrictFiles) {
       // No file is visible to this caller, so there is nothing to read at all.
       items = [];
@@ -113,7 +135,7 @@ export async function GET(req: NextRequest) {
       // the requested order and filtered here — the same check the rest of the
       // app uses, rather than a second copy of it in SQL. Search and category
       // then reuse the matchers the browser used to run.
-      const visible = listBooks(groupId, { sortBy, sortOrder })
+      const visible = (await listBooks(groupId, { sortBy, sortOrder }))
         .filter(item => canAccessItem(profile, item));
       facets = facetsFromItems(visible);
       const matched = visible.filter(item => matchesCategory(item, category) && matchesDiskIndexSearch(item, search));

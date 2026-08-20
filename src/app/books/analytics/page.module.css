@@ -142,6 +142,46 @@
   font: inherit;
 }
 
+.countField {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 0 12px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--neu-border);
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.countField input {
+  width: 58px;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  font-weight: 700;
+  text-align: center;
+}
+
+.countField input:focus {
+  outline: none;
+}
+
+.quotaNote {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 13px;
+}
+
 .controls input:focus,
 .diagnosticInput input:focus,
 .pickerSearch input:focus {
@@ -225,6 +265,124 @@
   font-weight: 700;
 }
 
+/*
+ * The error counter doubles as the way into the list behind it: a bare number
+ * says how many files the indexer could not read but never which ones, and
+ * every one of them needs a human decision — re-upload, delete, or leave.
+ */
+.statButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+  color: var(--md-sys-color-error);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.statButton:hover {
+  border-color: color-mix(in srgb, var(--md-sys-color-error) 45%, var(--neu-border));
+}
+
+.failedPanel {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.failedHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.failedHeader strong {
+  font-size: 0.9rem;
+}
+
+/* Hundreds of rows are normal here, so the list scrolls instead of the page. */
+.failedList {
+  display: grid;
+  gap: 6px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.failedRow {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.6fr) minmax(140px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.failedFile {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.failedFile a {
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.failedFile a:hover {
+  text-decoration: underline;
+}
+
+.failedFile a,
+.failedFile small,
+.failedReason {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.failedFile small {
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 72%, transparent);
+  font-size: 0.74rem;
+}
+
+.failedReason {
+  color: var(--md-sys-color-error);
+  font-size: 0.76rem;
+}
+
+.failedActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.failedType {
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--neu-border);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 78%, transparent);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
 .workerPanel {
   display: grid;
   grid-template-columns: minmax(220px, 1fr) auto;
@@ -235,6 +393,48 @@
   background: var(--neu-surface);
   border: 1px solid var(--neu-border);
   box-shadow: var(--neu-inset-soft);
+}
+
+/*
+ * Собранный рубрикатор — строкой под кнопками воркера, во всю ширину панели:
+ * список категорий это единственное, по чему видно, что именно будет
+ * раскладывать Categories и не пора ли пересобрать рубрикатор.
+ */
+.taxonomyRow {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.taxonomyToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+  color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 82%, transparent);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.taxonomyToggle:hover {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 45%, var(--neu-border));
+}
+
+.taxonomyRow span {
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-secondary-container) 48%, transparent);
+  color: var(--md-sys-color-on-secondary-container);
+  font-size: 0.78rem;
+  font-weight: 700;
 }
 
 .qualityPanel {

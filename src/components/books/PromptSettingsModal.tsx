@@ -12,6 +12,9 @@ interface PromptSettings {
   aiMetadata: { system: string; user: string };
   reranker: { system: string; user: string };
   fileMetadata: { system: string };
+  categoryTaxonomy: { system: string; user: string };
+  categoryTaxonomyMerge: { system: string; user: string };
+  bookCategorize: { system: string; user: string };
 }
 
 interface Props {
@@ -22,7 +25,7 @@ const SECTIONS = [
   {
     key: "recommendation",
     label: "Подборка книг",
-    description: "Главный промт — AI выбирает книги по запросу пользователя",
+    description: "Главный промт — AI выбирает книги по запросу пользователя. {{bookCount}} заменяется на запрошенное число книг",
     fields: [{ key: "system", label: "System prompt" }],
   },
   {
@@ -69,6 +72,33 @@ const SECTIONS = [
     label: "Метаданные из файла",
     description: "AI извлекает метаданные из содержимого загруженного файла книги",
     fields: [{ key: "system", label: "System prompt" }],
+  },
+  {
+    key: "categoryTaxonomy",
+    label: "Рубрикатор: черновик",
+    description: "AI предлагает список категорий по случайной выборке книг. В шаблоне user: {{books}}, {{min}}, {{max}}",
+    fields: [
+      { key: "system", label: "System prompt" },
+      { key: "user", label: "User prompt (шаблон)" },
+    ],
+  },
+  {
+    key: "categoryTaxonomyMerge",
+    label: "Рубрикатор: сведение",
+    description: "AI сводит черновые списки в один рубрикатор. В шаблоне user: {{drafts}}, {{existing}}, {{min}}, {{max}}",
+    fields: [
+      { key: "system", label: "System prompt" },
+      { key: "user", label: "User prompt (шаблон)" },
+    ],
+  },
+  {
+    key: "bookCategorize",
+    label: "Раскладка по категориям",
+    description: "AI выбирает категорию для пачки книг из готового рубрикатора. В шаблоне user: {{categories}}, {{books}}, {{fallback}}",
+    fields: [
+      { key: "system", label: "System prompt" },
+      { key: "user", label: "User prompt (шаблон)" },
+    ],
   },
 ] as const;
 

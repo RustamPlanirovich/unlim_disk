@@ -51,7 +51,7 @@ async function main(): Promise<void> {
   console.log(`группа        : ${groupId}`);
   console.log(`строк к чистке: ${dropIds.length}`);
 
-  purgeItemsByIds(groupId, dropIds);
+  await purgeItemsByIds(groupId, dropIds);
   invalidateDiskIndexCache(groupId);
   console.log("индекс очищен");
 

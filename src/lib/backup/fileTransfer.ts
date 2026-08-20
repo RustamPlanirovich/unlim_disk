@@ -379,7 +379,7 @@ export async function uploadFileToTarget(
 ): Promise<'copied' | 'skipped' | 'metadataUpdated' | 'failed' | 'paused' | { error: string }> {
   const backupKeys = getBackupKeys(file);
   const existingTarget = backupKeys.some(key => targetKeys.has(key))
-    ? findBackupTargetItem(sourceGroupId, targetGroupId, file)
+    ? await findBackupTargetItem(sourceGroupId, targetGroupId, file)
     : null;
 
   if (existingTarget) {
@@ -402,7 +402,7 @@ export async function uploadFileToTarget(
   }
 
   try {
-    assertGroupCanAcceptUpload(targetGroupId, file.size || 0);
+    await assertGroupCanAcceptUpload(targetGroupId, file.size || 0);
   } catch (error) {
     if (error instanceof Error && (error as Error & { code?: string }).code === 'GROUP_STORAGE_LIMIT') {
       return { error: 'Target group storage limit is reached. Select another backup group.' };

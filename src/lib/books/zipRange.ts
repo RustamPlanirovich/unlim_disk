@@ -12,12 +12,25 @@ import bigInt from 'big-integer';
 import { inflateRawSync } from 'zlib';
 import type { Api } from 'telegram';
 import { getTelegramClient } from '@/lib/telegram/client';
+import { createLogger } from '@/lib/logger';
+import { PERMANENT_PREFIX } from './permanentError';
 
-/**
- * Marks a failure that repeating cannot fix, so the job queue can retire the
- * job instead of spending its whole retry budget on a file that is not a ZIP.
- */
-export const PERMANENT_PREFIX = 'PERMANENT: ';
+export { PERMANENT_PREFIX } from './permanentError';
+
+const logger = createLogger('zip-range');
+
+/** Only unusually slow steps are logged; the normal ones are a per-file flood. */
+const SLOW_STEP_MS = 10_000;
+
+async function timed<T>(step: string, meta: Record<string, unknown>, run: () => Promise<T>): Promise<T> {
+  const startedAt = Date.now();
+  try {
+    return await run();
+  } finally {
+    const ms = Date.now() - startedAt;
+    if (ms >= SLOW_STEP_MS) logger.info('Slow Telegram step', { step, ms, ...meta });
+  }
+}
 
 const SIG_EOCD = 0x06054b50;
 const SIG_EOCD64 = 0x06064b50;
@@ -63,7 +76,7 @@ export interface RemoteFile {
 export async function openRemoteBook(groupId: string, messageIds: number[]): Promise<RemoteFile | null> {
   if (messageIds.length === 0) return null;
   const client = await getTelegramClient();
-  const messages = await client.getMessages(groupId, { ids: messageIds });
+  const messages = await timed('getMessages', { count: messageIds.length }, () => client.getMessages(groupId, { ids: messageIds }));
   const byId = new Map<number, Api.Message>();
   for (const message of messages) if (message) byId.set(message.id, message);
 
@@ -73,40 +86,72 @@ export async function openRemoteBook(groupId: string, messageIds: number[]): Pro
     if (!message?.media) continue;
     const size = readMediaSize(message);
     if (size <= 0) continue;
-    parts.push(telegramFile(message.media, size));
+    parts.push(telegramFile(message.media, size, () => refreshMessageMedia(groupId, messageId)));
   }
   if (parts.length === 0) return null;
   return parts.length === 1 ? parts[0]! : multiPartFile(parts);
+}
+
+/** Asks Telegram for the message again, to renew an expired file reference. */
+async function refreshMessageMedia(groupId: string, messageId: number): Promise<Api.TypeMessageMedia | null> {
+  const client = await getTelegramClient();
+  const messages = await client.getMessages(groupId, { ids: [messageId] });
+  return messages[0]?.media ?? null;
 }
 
 /**
  * gramJS aligns the underlying request and strips the leading slack itself, so
  * arbitrary offsets are safe here.
  */
-export function telegramFile(media: Api.TypeMessageMedia, size: number): RemoteFile {
+export function telegramFile(
+  media: Api.TypeMessageMedia,
+  size: number,
+  refreshMedia?: () => Promise<Api.TypeMessageMedia | null>,
+): RemoteFile {
+  let current = media;
   return {
     size,
     async read(offset: number, length: number): Promise<Buffer> {
       const { start, want } = clampRange(size, offset, length);
       if (want === 0) return Buffer.alloc(0);
 
-      const client = await getTelegramClient();
-      const chunks: Buffer[] = [];
-      let total = 0;
-      const iterator = client.iterDownload({
-        file: media,
-        offset: bigInt(start),
-        requestSize: REQUEST_SIZE,
-        limit: Math.ceil(want / REQUEST_SIZE) + 1,
-      });
-      for await (const chunk of iterator) {
-        chunks.push(Buffer.from(chunk));
-        total += chunk.length;
-        if (total >= want) break;
+      try {
+        return await timed('read', { start, want }, () => downloadRange(current, start, want));
+      } catch (error) {
+        // Telegram hands out file references with a life of their own, and a
+        // batch that takes minutes will outlive some of them. The bytes have
+        // not moved — only the handle has to be asked for again.
+        if (!refreshMedia || !isFileReferenceExpired(error)) throw error;
+        const renewed = await refreshMedia();
+        if (!renewed) throw error;
+        current = renewed;
+        return downloadRange(current, start, want);
       }
-      return Buffer.concat(chunks, Math.min(total, want));
     },
   };
+}
+
+async function downloadRange(media: Api.TypeMessageMedia, start: number, want: number): Promise<Buffer> {
+  const client = await getTelegramClient();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const iterator = client.iterDownload({
+    file: media,
+    offset: bigInt(start),
+    requestSize: REQUEST_SIZE,
+    limit: Math.ceil(want / REQUEST_SIZE) + 1,
+  });
+  for await (const chunk of iterator) {
+    chunks.push(Buffer.from(chunk));
+    total += chunk.length;
+    if (total >= want) break;
+  }
+  return Buffer.concat(chunks, Math.min(total, want));
+}
+
+function isFileReferenceExpired(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('FILE_REFERENCE_EXPIRED');
 }
 
 /**

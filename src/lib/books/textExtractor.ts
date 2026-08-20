@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { configurePdfWorker } from './pdfWorker';
 import { inflateSync } from 'zlib';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { openRemoteBook, readCentralDirectory, readEntry } from './zipRange';
@@ -110,6 +111,7 @@ export async function extractBookSampleText(buffer: Buffer, extension: string): 
 
 async function extractPdfText(buffer: Buffer): Promise<string> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  configurePdfWorker(pdfjs);
   const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(buffer),
     useSystemFonts: true,

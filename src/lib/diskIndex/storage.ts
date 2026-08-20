@@ -2,21 +2,24 @@ import fs from 'fs';
 import path from 'path';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { telegramPriorityStorage } from '@/lib/telegram/queue';
+import { gunzipSync, gzipSync } from 'zlib';
 import { CustomFile } from 'telegram/client/uploads';
 import { Api } from 'telegram';
 import type { DiskIndex, DiskIndexItem, DiskIndexMeta } from './types';
 import {
-  closeDb,
-  checkpointDiskDb,
   diskIndexToRows,
-  getDb,
-  getDiskDbPath,
+  ensureDiskDb,
   getDiskMeta,
+  clearGroupRows,
+  listAllGroupRows,
+  listGroupFavorites,
+  restoreGroupSnapshot,
   isDiskDbEmpty,
   isGroupDbEmpty,
   replaceGroupItems,
+  restoreEnrichedMetadata,
+  snapshotEnrichedMetadata,
   rowsToDiskIndex,
-  runMigrations,
   setDiskMeta,
   insertRebuildChunk,
   processRebuildChunks,
@@ -42,27 +45,27 @@ function metaFile(groupId: string): string {
   return path.join(DATA_DIR, `disk-index-meta-${sanitizeGroupId(groupId)}.json`);
 }
 
-function readMeta(groupId: string): DiskIndexMeta | null {
+async function readMeta(groupId: string): Promise<DiskIndexMeta | null> {
   const legacyMeta = path.join(DATA_DIR, 'disk-index-meta.json');
   const file = metaFile(groupId);
   try {
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf-8'));
     if (fs.existsSync(legacyMeta)) {
       const meta = JSON.parse(fs.readFileSync(legacyMeta, 'utf-8'));
-      writeMeta(groupId, meta);
+      await writeMeta(groupId, meta);
       return meta;
     }
   } catch {}
   return getDiskMeta(groupId);
 }
 
-function writeMeta(groupId: string, meta: DiskIndexMeta): void {
+async function writeMeta(groupId: string, meta: DiskIndexMeta): Promise<void> {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   const file = metaFile(groupId);
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), 'utf-8');
   fs.renameSync(tmp, file);
-  setDiskMeta(groupId, meta.indexMessageId);
+  await setDiskMeta(groupId, meta.indexMessageId);
 }
 
 function emptyIndex(indexMessageId: number): DiskIndex {
@@ -94,12 +97,9 @@ export function getCachedDiskIndex(groupId: string): DiskIndex | null {
   return cached.index;
 }
 
-function rowsToIndex(groupId: string): DiskIndex {
-  getDb();
-  const rows = getDb()
-    .prepare('SELECT * FROM items WHERE group_id = ? ORDER BY path, date, id')
-    .all(groupId);
-  const meta = readMeta(groupId);
+async function rowsToIndex(groupId: string): Promise<DiskIndex> {
+  const rows = await listAllGroupRows(groupId);
+  const meta = await readMeta(groupId);
   return rowsToDiskIndex(groupId, rows, meta?.indexMessageId ?? 0);
 }
 
@@ -120,99 +120,81 @@ async function restoreDbFromTelegram(groupId: string, dbMessage?: any): Promise<
 
   const downloaded = await client.downloadMedia(dbMessage, {}) as Buffer | null;
   if (!downloaded) return false;
+  const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
 
-  const dbPath = getDiskDbPath();
-  const tmpPath = dbPath + `.restore-${sanitizeGroupId(groupId)}-tmp`;
-
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-
-  // 1. Write the downloaded buffer to a temp file – the live db is untouched
-  //    if the download turns out to be corrupt or incomplete.
-  const buf = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
-  fs.writeFileSync(tmpPath, buf);
-
-  // If the local database file does not exist or has no tables, we can just replace it entirely.
-  if (!fs.existsSync(dbPath) || isDiskDbEmpty()) {
-    closeDb();
-    fs.renameSync(tmpPath, dbPath);
-
-    // Remove stale WAL/SHM
-    for (const suffix of ['-wal', '-shm']) {
-      try { fs.unlinkSync(dbPath + suffix); } catch {}
-    }
-
-    getDb();
-    writeMeta(groupId, { indexMessageId: dbMessage.id });
-    return true;
-  }
-
-  // Otherwise, run migrations on the temp DB and merge only the target group's data.
   try {
-    const tempConn = new Database(tmpPath);
-    try {
-      runMigrations(tempConn);
-    } finally {
-      tempConn.close();
+    const snapshot = await readGroupSnapshot(groupId, buffer);
+    if (!snapshot) {
+      logger.error('Restored payload is neither a snapshot nor a database file', { groupId });
+      return false;
     }
 
-    const mainDb = getDb();
-    // Attach the temp database
-    mainDb.prepare(`ATTACH DATABASE ? AS temp_db`).run(tmpPath);
-
-    try {
-      const countLive = (table: string) => (mainDb
-        .prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE group_id = ? AND deleted_at IS NULL`)
-        .get(groupId) as { count: number }).count;
-
-      const localCount = countLive('items');
-      const remoteCount = countLive('temp_db.items');
-
+    const result = await restoreGroupSnapshot(groupId, snapshot.items, snapshot.favorites);
+    if (result.merged) {
       // A snapshot holding fewer live rows than we do is behind us: it predates
-      // work that only exists locally, such as files a backup run copied before
-      // it was interrupted. Replacing wholesale would throw that away and the
-      // files would be uploaded to Telegram a second time. Merge instead — take
-      // what the snapshot adds, keep everything we already have.
-      const wouldLoseRows = remoteCount < localCount;
+      // work that only exists here, such as files a backup run copied before it
+      // was interrupted. Replacing wholesale would throw that away and the
+      // files would be uploaded to Telegram a second time.
+      logger.warn('Restored index had fewer rows than the local one, merged instead of replacing', {
+        groupId,
+        localCount: result.localCount,
+        remoteCount: result.remoteCount,
+      });
+    }
+    await writeMeta(groupId, { indexMessageId: dbMessage.id });
+    return true;
+  } catch (err) {
+    logger.error('Failed to restore index snapshot', { groupId, message: err instanceof Error ? err.message : String(err) });
+    return false;
+  }
+}
 
-      mainDb.transaction(() => {
-        if (wouldLoseRows) {
-          mainDb.prepare('INSERT OR IGNORE INTO items SELECT * FROM temp_db.items WHERE group_id = ?').run(groupId);
-        } else {
-          mainDb.prepare('DELETE FROM items WHERE group_id = ?').run(groupId);
-          mainDb.prepare('INSERT INTO items SELECT * FROM temp_db.items WHERE group_id = ?').run(groupId);
-        }
+/** The magic bytes every SQLite file begins with. */
+const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1');
 
-        // Copy favorites if favorites table exists
+/**
+ * Reads a backup payload, in either of the two shapes it can take.
+ *
+ * The current one is a gzipped JSON snapshot of the group — a few megabytes
+ * where the old one was the whole SQLite file at sixty-six, which took eight
+ * minutes to upload. Older backups are still that file, and they are the only
+ * copy that exists until the next backup runs, so they are still read here.
+ */
+async function readGroupSnapshot(
+  groupId: string,
+  buffer: Buffer,
+): Promise<{ items: any[]; favorites: any[] } | null> {
+  if (buffer.subarray(0, SQLITE_MAGIC.length).equals(SQLITE_MAGIC)) {
+    const tmpPath = path.join(DATA_DIR, `restore-${sanitizeGroupId(groupId)}.tmp.db`);
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(tmpPath, buffer);
+    try {
+      const legacy = new Database(tmpPath, { readonly: true });
+      try {
+        const items = legacy.prepare('SELECT * FROM items WHERE group_id = ?').all(groupId) as any[];
+        let favorites: any[] = [];
         try {
-          mainDb.prepare('DELETE FROM favorites WHERE group_id = ?').run(groupId);
-          mainDb.prepare('INSERT OR IGNORE INTO favorites SELECT * FROM temp_db.favorites WHERE group_id = ?').run(groupId);
-        } catch (favErr) {
-          // If favorites table is missing in temp DB, ignore
+          favorites = legacy.prepare('SELECT * FROM favorites WHERE group_id = ?').all(groupId) as any[];
+        } catch {
+          // Old enough not to have the table at all.
         }
-      })();
-
-      if (wouldLoseRows) {
-        logger.warn('Restored index had fewer rows than the local one, merged instead of replacing', {
-          groupId,
-          localCount,
-          remoteCount,
-        });
+        return { items, favorites };
+      } finally {
+        legacy.close();
       }
     } finally {
-      mainDb.prepare(`DETACH DATABASE temp_db`).run();
+      try { fs.unlinkSync(tmpPath); } catch {}
     }
-
-    writeMeta(groupId, { indexMessageId: dbMessage.id });
-  } catch (err) {
-    logger.error('Failed to merge restored database', { groupId, err });
-    return false;
-  } finally {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {}
   }
 
-  return true;
+  try {
+    const json = gunzipSync(buffer).toString('utf-8');
+    const parsed = JSON.parse(json) as { items?: any[]; favorites?: any[] };
+    if (!Array.isArray(parsed.items)) return null;
+    return { items: parsed.items, favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [] };
+  } catch {
+    return null;
+  }
 }
 
 const lastCheckedTelegram = new Map<string, number>();
@@ -240,11 +222,11 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 async function ensureDb(groupId: string): Promise<void> {
-  getDb();
+  await ensureDiskDb();
 
   const now = Date.now();
   const lastChecked = lastCheckedTelegram.get(groupId) ?? 0;
-  const hasLocalIndex = !isGroupDbEmpty(groupId);
+  const hasLocalIndex = !await isGroupDbEmpty(groupId);
 
   // If we have a local index and we checked Telegram recently, skip checking.
   if (hasLocalIndex && (now - lastChecked < TELEGRAM_CHECK_INTERVAL_MS)) {
@@ -308,7 +290,7 @@ async function ensureDb(groupId: string): Promise<void> {
 
   // If we successfully checked Telegram
   if (clientFetched) {
-    const localMeta = readMeta(groupId);
+    const localMeta = await readMeta(groupId);
     const localIndexMsgId = localMeta?.indexMessageId ?? 0;
 
     if (dbMessage) {
@@ -326,7 +308,7 @@ async function ensureDb(groupId: string): Promise<void> {
     } else {
       // No index message found on Telegram. If we don't have a local index either, we rebuild it.
       if (!hasLocalIndex) {
-        const legacy = readMeta(groupId);
+        const legacy = await readMeta(groupId);
         if (!legacy) {
           logger.info('No index found on Telegram or locally. Rebuilding index...', { groupId });
           await rebuildDiskIndex(groupId);
@@ -344,9 +326,9 @@ async function ensureDb(groupId: string): Promise<void> {
   autoPurgeExpired(groupId);
 }
 
-function autoPurgeExpired(groupId: string): void {
+async function autoPurgeExpired(groupId: string): Promise<void> {
   try {
-    const ids = purgeExpired(groupId);
+    const ids = await purgeExpired(groupId);
     if (ids.length === 0) return;
     telegramPriorityStorage.run('low', () => {
       getTelegramClient().then(client =>
@@ -386,38 +368,50 @@ export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
   await ensureDb(groupId);
   const cached = getCachedDiskIndex(groupId);
   if (cached) return cached;
-  if (isDiskDbEmpty()) {
-    const empty = emptyIndex(readMeta(groupId)?.indexMessageId ?? 0);
+  if (await isDiskDbEmpty()) {
+    const empty = emptyIndex((await readMeta(groupId))?.indexMessageId ?? 0);
     setCachedDiskIndex(groupId, empty);
     return empty;
   }
-  const index = rowsToIndex(groupId);
+  const index = await rowsToIndex(groupId);
   setCachedDiskIndex(groupId, index);
   return index;
 }
 
 async function backupDbToTelegram(groupId: string): Promise<void> {
   const client = await getTelegramClient();
-  checkpointDiskDb();
-  const dbBuffer = fs.readFileSync(getDiskDbPath());
-  const customFile = new CustomFile(INDEX_FILENAME, dbBuffer.length, '', dbBuffer);
-  const fileHandle = await client.uploadFile({ file: customFile, workers: 1, maxBufferSize: dbBuffer.length + 1 });
-  const previous = readMeta(groupId);
+  // One group, compressed: a few megabytes instead of the sixty-six the whole
+  // database file weighed, which took eight minutes to push through Telegram
+  // and covered every group whether or not it had changed.
+  const payload = gzipSync(Buffer.from(JSON.stringify({
+    version: 2,
+    groupId,
+    createdAt: Date.now(),
+    items: await listAllGroupRows(groupId),
+    favorites: await listGroupFavorites(groupId),
+  }), 'utf-8'));
+  const customFile = new CustomFile(INDEX_FILENAME, payload.length, '', payload);
+  const previous = await readMeta(groupId);
   if (previous?.indexMessageId) {
     try {
       await client.deleteMessages(groupId, [previous.indexMessageId], { revoke: true });
     } catch {}
   }
 
+  // The file goes to sendFile whole rather than being uploaded separately and
+  // handed over as a reference: gramJS refused the reference with "Could not
+  // create buffer from file", and the index backup had been failing silently
+  // ever since — a hundred times over, by the log.
   const sent = await client.sendFile(groupId, {
-    file: fileHandle,
+    file: customFile,
     caption: INDEX_CAPTION,
     forceDocument: true,
+    workers: 1,
     attributes: [new Api.DocumentAttributeFilename({ fileName: INDEX_FILENAME })],
   });
 
   const indexMessageId = (sent as any).id;
-  writeMeta(groupId, { indexMessageId });
+  await writeMeta(groupId, { indexMessageId });
 }
 
 export async function backupCurrentDiskDb(groupId: string): Promise<void> {
@@ -426,8 +420,8 @@ export async function backupCurrentDiskDb(groupId: string): Promise<void> {
 
 export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<void> {
   const rows = diskIndexToRows(groupId, index);
-  replaceGroupItems(groupId, rows);
-  syncBookSearchIndexBestEffort(groupId);
+  await replaceGroupItems(groupId, rows);
+  await syncBookSearchIndexBestEffort(groupId);
   setCachedDiskIndex(groupId, index);
   await backupDbToTelegram(groupId);
 }
@@ -440,8 +434,15 @@ export async function getOrCreateDiskIndex(groupId: string): Promise<DiskIndex> 
 export async function rebuildDiskIndex(groupId: string, full = false): Promise<DiskIndex> {
   return telegramPriorityStorage.run('low', async () => {
     setRebuildStatus({ rebuilding: true, startedAt: Date.now(), groupId, full });
+    // Everything below rewrites the group's rows from what the messages say.
+    // Metadata the book indexer read out of the files lives only in the index,
+    // so without this a rebuild would quietly undo hours of extraction.
+    const enriched = await snapshotEnrichedMetadata(groupId);
     try {
-      return await _rebuildDiskIndex(groupId, full);
+      const index = await _rebuildDiskIndex(groupId, full);
+      const restored = await restoreEnrichedMetadata(groupId, enriched);
+      if (restored > 0) logger.info('Restored extracted metadata after rebuild', { groupId, books: enriched.length, restored });
+      return index;
     } finally {
       clearRebuildStatus();
     }
@@ -485,10 +486,8 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
   }
 
   if (!isResume) {
-    // Clear existing index records for this group in SQLite
-    const mainDb = getDb();
-    mainDb.prepare('DELETE FROM items WHERE group_id = ?').run(groupId);
-    mainDb.prepare('DELETE FROM rebuild_chunks WHERE group_id = ?').run(groupId);
+    // Clear existing index records for this group
+    await clearGroupRows(groupId);
     invalidateDiskIndexCache(groupId);
   }
 
@@ -505,7 +504,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
     }
   } catch {}
 
-  const knownIndexId = readMeta(groupId)?.indexMessageId ?? (existingIndexIds[0] ?? 0);
+  const knownIndexId = (await readMeta(groupId))?.indexMessageId ?? (existingIndexIds[0] ?? 0);
 
   let lastProcessedId = startFromId;
   const batchSize = 500;
@@ -561,7 +560,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
         const mimeType = doc?.mimeType || (photo ? 'image/jpeg' : 'application/octet-stream');
 
         if (metadata.uploadId) {
-          insertRebuildChunk(groupId, {
+          await insertRebuildChunk(groupId, {
             uploadId: metadata.uploadId,
             chunkIndex: metadata.chunkIndex ?? 0,
             msgId: msg.id,
@@ -599,7 +598,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
       }
 
       if (itemsToInsert.length >= batchSize) {
-        upsertItems(groupId, itemsToInsert);
+        await upsertItems(groupId, itemsToInsert);
         itemsToInsert = [];
 
         // Save checkpoint
@@ -620,7 +619,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
     }
 
     if (itemsToInsert.length > 0) {
-      upsertItems(groupId, itemsToInsert);
+      await upsertItems(groupId, itemsToInsert);
     }
 
   } else {
@@ -686,7 +685,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
           const mimeType = doc?.mimeType || (photo ? 'image/jpeg' : 'application/octet-stream');
 
           if (metadata.uploadId) {
-            insertRebuildChunk(groupId, {
+            await insertRebuildChunk(groupId, {
               uploadId: metadata.uploadId,
               chunkIndex: metadata.chunkIndex ?? 0,
               msgId: msg.id,
@@ -725,7 +724,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
       }
 
       if (itemsToInsert.length > 0) {
-        upsertItems(groupId, itemsToInsert);
+        await upsertItems(groupId, itemsToInsert);
       }
 
       // Save checkpoint
@@ -746,18 +745,18 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
 
   // Once all messages are indexed, group and merge chunked files from rebuild_chunks
   logger.info('Processing chunked files from rebuild_chunks...', { groupId });
-  processRebuildChunks(groupId);
+  await processRebuildChunks(groupId);
 
   // Re-generate folder hierarchy records for missing folders
-  const index = rowsToIndex(groupId);
+  const index = await rowsToIndex(groupId);
   index.indexMessageId = knownIndexId;
 
   // Save the full index (including virtual folders) to database
   const rows = diskIndexToRows(groupId, index);
-  replaceGroupItems(groupId, rows);
+  await replaceGroupItems(groupId, rows);
 
   // Sync to search index
-  syncBookSearchIndexBestEffort(groupId);
+  await syncBookSearchIndexBestEffort(groupId);
   setCachedDiskIndex(groupId, index);
 
   // Backup database to Telegram
@@ -766,9 +765,11 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
   return index;
 }
 
-function syncBookSearchIndexBestEffort(groupId: string): void {
+/** The rebuild has already succeeded by the time this runs; a search index
+ *  that lags behind it is worth a warning, not a failed request. */
+async function syncBookSearchIndexBestEffort(groupId: string): Promise<void> {
   try {
-    syncBookSearchIndex(groupId);
+    await syncBookSearchIndex(groupId);
   } catch (error) {
     logger.warn('Book search index sync failed after disk index replace', {
       groupId,

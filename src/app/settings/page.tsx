@@ -29,6 +29,7 @@ interface SettingsData {
   botTokenSet: boolean;
   notifyChatId: string;
   botReceiverEnabled: boolean;
+  userCollectionsPerMonth: number;
 }
 
 interface Group {
@@ -86,10 +87,11 @@ function getDeliveryMessage(deliveryMethod?: string): string {
 }
 
 export default function SettingsPage() {
-  const [data, setData] = useState<SettingsData>({ botToken: '', botTokenSet: false, notifyChatId: '', botReceiverEnabled: true });
+  const [data, setData] = useState<SettingsData>({ botToken: '', botTokenSet: false, notifyChatId: '', botReceiverEnabled: true, userCollectionsPerMonth: 5 });
   const [botToken, setBotToken] = useState('');
   const [notifyChatId, setNotifyChatId] = useState('');
   const [botReceiverEnabled, setBotReceiverEnabled] = useState(true);
+  const [userCollectionsPerMonth, setUserCollectionsPerMonth] = useState('5');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
@@ -152,6 +154,7 @@ export default function SettingsPage() {
         setData(d);
         setNotifyChatId(d.notifyChatId);
         setBotReceiverEnabled(d.botReceiverEnabled);
+        setUserCollectionsPerMonth(String(d.userCollectionsPerMonth ?? 5));
       })
       .catch(() => setError('Failed to load settings'));
 
@@ -488,6 +491,11 @@ export default function SettingsPage() {
     }
   };
 
+  // Blank field means "keep the default", not "forbid every user".
+  const collectionsPerMonthValue = userCollectionsPerMonth.trim() === ''
+    ? 5
+    : Math.max(0, Math.min(100, Math.floor(Number(userCollectionsPerMonth)) || 0));
+
   const save = async () => {
     setSaving(true);
     setSaved(false);
@@ -496,12 +504,15 @@ export default function SettingsPage() {
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ botToken, notifyChatId, botReceiverEnabled }),
+        body: JSON.stringify({ botToken, notifyChatId, botReceiverEnabled, userCollectionsPerMonth: collectionsPerMonthValue }),
       });
-      if (!res.ok) throw new Error('Save failed');
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(payload.error || 'Save failed');
+      }
       setSaved(true);
       setBotToken('');
-      setData(prev => ({ ...prev, botTokenSet: prev.botTokenSet || !!botToken, notifyChatId, botReceiverEnabled }));
+      setData(prev => ({ ...prev, botTokenSet: prev.botTokenSet || !!botToken, notifyChatId, botReceiverEnabled, userCollectionsPerMonth: collectionsPerMonthValue }));
       setTimeout(() => setSaved(false), 3000);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Save failed');
@@ -792,6 +803,34 @@ export default function SettingsPage() {
             </div>
 
             {error && <div className={styles['errorBox']}><AlertCircle size={16} /> {error}</div>}
+
+            <div className={styles['actions']}>
+              <button className={styles['btnPrimary']} onClick={save} disabled={saving}>
+                {saving ? <Loader2 size={16} className={styles['spin']} /> : saved ? <CheckCircle2 size={16} /> : <Save size={16} />}
+                {saving ? 'Сохранение…' : saved ? 'Сохранено' : 'Сохранить'}
+              </button>
+            </div>
+          </section>
+
+          <section className={styles['section']}>
+            <h2 className={styles['sectionTitle']}>Подборки книг</h2>
+            <p className={styles['hint']}>Пользователи сами создают подборки по своим темам — каждая подборка это запрос к AI.</p>
+
+            <div className={styles['fieldGroup']}>
+              <label className={styles['label']}>Подборок в месяц на пользователя</label>
+              <input
+                className={styles['input']}
+                type="number"
+                min={0}
+                max={100}
+                value={userCollectionsPerMonth}
+                onChange={e => setUserCollectionsPerMonth(e.target.value)}
+              />
+              <p className={styles['hint']}>
+                Сколько подборок один пользователь может создать за календарный месяц. По умолчанию 5, 0 — запретить создание.
+                Счётчик обнуляется первого числа. На администраторов лимит не действует.
+              </p>
+            </div>
 
             <div className={styles['actions']}>
               <button className={styles['btnPrimary']} onClick={save} disabled={saving}>

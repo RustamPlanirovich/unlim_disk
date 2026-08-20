@@ -5,23 +5,31 @@ import { ensureDiskIndexReady } from '@/lib/diskIndex/storage';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 import {
+  deleteBookRecommendation,
   loadBookRecommendations,
   type SavedBookRecommendation,
   type SavedRecommendedBook,
 } from '@/lib/books/recommendationStorage';
+import { normalizeCollectionBookCount } from '@/lib/books/collectionLimits';
+import { getCollectionQuota, type CollectionQuota } from '@/lib/books/collectionQuota';
+import { generateRecommendation, RecommendationError } from '@/lib/books/recommendationService';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES, type BookItem } from '@/lib/books/types';
 import type { DiskIndexItem } from '@/lib/diskIndex/types';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Read-only view of the collections an admin builds on /books/analytics.
+ * The collections a plain user works with.
  *
  * The analytics endpoints stay admin-only: they expose the search index, the
- * worker, the prompts and the LLM budget. A plain user only needs the finished
- * result, so this route hands back exactly that — the text of a collection plus
- * the books behind it, already resolved and filtered through the caller's file
- * ACL, so the page never has to pull the whole disk index to render a title.
+ * worker, the prompts and the LLM budget. A user only needs the finished result,
+ * so GET hands back exactly that — the text of a collection plus the books
+ * behind it, already resolved and filtered through the caller's file ACL, so the
+ * page never has to pull the whole disk index to render a title.
+ *
+ * POST lets a user generate their own collection. It runs the same pipeline as
+ * the admin screen, but the result is private to its author and every creation
+ * spends one slot of the monthly quota the admin configures in settings.
  */
 
 interface CollectionBook {
@@ -66,6 +74,8 @@ interface Collection {
   };
   createdAt: number;
   updatedAt: number;
+  /** True when the caller generated this collection themselves. */
+  own: boolean;
 }
 
 function asBookItem(item: DiskIndexItem | null): BookItem | null {
@@ -76,11 +86,11 @@ function asBookItem(item: DiskIndexItem | null): BookItem | null {
 }
 
 /** Resolves one saved entry, dropping books this caller may not see. */
-function resolveBook(profile: AccessProfile, groupId: string, entry: SavedRecommendedBook): CollectionBook | null {
+async function resolveBook(profile: AccessProfile, groupId: string, entry: SavedRecommendedBook): Promise<CollectionBook | null> {
   // A book the AI rejected is bookkeeping for the admin, not part of the result.
   if (entry.aiStatus === 'rejected') return null;
 
-  const item = getItemById(groupId, entry.bookId);
+  const item = await getItemById(groupId, entry.bookId);
   if (!item || !canAccessItem(profile, item)) return null;
   const book = asBookItem(item);
   if (!book) return null;
@@ -98,9 +108,9 @@ function resolveBook(profile: AccessProfile, groupId: string, entry: SavedRecomm
   return resolved;
 }
 
-function toCollection(profile: AccessProfile, groupId: string, saved: SavedBookRecommendation): Collection | null {
-  const books = saved.books
-    .map(entry => resolveBook(profile, groupId, entry))
+async function toCollection(profile: AccessProfile, groupId: string, saved: SavedBookRecommendation): Promise<Collection | null> {
+  const resolved = await Promise.all(saved.books.map(entry => resolveBook(profile, groupId, entry)));
+  const books = resolved
     .filter((entry): entry is CollectionBook => entry !== null)
     .sort((a, b) => a.priority - b.priority);
 
@@ -120,6 +130,7 @@ function toCollection(profile: AccessProfile, groupId: string, saved: SavedBookR
     books,
     createdAt: saved.createdAt,
     updatedAt: saved.updatedAt,
+    own: Boolean(saved.createdBy) && saved.createdBy === profile.username,
   };
   if (saved.pitch) collection.pitch = saved.pitch;
   if (saved.answer) collection.answer = saved.answer;
@@ -148,6 +159,22 @@ function toCollection(profile: AccessProfile, groupId: string, saved: SavedBookR
   return collection;
 }
 
+/**
+ * A private collection belongs to its author. Everything an admin generates on
+ * the analytics screen stays shared, which is also what collections saved before
+ * ownership existed are treated as.
+ */
+function isVisibleTo(profile: AccessProfile, saved: SavedBookRecommendation): boolean {
+  if (profile.role === 'admin') return true;
+  if (saved.visibility !== 'private') return true;
+  return saved.createdBy === profile.username;
+}
+
+/** Admins create collections on the analytics screen and are not metered here. */
+function quotaFor(profile: AccessProfile, groupId: string): CollectionQuota | null {
+  return profile.role === 'admin' ? null : getCollectionQuota(groupId, profile.username);
+}
+
 export async function GET(req: NextRequest) {
   try {
     const profile = await getAccessProfile(req);
@@ -161,12 +188,75 @@ export async function GET(req: NextRequest) {
     const groupId = getActiveGroupId();
     await ensureDiskIndexReady(groupId);
 
-    const collections = loadBookRecommendations(groupId)
-      .map(saved => toCollection(profile, groupId, saved))
-      .filter((collection): collection is Collection => collection !== null);
+    const resolvedCollections = await Promise.all(
+      loadBookRecommendations(groupId)
+        .filter(saved => isVisibleTo(profile, saved))
+        .map(saved => toCollection(profile, groupId, saved)));
+    const collections = resolvedCollections.filter((collection): collection is Collection => collection !== null);
 
-    return NextResponse.json({ collections }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({
+      collections,
+      quota: quotaFor(profile, groupId),
+    }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'books collections GET');
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const profile = await getAccessProfile(req);
+    if (!profile) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+    if (!canUseSection(profile, 'books')) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const body = await req.json().catch(() => ({})) as { topic?: unknown; bookCount?: unknown };
+    const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+    if (topic.length < 2) {
+      return NextResponse.json({ error: 'Опишите тему подборки' }, { status: 400 });
+    }
+    const bookCount = normalizeCollectionBookCount(body.bookCount);
+
+    const groupId = getActiveGroupId();
+    const quota = quotaFor(profile, groupId);
+    if (quota && quota.remaining <= 0) {
+      const message = quota.limit === 0
+        ? 'Создание подборок отключено администратором.'
+        : `Лимит подборок исчерпан: ${quota.used} из ${quota.limit} за этот месяц. Новые слоты появятся ${new Date(quota.resetsAt).toLocaleDateString('ru-RU')}.`;
+      return NextResponse.json({ error: message, quota }, { status: 429 });
+    }
+
+    await ensureDiskIndexReady(groupId);
+    const saved = await generateRecommendation(groupId, topic, {
+      bookCount,
+      createdBy: profile.username,
+      // Admins generate shared collections; a user's own request is theirs alone.
+      visibility: profile.role === 'admin' ? 'shared' : 'private',
+    });
+
+    const collection = await toCollection(profile, groupId, saved);
+    if (!collection) {
+      // Nothing the caller can actually open: do not spend a quota slot on it.
+      deleteBookRecommendation(groupId, saved.id);
+      return NextResponse.json({
+        error: 'По этой теме не нашлось подходящих книг. Попробуйте сформулировать иначе.',
+        quota: quotaFor(profile, groupId),
+      }, { status: 422 });
+    }
+
+    return NextResponse.json({
+      collection,
+      quota: quotaFor(profile, groupId),
+    }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    if (error instanceof RecommendationError) {
+      const payload: Record<string, string> = { error: error.message };
+      if (error.details) payload['details'] = error.details;
+      return NextResponse.json(payload, { status: error.status });
+    }
+    return handleApiError(error, 'books collections POST');
   }
 }

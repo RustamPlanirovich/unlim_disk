@@ -477,11 +477,11 @@ async function runDownloadJob(job: InternalDownloadJob): Promise<void> {
   }
 }
 
-export function startDownloadJob(input: { itemId: number; groupId?: string }): ServerDownloadSnapshot {
+export async function startDownloadJob(input: { itemId: number; groupId?: string }): Promise<ServerDownloadSnapshot> {
   cleanupOldJobs();
 
   const groupId = input.groupId || getActiveGroupId();
-  const item = getItemById(groupId, input.itemId);
+  const item = await getItemById(groupId, input.itemId);
   if (!item || item.type !== 'file') {
     throw new Error('File not found');
   }

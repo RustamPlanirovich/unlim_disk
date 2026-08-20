@@ -1,4 +1,7 @@
-import { createEmbeddingProvider, bufferToFloat32Array, cosineSimilarity, getEmbeddingProviderConfig, type EmbeddingResult } from './embeddingProvider';
+import { createEmbeddingProvider, getEmbeddingProviderConfig, type EmbeddingResult } from './embeddingProvider';
+import { isEmbeddingStoreEnabled, searchNeighbours } from './embeddingStore';
+import { getBooksByFtsRowids } from './bookStore';
+import { query } from '@/lib/pg/client';
 import { syncBookSearchIndex } from './indexer';
 import {
   countIndexedBooks,
@@ -118,7 +121,7 @@ export async function searchBooks(input: BookSearchQuery): Promise<BookSearchRes
 
 async function executeSearchBooks(input: BookSearchQuery): Promise<BookSearchResponse> {
   const groupId = input.groupId;
-  if (input.sync === true && groupId) syncBookSearchIndex(groupId);
+  if (input.sync === true && groupId) await syncBookSearchIndex(groupId);
 
   const rawQuery = input.query.trim();
   const parsed = parseQueryRules(rawQuery);
@@ -141,14 +144,16 @@ async function executeSearchBooks(input: BookSearchQuery): Promise<BookSearchRes
   const inputWithFilters = { ...input, filters: mergedFilters };
   const limit = clampNumber(input.limit, 20, 1, 200);
   const candidateLimit = clampNumber(input.candidateLimit, Math.max(limit * 5, 100), limit, 1000);
-  const keywordCandidates = effectiveQuery ? keywordSearch(effectiveQuery, { ...inputWithFilters, candidateLimit }) : listQualityCandidates({ ...inputWithFilters, candidateLimit });
+  const keywordCandidates = effectiveQuery
+    ? await keywordSearch(effectiveQuery, { ...inputWithFilters, candidateLimit })
+    : await listQualityCandidates({ ...inputWithFilters, candidateLimit });
   const semanticCandidates = effectiveQuery ? await semanticSearch(effectiveQuery, { ...inputWithFilters, candidateLimit }) : [];
 
   const weights = groupId ? getSearchWeights(groupId) : undefined;
   let merged = mergeCandidates(effectiveQuery, keywordCandidates, semanticCandidates, weights);
 
   if (mergedFilters.excludeRead && groupId) {
-    const readSet = new Set(listReadBookIds(groupId));
+    const readSet = new Set(await listReadBookIds(groupId));
     merged = merged.filter(result => !readSet.has(result.id));
   }
 
@@ -162,7 +167,7 @@ async function executeSearchBooks(input: BookSearchQuery): Promise<BookSearchRes
 
   return {
     query: rawQuery,
-    indexedBookCount: countIndexedBooks(groupId),
+    indexedBookCount: await countIndexedBooks(groupId),
     candidateCount: merged.length,
     durationMs: 0,
     results: merged.slice(0, limit),
@@ -241,59 +246,164 @@ export async function runBookSearchEvaluation(groupId: string): Promise<BookSear
   };
 }
 
-function keywordSearch(query: string, input: Pick<BookSearchQuery, 'groupId' | 'candidateLimit' | 'filters'>): CandidateScore[] {
+/**
+ * Keyword candidates.
+ *
+ * FTS5 stays in SQLite and is now used as what it is — an index: it answers
+ * with ids and a relevance score, and the book rows behind those ids come from
+ * Postgres. That also means the ranking is unchanged by the move, which is the
+ * point: the weights you tune should not shift under you because the rows
+ * changed address.
+ */
+async function keywordSearch(query: string, input: Pick<BookSearchQuery, 'groupId' | 'candidateLimit' | 'filters'>): Promise<CandidateScore[]> {
   const ftsQuery = buildFtsQuery(query);
   if (!ftsQuery) return listQualityCandidates(input);
-  const database = getBookSearchDb();
-  const filter = buildSqlFilter(input.groupId, input.filters, 'b');
-  const rows = database.prepare(`
+  const limit = input.candidateLimit ?? 100;
+
+  // Over-fetched, because the book-side filter is applied afterwards and will
+  // throw some of these away.
+  const matches = getBookSearchDb().prepare(`
     SELECT
-      b.*,
-      '' AS extracted_text,
+      rowid AS id,
       bm25(book_search_fts, 5.0, 3.0, 2.0, 1.5, 2.5, 0.5, 1.0) AS bm25_score
     FROM book_search_fts
-    JOIN books b ON b.id = book_search_fts.rowid
     WHERE book_search_fts MATCH @ftsQuery
-      ${filter.sql}
     ORDER BY bm25_score
     LIMIT @limit
-  `).all({ ...filter.params, ftsQuery, limit: input.candidateLimit ?? 100 }) as any[];
+  `).all({ ftsQuery, limit: limit * 4 }) as Array<{ id: number; bm25_score: number }>;
+  if (matches.length === 0) return [];
 
-  return rows.map(row => ({
+  // FTS5 answers with its own rowid, which is the surrogate the book carries
+  // precisely because a group and an id together will not fit in one integer.
+  const scoreByRowid = new Map(matches.map(row => [Number(row.id), Number(row.bm25_score) || 0]));
+  const found = await getBooksByFtsRowids([...scoreByRowid.keys()]);
+  const inGroup = found.filter(row => !input.groupId || row.group_id === input.groupId);
+  const rows = await selectBooksByIds(inGroup.map(row => Number(row.id)), input.groupId, input.filters);
+
+  // Keyed by group and id together: the same id in two groups is two different
+  // books, which is the whole reason the surrogate exists.
+  const bm25ByBook = new Map(inGroup.map(row =>
+    [`${row.group_id}:${Number(row.id)}`, scoreByRowid.get(Number(row.fts_rowid)) ?? 0]));
+
+  /*
+   * bm25() scores a better match *lower*, and for these weights it is always
+   * negative. The old formula ran it through `max(0, score)`, which turned
+   * every hit into exactly 1 — so keyword relevance had no say in the ranking
+   * at all, and a book matching the query word for word lost to any book with
+   * a fuller card. The magnitude is what carries the signal, so it is used,
+   * scaled into 0..1 across the candidates to sit alongside the semantic score.
+   */
+  const scored = rows.map(row => ({
     book: rowToBookSearchDocument(row),
-    keywordScore: 1 / (1 + Math.max(0, Number(row.bm25_score) || 0)),
-    semanticScore: 0,
+    relevance: -(bm25ByBook.get(`${row.group_id}:${Number(row.id)}`) ?? 0),
   }));
+  const best = Math.max(...scored.map(item => item.relevance), 0);
+  const worst = Math.min(...scored.map(item => item.relevance), best);
+  const span = best - worst;
+
+  return scored
+    .sort((a, b) => b.relevance - a.relevance)
+    .slice(0, limit)
+    .map(item => ({
+      book: item.book,
+      keywordScore: span > 0 ? (item.relevance - worst) / span : 1,
+      semanticScore: 0,
+    }));
 }
 
+/**
+ * How many more neighbours to ask the index for than the caller wants.
+ *
+ * The vector index knows nothing about categories, authors or years — those
+ * live in the book rows. Over-fetching lets the filter throw candidates away
+ * without immediately running out of them; when it throws away too many, the
+ * strict pass below takes over.
+ */
+const SEMANTIC_OVERFETCH = 4;
+/** A filter this selective is better answered by handing the index the ids. */
+const SEMANTIC_STRICT_ID_LIMIT = 20_000;
+
+/**
+ * Nearest books by meaning, ranked by pgvector.
+ *
+ * This used to read every stored vector into the process and score them in
+ * JavaScript — forty thousand of them per query, and worse with a wider model.
+ * The scoring happens in the index now; SQLite is left to do what it is good
+ * at, which is answering questions about the book rows themselves.
+ */
 async function semanticSearch(query: string, input: Pick<BookSearchQuery, 'groupId' | 'candidateLimit' | 'filters'>): Promise<CandidateScore[]> {
+  if (!isEmbeddingStoreEnabled()) return [];
   const embedding = await getQueryEmbedding(query);
   if (!embedding) return [];
 
-  const database = getBookSearchDb();
-  const filter = buildSqlFilter(input.groupId, input.filters, 'b');
   const limit = input.candidateLimit ?? 100;
-  const topK = new SemanticCandidateHeap(limit);
-  const rows = database.prepare(`
-    SELECT b.*, '' AS extracted_text, e.model, e.dimensions, e.vector, e.content_hash
-    FROM book_embeddings e
-    JOIN books b ON b.id = e.book_id
-    WHERE e.model = @model
-      AND e.dimensions = @dimensions
-      ${filter.sql}
-  `).all({ ...filter.params, model: embedding.model, dimensions: embedding.dimensions }) as any[];
+  const neighbours = await searchNeighbours({
+    vector: embedding.vector,
+    model: embedding.model,
+    ...(input.groupId ? { groupId: input.groupId } : {}),
+    limit: limit * SEMANTIC_OVERFETCH,
+  });
+  const candidates = await loadSemanticCandidates(neighbours, input, limit);
+  if (candidates.length >= limit || neighbours.length === 0) return candidates;
 
-  for (const row of rows) {
-    const semanticScore = Math.max(0, cosineSimilarity(embedding.vector, bufferToFloat32Array(row.vector as Buffer)));
-    if (semanticScore <= 0) continue;
-    topK.push({
-      book: rowToBookSearchDocument(row),
-      keywordScore: 0,
-      semanticScore,
-    });
-  }
+  // The filter ate most of the neighbourhood, so ask again over exactly the
+  // books that can qualify rather than hoping a wider net catches them.
+  const allowedIds = await listFilteredBookIds(input.groupId, input.filters, SEMANTIC_STRICT_ID_LIMIT);
+  if (allowedIds.length === 0) return candidates;
+  const strict = await searchNeighbours({
+    vector: embedding.vector,
+    model: embedding.model,
+    ...(input.groupId ? { groupId: input.groupId } : {}),
+    bookIds: allowedIds,
+    limit,
+  });
+  return loadSemanticCandidates(strict, input, limit);
+}
 
-  return topK.toSortedDescending();
+/** Turns ranked ids into scored books, dropping whatever the filter excludes. */
+async function loadSemanticCandidates(
+  neighbours: Array<{ bookId: number; similarity: number }>,
+  input: Pick<BookSearchQuery, 'groupId' | 'filters'>,
+  limit: number,
+): Promise<CandidateScore[]> {
+  if (neighbours.length === 0) return [];
+  const similarityById = new Map(neighbours.map(item => [item.bookId, item.similarity]));
+  const rows = await selectBooksByIds([...similarityById.keys()], input.groupId, input.filters);
+
+  const scored = rows.map(row => ({
+    book: rowToBookSearchDocument(row),
+    keywordScore: 0,
+    semanticScore: Math.max(0, similarityById.get(Number(row.id)) ?? 0),
+  })).filter(candidate => candidate.semanticScore > 0);
+
+  scored.sort((a, b) => b.semanticScore - a.semanticScore);
+  return scored.slice(0, limit);
+}
+
+async function selectBooksByIds(ids: number[], groupId?: string, filters?: BookSearchFilters): Promise<any[]> {
+  const wanted = ids.filter(Number.isInteger);
+  if (wanted.length === 0) return [];
+  const readIds = filters?.excludeRead && groupId ? await listReadBookIds(groupId) : undefined;
+  const filter = buildBookFilter(groupId, filters, 'b', 2, readIds);
+  return query<any>(
+    `
+      SELECT b.*
+      FROM book_documents b
+      WHERE b.id = ANY($1::bigint[])
+        AND ${filter.sql}
+    `,
+    [wanted, ...filter.params],
+  );
+}
+
+async function listFilteredBookIds(groupId: string | undefined, filters: BookSearchFilters | undefined, limit: number): Promise<number[]> {
+  const readIds = filters?.excludeRead && groupId ? await listReadBookIds(groupId) : undefined;
+  const filter = buildBookFilter(groupId, filters, 'b', 1, readIds);
+  const rows = await query<{ id: number }>(
+    `SELECT b.id FROM book_documents b WHERE ${filter.sql} LIMIT $${filter.params.length + 1}`,
+    [...filter.params, limit],
+  );
+  return rows.map(row => Number(row.id));
 }
 
 async function getQueryEmbedding(query: string): Promise<EmbeddingResult | null> {
@@ -336,75 +446,19 @@ function trimQueryEmbeddingCache(now = Date.now()): void {
   }
 }
 
-class SemanticCandidateHeap {
-  private readonly items: CandidateScore[] = [];
-
-  constructor(private readonly limit: number) {}
-
-  push(candidate: CandidateScore): void {
-    if (this.limit <= 0) return;
-    if (this.items.length < this.limit) {
-      this.items.push(candidate);
-      this.bubbleUp(this.items.length - 1);
-      return;
-    }
-    if (candidate.semanticScore <= (this.items[0]?.semanticScore ?? 0)) return;
-    this.items[0] = candidate;
-    this.bubbleDown(0);
-  }
-
-  toSortedDescending(): CandidateScore[] {
-    return [...this.items].sort((a, b) => b.semanticScore - a.semanticScore);
-  }
-
-  private bubbleUp(index: number): void {
-    let current = index;
-    while (current > 0) {
-      const parent = Math.floor((current - 1) / 2);
-      if ((this.items[parent]?.semanticScore ?? 0) <= (this.items[current]?.semanticScore ?? 0)) break;
-      this.swap(parent, current);
-      current = parent;
-    }
-  }
-
-  private bubbleDown(index: number): void {
-    let current = index;
-    while (true) {
-      const left = current * 2 + 1;
-      const right = left + 1;
-      let smallest = current;
-      if ((this.items[left]?.semanticScore ?? Number.POSITIVE_INFINITY) < (this.items[smallest]?.semanticScore ?? Number.POSITIVE_INFINITY)) {
-        smallest = left;
-      }
-      if ((this.items[right]?.semanticScore ?? Number.POSITIVE_INFINITY) < (this.items[smallest]?.semanticScore ?? Number.POSITIVE_INFINITY)) {
-        smallest = right;
-      }
-      if (smallest === current) break;
-      this.swap(current, smallest);
-      current = smallest;
-    }
-  }
-
-  private swap(a: number, b: number): void {
-    const nextA = this.items[b];
-    const nextB = this.items[a];
-    if (!nextA || !nextB) return;
-    this.items[a] = nextA;
-    this.items[b] = nextB;
-  }
-}
-
-function listQualityCandidates(input: Pick<BookSearchQuery, 'groupId' | 'candidateLimit' | 'filters'>): CandidateScore[] {
-  const database = getBookSearchDb();
-  const filter = buildSqlFilter(input.groupId, input.filters, 'b');
-  const rows = database.prepare(`
-    SELECT b.*, '' AS extracted_text
-    FROM books b
-    WHERE 1 = 1
-      ${filter.sql}
-    ORDER BY b.metadata_score DESC, b.updated_at DESC, b.id DESC
-    LIMIT @limit
-  `).all({ ...filter.params, limit: input.candidateLimit ?? 100 }) as any[];
+async function listQualityCandidates(input: Pick<BookSearchQuery, 'groupId' | 'candidateLimit' | 'filters'>): Promise<CandidateScore[]> {
+  const readIds = input.filters?.excludeRead && input.groupId ? await listReadBookIds(input.groupId) : undefined;
+  const filter = buildBookFilter(input.groupId, input.filters, 'b', 1, readIds);
+  const rows = await query<any>(
+    `
+      SELECT b.*
+      FROM book_documents b
+      WHERE ${filter.sql}
+      ORDER BY b.metadata_score DESC, b.updated_at DESC, b.id DESC
+      LIMIT $${filter.params.length + 1}
+    `,
+    [...filter.params, input.candidateLimit ?? 100],
+  );
 
   return rows.map(row => ({
     book: rowToBookSearchDocument(row),
@@ -536,39 +590,45 @@ function calculateExactBoost(query: string, book: StoredBookSearchDocument): num
   return boost;
 }
 
-function buildSqlFilter(groupId?: string, filters?: BookSearchFilters, alias = 'b'): SqlFilter {
+/**
+ * The book-side filter, as a fragment for a Postgres query.
+ *
+ * Placeholders are numbered from a running counter rather than named, because
+ * callers splice this into queries that already carry parameters of their own.
+ */
+function buildBookFilter(
+  groupId: string | undefined,
+  filters: BookSearchFilters | undefined,
+  alias: string,
+  startIndex: number,
+  readBookIds?: number[],
+): { sql: string; params: unknown[] } {
   const clauses = [`${alias}.deleted_at IS NULL`];
-  const params: Record<string, unknown> = {};
-  if (groupId) {
-    clauses.push(`${alias}.group_id = @groupId`);
-    params['groupId'] = groupId;
-  }
-  if (filters?.author) {
-    clauses.push(`${alias}.author_normalized LIKE @author`);
-    params['author'] = `%${normalizeSearchText(filters.author)}%`;
-  }
-  if (filters?.category) {
-    clauses.push(`${alias}.category = @category`);
-    params['category'] = filters.category;
-  }
-  if (filters?.language) {
-    clauses.push(`${alias}.language = @language`);
-    params['language'] = filters.language;
-  }
+  const params: unknown[] = [];
+  const next = (value: unknown): string => {
+    params.push(value);
+    return `$${startIndex + params.length - 1}`;
+  };
+
+  if (groupId) clauses.push(`${alias}.group_id = ${next(groupId)}`);
+  if (filters?.author) clauses.push(`${alias}.author_normalized LIKE ${next(`%${normalizeSearchText(filters.author)}%`)}`);
+  if (filters?.category) clauses.push(`${alias}.category = ${next(filters.category)}`);
+  if (filters?.language) clauses.push(`${alias}.language = ${next(filters.language)}`);
   if (Number.isFinite(filters?.yearFrom)) {
-    clauses.push(`CAST(${alias}.year AS INTEGER) >= @yearFrom`);
-    params['yearFrom'] = filters?.yearFrom;
+    clauses.push(`NULLIF(regexp_replace(${alias}.year, '\\D', '', 'g'), '')::int >= ${next(filters?.yearFrom)}`);
   }
   if (Number.isFinite(filters?.yearTo)) {
-    clauses.push(`CAST(${alias}.year AS INTEGER) <= @yearTo`);
-    params['yearTo'] = filters?.yearTo;
+    clauses.push(`NULLIF(regexp_replace(${alias}.year, '\\D', '', 'g'), '')::int <= ${next(filters?.yearTo)}`);
   }
-  if (filters?.onlyWithDescription) clauses.push(`${alias}.description IS NOT NULL AND ${alias}.description != ''`);
-  if (filters?.onlyWithEmbeddings) clauses.push(`${alias}.embedding_model IS NOT NULL AND ${alias}.embedding_model != ''`);
-  if (filters?.excludeRead) {
-    clauses.push(`NOT EXISTS (SELECT 1 FROM book_user_state us WHERE us.book_id = ${alias}.id AND us.status = 'read')`);
+  if (filters?.onlyWithDescription) clauses.push(`${alias}.description IS NOT NULL AND ${alias}.description <> ''`);
+  if (filters?.onlyWithEmbeddings) clauses.push(`${alias}.embedding_model IS NOT NULL AND ${alias}.embedding_model <> ''`);
+  // Reading state is per person and still local, so it arrives as a list of ids
+  // rather than as a subquery.
+  if (filters?.excludeRead && readBookIds && readBookIds.length > 0) {
+    clauses.push(`NOT (${alias}.id = ANY(${next(readBookIds)}::int[]))`);
   }
-  return { sql: clauses.length ? `AND ${clauses.join(' AND ')}` : '', params };
+
+  return { sql: clauses.join(' AND '), params };
 }
 
 function buildFtsQuery(query: string): string {

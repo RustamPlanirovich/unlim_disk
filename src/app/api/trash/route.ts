@@ -12,7 +12,7 @@ export async function GET() {
     const groupId = getActiveGroupId();
     if (!groupId) return NextResponse.json({ error: "No active group" }, { status: 400 });
 
-    const rows = getTrash(groupId);
+    const rows = await getTrash(groupId);
     const now = Date.now();
     const items = rows.map((row: any) => ({
       id: row.id,
@@ -50,9 +50,9 @@ export async function POST(req: Request) {
 
       if (ids && ids.length > 0) {
         telegramIds = ids;
-        purgeByIds(groupId, ids);
+        await purgeByIds(groupId, ids);
       } else {
-        telegramIds = purgeExpired(groupId);
+        telegramIds = await purgeExpired(groupId);
       }
 
       if (telegramIds.length > 0) {

@@ -107,6 +107,10 @@ class TelegramQueue {
 
   private async runTask(task: QueueTask) {
     this.activeCount++;
+    // Separates "the request was slow" from "the request waited its turn":
+    // without it a stalled queue and a stalled network look identical upstream.
+    const waitedMs = Date.now() - task.addedAt;
+    if (waitedMs >= 5_000) logger.info(`Task waited ${waitedMs} ms in the ${task.priority} queue`);
     try {
       const result = await task.fn();
       task.resolve(result);

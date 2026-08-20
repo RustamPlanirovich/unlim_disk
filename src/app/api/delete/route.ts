@@ -16,14 +16,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
-    const items = getItemsByIds(groupId, idsToDelete);
+    const items = await getItemsByIds(groupId, idsToDelete);
     const folders = items.filter(i => i.type === 'folder');
 
     if (!force && folders.length > 0) {
       let childCount = 0;
       for (const folder of folders) {
         const folderPath = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
-        childCount += getFolderChildCount(groupId, folderPath);
+        childCount += await getFolderChildCount(groupId, folderPath);
       }
       if (childCount > 0) {
         return NextResponse.json({ error: 'folder_not_empty', childCount }, { status: 400 });
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
     if (force && folders.length > 0) {
       for (const folder of folders) {
         const folderPath = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
-        const childIds = getFolderChildIds(groupId, folderPath);
+        const childIds = await getFolderChildIds(groupId, folderPath);
         allIds.push(...childIds);
       }
       allIds = [...new Set(allIds)];

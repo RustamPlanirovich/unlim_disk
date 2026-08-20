@@ -12,8 +12,8 @@ import { invalidateDiskIndexCache, queueIndexBackup } from './storage';
 
 const logger = createLogger('disk-index-operations');
 
-export function addItem(groupId: string, item: DiskIndexFileItem, options: { skipBookSync?: boolean } = {}): void {
-  upsertItems(groupId, [item]);
+export async function addItem(groupId: string, item: DiskIndexFileItem, options: { skipBookSync?: boolean } = {}): Promise<void> {
+  await upsertItems(groupId, [item]);
   if (!options.skipBookSync) {
     syncBookSearchIndexBestEffort(groupId, [item.id]);
   }
@@ -21,40 +21,40 @@ export function addItem(groupId: string, item: DiskIndexFileItem, options: { ski
   queueIndexBackup(groupId);
 }
 
-export function addFolder(groupId: string, name: string, folderPath: string, id: number, date: number): void {
+export async function addFolder(groupId: string, name: string, folderPath: string, id: number, date: number): Promise<void> {
   const item: DiskIndexFolderItem = { id, type: 'folder', name, path: folderPath, date };
-  addFolderRecord(groupId, item);
+  await addFolderRecord(groupId, item);
   invalidateDiskIndexCache(groupId);
   queueIndexBackup(groupId);
 }
 
-export function removeItems(groupId: string, ids: number[]): void {
-  deleteItems(groupId, ids);
+export async function removeItems(groupId: string, ids: number[]): Promise<void> {
+  await deleteItems(groupId, ids);
   removeBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);
   queueIndexBackup(groupId);
 }
 
-export function softRemoveItems(groupId: string, ids: number[]): void {
-  softDeleteItems(groupId, ids, Date.now());
+export async function softRemoveItems(groupId: string, ids: number[]): Promise<void> {
+  await softDeleteItems(groupId, ids, Date.now());
   removeBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);
   queueIndexBackup(groupId);
 }
 
-export function restoreItems(groupId: string, ids: number[]): void {
-  restoreItemsDb(groupId, ids);
+export async function restoreItems(groupId: string, ids: number[]): Promise<void> {
+  await restoreItemsDb(groupId, ids);
   syncBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);
   queueIndexBackup(groupId);
 }
 
-export function getTrash(groupId: string) {
+export async function getTrash(groupId: string): Promise<any[]> {
   return getTrashedItems(groupId);
 }
 
-export function purgeExpired(groupId: string): number[] {
-  const ids = purgeExpiredItems(groupId);
+export async function purgeExpired(groupId: string): Promise<number[]> {
+  const ids = await purgeExpiredItems(groupId);
   if (ids.length > 0) {
     removeBookSearchIndexBestEffort(groupId, ids);
     invalidateDiskIndexCache(groupId);
@@ -63,8 +63,8 @@ export function purgeExpired(groupId: string): number[] {
   return ids;
 }
 
-export function purgeByIds(groupId: string, ids: number[]): void {
-  purgeItemsByIds(groupId, ids);
+export async function purgeByIds(groupId: string, ids: number[]): Promise<void> {
+  await purgeItemsByIds(groupId, ids);
   if (ids.length > 0) {
     removeBookSearchIndexBestEffort(groupId, ids);
     invalidateDiskIndexCache(groupId);
@@ -72,22 +72,22 @@ export function purgeByIds(groupId: string, ids: number[]): void {
   }
 }
 
-export function getFolderChildCount(groupId: string, folderPath: string): number {
-  return getLiveChildCount(groupId, folderPath);
+export async function getFolderChildCount(groupId: string, folderPath: string): Promise<number> {
+  return await getLiveChildCount(groupId, folderPath);
 }
 
-export function getFolderChildIds(groupId: string, folderPath: string): number[] {
-  return getLiveChildIds(groupId, folderPath);
+export async function getFolderChildIds(groupId: string, folderPath: string): Promise<number[]> {
+  return await getLiveChildIds(groupId, folderPath);
 }
 
-export function renameItem(groupId: string, id: number, newName: string): void {
+export async function renameItem(groupId: string, id: number, newName: string): Promise<void> {
   renameItemDb(groupId, id, newName);
   syncBookSearchIndexBestEffort(groupId, [id]);
   invalidateDiskIndexCache(groupId);
   queueIndexBackup(groupId);
 }
 
-export function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): void {
+export async function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): Promise<void> {
   moveItemsDb(groupId, ids, newPath, newFilename);
   syncBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);

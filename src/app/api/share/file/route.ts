@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing groupId" }, { status: 500 });
     }
 
-    const item = getItemById(groupId, parsedFileId);
+    const item = await getItemById(groupId, parsedFileId);
     if (!item || item.type !== "file") {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }

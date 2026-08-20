@@ -45,8 +45,8 @@ export async function GET(req: NextRequest) {
       const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(Math.floor(limitParam), 1000) : 200;
       const offset = Number.isFinite(offsetParam) && offsetParam > 0 ? Math.floor(offsetParam) : 0;
 
-      const total = countGroupFiles(groupId);
-      const page = listGroupFiles(groupId, { limit, offset });
+      const total = await countGroupFiles(groupId);
+      const page = await listGroupFiles(groupId, { limit, offset });
       const items = profile.role === 'admin' ? page : page.filter(item => canAccessItem(profile, item));
 
       return NextResponse.json({ items, offset, limit, total, hasMore: offset + page.length < total });
@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
 
       const full = searchParams.get('full') === 'true';
       const index = await rebuildDiskIndex(groupId, full);
-      syncBookSearchIndex(groupId);
+      await syncBookSearchIndex(groupId);
       return NextResponse.json({ success: true, groupId, buckets: Object.keys(index.items).length });
     }
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
@@ -127,8 +127,8 @@ export async function PATCH(req: Request) {
     }
 
     const groupId = getActiveGroupId();
-    updateFileMetadata(groupId, ids, update);
-    syncBookSearchIndexForIds(groupId, ids);
+    await updateFileMetadata(groupId, ids, update);
+    await syncBookSearchIndexForIds(groupId, ids);
     invalidateDiskIndexCache(groupId);
     const index = await loadDiskIndex(groupId);
     const idSet = new Set(ids);

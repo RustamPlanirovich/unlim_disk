@@ -17,8 +17,8 @@ export async function GET(req: NextRequest) {
   const sessionData = await getSessionData(cookie);
   const username = sessionData?.username || 'admin';
 
-  const ids = getFavoriteIds(groupId, username);
-  const rows = getFavoriteItems(groupId, username);
+  const ids = await getFavoriteIds(groupId, username);
+  const rows = await getFavoriteItems(groupId, username);
 
   const items = rows.map((row: any) => {
     if (row.type === "folder") {
@@ -50,8 +50,8 @@ export async function POST(req: NextRequest) {
   const sessionData = await getSessionData(cookie);
   const username = sessionData?.username || 'admin';
 
-  if (action === "add") addFavorite(groupId, itemId, username);
-  else removeFavorite(groupId, itemId, username);
+  if (action === "add") await addFavorite(groupId, itemId, username);
+  else await removeFavorite(groupId, itemId, username);
 
   return NextResponse.json({ ok: true });
 }

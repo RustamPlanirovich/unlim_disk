@@ -108,8 +108,8 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     state.currentFile = '4/5. Сравнение индексов и поиск кандидатов на бэкап...';
     writeState(state);
 
-    const totalSourceFiles = countLiveFiles(sourceGroupId);
-    const backupCandidates: DiskIndexFileItem[] = getBackupCandidateItems(sourceGroupId, targetGroupIds)
+    const totalSourceFiles = await countLiveFiles(sourceGroupId);
+    const backupCandidates: DiskIndexFileItem[] = (await getBackupCandidateItems(sourceGroupId, targetGroupIds))
       .map(item => ({ ...item, sourceGroupId, sourceMessageId: item.id }));
     let effectiveResumeFrom = resumeFrom;
 
@@ -161,7 +161,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
 
     // Nothing to copy still leaves metadata drift to reconcile, and that stage
     // lives further down — only the truly-nothing-to-do case may short-circuit.
-    if (backupCandidates.length === 0 && getBackupMetadataDriftItems(sourceGroupId, targetGroupIds).length === 0) {
+    if (backupCandidates.length === 0 && (await getBackupMetadataDriftItems(sourceGroupId, targetGroupIds)).length === 0) {
       state.total = totalSourceFiles;
       state.copied = 0;
       state.skipped = totalSourceFiles;
@@ -279,7 +279,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     // Files whose bytes are already in the target but whose description, tags
     // or title drifted since. These are a metadata problem, not a missing-file
     // problem, so they are fixed in place — never by re-uploading.
-    const driftItems = getBackupMetadataDriftItems(sourceGroupId, targetGroupIds);
+    const driftItems = await getBackupMetadataDriftItems(sourceGroupId, targetGroupIds);
     for (let i = 0; i < driftItems.length; i++) {
       if (isPaused()) {
         pauseRun(state.lastProcessedIndex);

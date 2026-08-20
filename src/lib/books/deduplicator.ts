@@ -22,8 +22,8 @@ interface DedupBook {
   updatedAt: number;
 }
 
-export function rebuildEditionGroups(groupId: string): RebuildEditionsResult {
-  const books = listBooksByGroupForDedup(groupId);
+export async function rebuildEditionGroups(groupId: string): Promise<RebuildEditionsResult> {
+  const books = (await listBooksByGroupForDedup(groupId));
   const eligible = books.filter(book => book.titleNormalized.length >= MIN_TITLE_LENGTH);
   eligible.sort((a, b) => a.titleNormalized.localeCompare(b.titleNormalized));
 

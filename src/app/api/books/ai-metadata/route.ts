@@ -67,7 +67,7 @@ export async function POST(req: Request) {
 
     const groupId = getActiveGroupId();
     const itemId = Number(id);
-    const item = getItemById(groupId, itemId);
+    const item = await getItemById(groupId, itemId);
     if (!item || item.type !== 'file') {
       return NextResponse.json({ error: 'File not found' }, { status: 404 });
     }

@@ -2,6 +2,23 @@ import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
 import { float32ArrayToBuffer } from './embeddingProvider';
+import { isPermanentFailure, stripPermanentPrefix } from './permanentError';
+import { deleteStaleEmbeddings } from './embeddingStore';
+import { getJobCounts, listFailedJobs } from './jobStore';
+import {
+  countBooks as countBooksInStore,
+  countBooksWithOtherEmbeddingModel,
+  getBook,
+  getBooksByIds,
+  getCoverageCounts,
+  getFtsRowids,
+  listBookIds,
+  listBooksForDedup,
+  markBookEmbedded as markEmbedded,
+  resetStaleEmbeddingMarks,
+  updateExtractedText,
+  upsertBookExtras,
+} from './bookStore';
 import { getDataDir } from '@/lib/paths';
 
 const DATA_DIR = getDataDir();
@@ -274,6 +291,7 @@ export function getBookSearchDb(): Database.Database {
   return db;
 }
 
+
 export function getBookSearchDbPath(): string {
   return DB_FILE;
 }
@@ -319,13 +337,13 @@ export function normalizeSearchText(value: string): string {
 
 export function rowToBookSearchDocument(row: any): StoredBookSearchDocument {
   return {
-    id: Number(row.id),
+    id: Number(row['id']),
     groupId: String(row.group_id),
     filename: String(row.filename || ''),
-    title: String(row.title || ''),
-    titleNormalized: String(row.title_normalized || ''),
+    title: String(row['title'] ?? ''),
+    titleNormalized: String(row['title_normalized'] ?? ''),
     author: String(row.author || ''),
-    authorNormalized: String(row.author_normalized || ''),
+    authorNormalized: String(row['author_normalized'] ?? ''),
     year: String(row.year || ''),
     language: String(row.language || ''),
     path: String(row.path || '/'),
@@ -338,97 +356,82 @@ export function rowToBookSearchDocument(row: any): StoredBookSearchDocument {
     isChunked: Boolean(row.is_chunked),
     chunkIds: parseJsonNumberArray(row.chunk_ids_json),
     extractedText: String(row.extracted_text || ''),
-    metadataScore: Number(row.metadata_score) || 0,
+    metadataScore: Number(row['metadata_score']) || 0,
     contentScore: Number(row.content_score) || 0,
     searchTextHash: String(row.search_text_hash || ''),
     embeddingHash: String(row.embedding_hash || ''),
     embeddingModel: String(row.embedding_model || ''),
     embeddingDimensions: row.embedding_dimensions == null ? null : Number(row.embedding_dimensions),
     indexedAt: Number(row.indexed_at) || 0,
-    updatedAt: Number(row.updated_at) || 0,
+    updatedAt: Number(row['updated_at']) || 0,
     deletedAt: row.deleted_at == null ? null : Number(row.deleted_at),
   };
 }
 
-export function upsertBookSearchDocuments(documents: BookSearchDocument[]): void {
+/**
+ * Writes book rows and refreshes their full-text entries.
+ *
+ * The rows live in Postgres now; the FTS5 index stays in SQLite, where it keeps
+ * its own copy of the searchable text. So this writes to both — the row is the
+ * record, the index is a derived thing rebuilt from it.
+ */
+export async function upsertBookSearchDocuments(documents: BookSearchDocument[]): Promise<void> {
   if (documents.length === 0) return;
-  const database = getBookSearchDb();
   const now = Date.now();
-  const upsert = database.prepare(`
-    INSERT INTO books (
-      id, group_id, filename, title, title_normalized, author, author_normalized, year,
-      language, path, size, mime_type, category, description, tags_json, cover_url,
-      is_chunked, chunk_ids_json, metadata_score, content_score, search_text_hash,
-      indexed_at, updated_at, deleted_at
-    ) VALUES (
-      @id, @groupId, @filename, @title, @titleNormalized, @author, @authorNormalized, @year,
-      @language, @path, @size, @mimeType, @category, @description, @tagsJson, @coverUrl,
-      @isChunked, @chunkIdsJson, @metadataScore, @contentScore, @searchTextHash,
-      @indexedAt, @updatedAt, @deletedAt
-    )
-    ON CONFLICT(id) DO UPDATE SET
-      group_id = excluded.group_id,
-      filename = excluded.filename,
-      title = excluded.title,
-      title_normalized = excluded.title_normalized,
-      author = excluded.author,
-      author_normalized = excluded.author_normalized,
-      year = excluded.year,
-      language = excluded.language,
-      path = excluded.path,
-      size = excluded.size,
-      mime_type = excluded.mime_type,
-      category = excluded.category,
-      description = excluded.description,
-      tags_json = excluded.tags_json,
-      cover_url = excluded.cover_url,
-      is_chunked = excluded.is_chunked,
-      chunk_ids_json = excluded.chunk_ids_json,
-      metadata_score = excluded.metadata_score,
-      content_score = excluded.content_score,
-      search_text_hash = excluded.search_text_hash,
-      updated_at = excluded.updated_at,
-      deleted_at = excluded.deleted_at
-  `);
+
+  // Only what the search itself works out. Name, path, author and the rest are
+  // the library index's to keep, and copying them here is what used to need a
+  // mirror to stay honest.
+  await upsertBookExtras(documents.map(doc => ({
+    group_id: doc.groupId,
+    id: doc.id,
+    title: doc.title,
+    title_normalized: normalizeSearchText(doc.title),
+    author_normalized: normalizeSearchText(doc.author),
+    language: doc.language,
+    metadata_score: doc.metadataScore,
+    content_score: doc.contentScore,
+    search_text_hash: makeSearchTextHash(doc),
+    indexed_at: now,
+    updated_at: now,
+  })));
+
+  await refreshFtsEntries(documents);
+}
+
+/**
+ * The SQLite side of a book write: the full-text index and nothing else.
+ *
+ * FTS5 addresses rows by a single integer, which a group and an id together
+ * cannot be — so each book carries a surrogate `fts_rowid`, and that is what
+ * the index is keyed by.
+ */
+async function refreshFtsEntries(documents: BookSearchDocument[]): Promise<void> {
+  if (documents.length === 0) return;
+  const byGroup = new Map<string, BookSearchDocument[]>();
+  for (const doc of documents) {
+    const bucket = byGroup.get(doc.groupId) ?? [];
+    bucket.push(doc);
+    byGroup.set(doc.groupId, bucket);
+  }
+
+  const database = getBookSearchDb();
   const deleteFts = database.prepare('DELETE FROM book_search_fts WHERE rowid = ?');
   const insertFts = database.prepare(`
     INSERT INTO book_search_fts(rowid, title, author, filename, description, tags, path, extracted_text)
-    VALUES (@id, @title, @author, @filename, @description, @tags, @path, @extractedText)
+    VALUES (@rowid, @title, @author, @filename, @description, @tags, @path, @extractedText)
   `);
 
-  database.transaction((items: BookSearchDocument[]) => {
-    for (const doc of items) {
-      const row = {
-        id: doc.id,
-        groupId: doc.groupId,
-        filename: doc.filename,
-        title: doc.title,
-        titleNormalized: normalizeSearchText(doc.title),
-        author: doc.author,
-        authorNormalized: normalizeSearchText(doc.author),
-        year: doc.year,
-        language: doc.language,
-        path: doc.path,
-        size: doc.size,
-        mimeType: doc.mimeType,
-        category: doc.category,
-        description: doc.description,
-        tagsJson: JSON.stringify(doc.tags),
-        coverUrl: doc.coverUrl,
-        isChunked: doc.isChunked ? 1 : 0,
-        chunkIdsJson: JSON.stringify(doc.chunkIds),
-        metadataScore: doc.metadataScore,
-        contentScore: doc.contentScore,
-        searchTextHash: makeSearchTextHash(doc),
-        indexedAt: now,
-        updatedAt: now,
-        deletedAt: doc.deletedAt,
-      };
-      upsert.run(row);
-      deleteFts.run(doc.id);
-      if (doc.deletedAt === null) {
+  for (const [groupId, docs] of byGroup) {
+    const rowids = await getFtsRowids(groupId, docs.map(doc => doc.id));
+    database.transaction((items: BookSearchDocument[]) => {
+      for (const doc of items) {
+        const rowid = rowids.get(doc.id);
+        if (rowid === undefined) continue;
+        deleteFts.run(rowid);
+        if (doc.deletedAt !== null) continue;
         insertFts.run({
-          id: doc.id,
+          rowid,
           title: doc.title,
           author: doc.author,
           filename: doc.filename,
@@ -438,124 +441,95 @@ export function upsertBookSearchDocuments(documents: BookSearchDocument[]): void
           extractedText: doc.extractedText,
         });
       }
-    }
-  })(documents);
+    })(docs);
+  }
 }
 
-export function markMissingBooksDeleted(groupId: string, liveBookIds: number[]): number {
+async function removeFtsEntries(groupId: string, ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  const rowids = await getFtsRowids(groupId, ids);
   const database = getBookSearchDb();
-  const rows = database.prepare('SELECT id FROM books WHERE group_id = ? AND deleted_at IS NULL').all(groupId) as Array<{ id: number }>;
-  const liveIds = new Set(liveBookIds);
-  const missingIds = rows.map(row => row.id).filter(id => !liveIds.has(id));
-  if (missingIds.length === 0) return 0;
-  const now = Date.now();
-  const update = database.prepare('UPDATE books SET deleted_at = ?, updated_at = ? WHERE id = ?');
   const deleteFts = database.prepare('DELETE FROM book_search_fts WHERE rowid = ?');
-  database.transaction((ids: number[]) => {
-    for (const id of ids) {
-      update.run(now, now, id);
-      deleteFts.run(id);
-    }
-  })(missingIds);
-  return missingIds.length;
+  database.transaction((values: number[]) => {
+    for (const rowid of values) deleteFts.run(rowid);
+  })([...rowids.values()]);
 }
 
-export function markBookSearchItemsDeleted(groupId: string, ids: number[]): number {
+/** Books the search still indexes that the library no longer lists. */
+async function listBookIdsMissingFrom(groupId: string, liveBookIds: number[]): Promise<number[]> {
+  return listBookIds(
+    `SELECT id FROM books WHERE group_id = $1 AND NOT (id = ANY($2::bigint[]))`,
+    [groupId, liveBookIds]);
+}
+
+/**
+ * Deletion is a fact about the file, and the file's row already carries it —
+ * the view reads `deleted_at` straight from the library index. What is left
+ * here is the full-text index, which has to be told.
+ */
+export async function markMissingBooksDeleted(groupId: string, liveBookIds: number[]): Promise<number> {
+  const stale = await listBookIdsMissingFrom(groupId, liveBookIds);
+  await removeFtsEntries(groupId, stale);
+  return stale.length;
+}
+
+export async function markBookSearchItemsDeleted(groupId: string, ids: number[]): Promise<number> {
   if (ids.length === 0) return 0;
-  const database = getBookSearchDb();
-  const now = Date.now();
-  const update = database.prepare('UPDATE books SET deleted_at = ?, updated_at = ? WHERE group_id = ? AND id = ? AND deleted_at IS NULL');
-  const deleteFts = database.prepare('DELETE FROM book_search_fts WHERE rowid = ?');
-  let changed = 0;
-  database.transaction((bookIds: number[]) => {
-    for (const id of bookIds) {
-      const result = update.run(now, now, groupId, id);
-      deleteFts.run(id);
-      changed += result.changes;
-    }
-  })(ids);
-  return changed;
+  await removeFtsEntries(groupId, ids);
+  return ids.length;
 }
 
-export function updateBookExtractedText(bookId: number, firstPages: string, toc = '', metadataRaw = '', extractorVersion = 'sample-v1'): void {
+export async function updateBookExtractedText(
+  groupId: string,
+  bookId: number,
+  firstPages: string,
+  toc = '',
+  metadataRaw = '',
+  extractorVersion = 'sample-v1',
+): Promise<void> {
+  const book = await getBook(groupId, bookId);
+  if (!book) return;
+
+  await updateExtractedText({
+    groupId,
+    bookId,
+    toc,
+    firstPages,
+    metadataRaw,
+    extractorVersion,
+    contentScore: firstPages.trim() ? 1 : 0,
+  });
+
+  // The full-text entry carries a copy of the extracted text, so it is
+  // rewritten alongside the row it describes.
+  if (book.fts_rowid === undefined) return;
   const database = getBookSearchDb();
-  const now = Date.now();
-  database.transaction(() => {
+  database.prepare('DELETE FROM book_search_fts WHERE rowid = ?').run(book.fts_rowid);
+  if (book.deleted_at == null) {
     database.prepare(`
-      INSERT INTO book_extracted_text (book_id, toc, first_pages, metadata_raw, extracted_at, extractor_version)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(book_id) DO UPDATE SET
-        toc = excluded.toc,
-        first_pages = excluded.first_pages,
-        metadata_raw = excluded.metadata_raw,
-        extracted_at = excluded.extracted_at,
-        extractor_version = excluded.extractor_version
-    `).run(bookId, toc, firstPages, metadataRaw, now, extractorVersion);
-    database.prepare(`
-      UPDATE books
-      SET content_score = ?, updated_at = ?
-      WHERE id = ?
-    `).run(firstPages ? 0.2 : 0, now, bookId);
-
-    const row = database.prepare(`
-      SELECT id, title, author, filename, description, tags_json, path, deleted_at
-      FROM books
-      WHERE id = ?
-    `).get(bookId) as {
-      id: number;
-      title: string | null;
-      author: string | null;
-      filename: string | null;
-      description: string | null;
-      tags_json: string | null;
-      path: string | null;
-      deleted_at: number | null;
-    } | undefined;
-    if (!row) return;
-    database.prepare('DELETE FROM book_search_fts WHERE rowid = ?').run(bookId);
-    if (row.deleted_at == null) {
-      database.prepare(`
-        INSERT INTO book_search_fts(rowid, title, author, filename, description, tags, path, extracted_text)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        row.id,
-        row.title || '',
-        row.author || '',
-        row.filename || '',
-        row.description || '',
-        parseJsonStringArray(row.tags_json).join(' '),
-        row.path || '',
-        firstPages,
-      );
-    }
-  })();
+      INSERT INTO book_search_fts(rowid, title, author, filename, description, tags, path, extracted_text)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      book.fts_rowid,
+      book.title || '',
+      book.author || '',
+      book.filename || '',
+      book.description || '',
+      parseJsonStringArray(book.tags_json).join(' '),
+      book.path || '',
+      firstPages,
+    );
+  }
 }
 
-export function upsertBookEmbedding(bookId: number, model: string, dimensions: number, vector: Float32Array, contentHash: string): void {
-  const database = getBookSearchDb();
-  const now = Date.now();
-  database.prepare(`
-    INSERT INTO book_embeddings (book_id, model, dimensions, vector, content_hash, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(book_id, model) DO UPDATE SET
-      dimensions = excluded.dimensions,
-      vector = excluded.vector,
-      content_hash = excluded.content_hash,
-      updated_at = excluded.updated_at
-  `).run(bookId, model, dimensions, float32ArrayToBuffer(vector), contentHash, now, now);
-  database.prepare(`
-    UPDATE books
-    SET embedding_hash = ?, embedding_model = ?, embedding_dimensions = ?, updated_at = ?
-    WHERE id = ?
-  `).run(contentHash, model, dimensions, now, bookId);
+export async function markBookEmbedded(
+  groupId: string, bookId: number, model: string, dimensions: number, contentHash: string,
+): Promise<void> {
+  await markEmbedded(groupId, bookId, model, dimensions, contentHash);
 }
 
-export function countIndexedBooks(groupId?: string): number {
-  const database = getBookSearchDb();
-  const row = groupId
-    ? database.prepare('SELECT COUNT(*) AS count FROM books WHERE group_id = ? AND deleted_at IS NULL').get(groupId)
-    : database.prepare('SELECT COUNT(*) AS count FROM books WHERE deleted_at IS NULL').get();
-  return Number((row as { count: number }).count) || 0;
+export async function countIndexedBooks(groupId?: string): Promise<number> {
+  return countBooksInStore(groupId);
 }
 
 export interface BookSearchStats {
@@ -569,6 +543,7 @@ export interface BookSearchStats {
   staleEmbeddingRows: number;
   pendingJobs: number;
   runningJobs: number;
+  /** Distinct books with at least one failed job, not the number of failed rows. */
   failedJobs: number;
   pendingByType: Record<string, number>;
   averageSearchLatencyMs: number | null;
@@ -606,62 +581,35 @@ export interface BookSearchDbExportResult {
   createdAt: number;
 }
 
-export function getBookSearchStats(groupId?: string, activeEmbeddingModel = '', activeEmbeddingDimensions: number | null = null): BookSearchStats {
+export async function getBookSearchStats(groupId?: string, activeEmbeddingModel = '', activeEmbeddingDimensions: number | null = null): Promise<BookSearchStats> {
   const database = getBookSearchDb();
   const groupClause = groupId ? 'AND group_id = @groupId' : '';
   const params = groupId ? { groupId } : {};
-  const bookRow = database.prepare(`
-    SELECT
-      COUNT(*) AS totalBooks,
-      SUM(CASE WHEN description IS NOT NULL AND description != '' THEN 1 ELSE 0 END) AS booksWithDescription,
-      SUM(CASE WHEN embedding_model IS NOT NULL AND embedding_model != '' THEN 1 ELSE 0 END) AS booksWithEmbeddings,
-      SUM(CASE WHEN EXISTS (
-        SELECT 1 FROM book_extracted_text et
-        WHERE et.book_id = books.id
-          AND et.first_pages IS NOT NULL
-          AND et.first_pages != ''
-      ) THEN 1 ELSE 0 END) AS booksWithExtractedText
-    FROM books
-    WHERE deleted_at IS NULL
-      ${groupClause}
-  `).get(params) as { totalBooks: number; booksWithDescription: number | null; booksWithEmbeddings: number | null; booksWithExtractedText: number | null };
+  const coverage = await getCoverageCounts(groupId);
   const staleEmbeddingRows = activeEmbeddingModel
-    ? countStaleBookEmbeddings({
+    ? await countStaleBookEmbeddings({
         ...(groupId ? { groupId } : {}),
         activeModel: activeEmbeddingModel,
         activeDimensions: activeEmbeddingDimensions,
       })
     : 0;
-  const jobRow = database.prepare(`
-    SELECT
-      SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pendingJobs,
-      SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS runningJobs,
-      SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failedJobs
-    FROM book_index_jobs
-  `).get() as { pendingJobs: number | null; runningJobs: number | null; failedJobs: number | null };
-  const pendingByTypeRows = database.prepare(`
-    SELECT type, COUNT(*) as cnt
-    FROM book_index_jobs
-    WHERE status IN ('pending', 'running')
-    GROUP BY type
-  `).all() as Array<{ type: string; cnt: number }>;
-  const pendingByType: Record<string, number> = {};
-  for (const row of pendingByTypeRows) pendingByType[row.type] = row.cnt;
+  // The queue lives in Postgres; these are its counters.
+  const jobCounts = await getJobCounts();
   const latency = getBookSearchLatencyStats(groupId);
   const dbSizeBytes = fs.existsSync(DB_FILE) ? fs.statSync(DB_FILE).size : 0;
   return {
     dbPath: DB_FILE,
     dbSizeBytes,
-    totalBooks: Number(bookRow.totalBooks) || 0,
-    booksWithDescription: Number(bookRow.booksWithDescription) || 0,
-    booksWithEmbeddings: Number(bookRow.booksWithEmbeddings) || 0,
-    booksWithExtractedText: Number(bookRow.booksWithExtractedText) || 0,
+    totalBooks: coverage.totalBooks,
+    booksWithDescription: coverage.booksWithDescription,
+    booksWithEmbeddings: coverage.booksWithEmbeddings,
+    booksWithExtractedText: coverage.booksWithExtractedText,
     activeEmbeddingModel,
     staleEmbeddingRows,
-    pendingJobs: Number(jobRow.pendingJobs) || 0,
-    runningJobs: Number(jobRow.runningJobs) || 0,
-    failedJobs: Number(jobRow.failedJobs) || 0,
-    pendingByType,
+    pendingJobs: jobCounts.pendingJobs,
+    runningJobs: jobCounts.runningJobs,
+    failedJobs: jobCounts.failedJobs,
+    pendingByType: jobCounts.pendingByType,
     averageSearchLatencyMs: latency.averageSearchLatencyMs,
     p95SearchLatencyMs: latency.p95SearchLatencyMs,
     searchLatencySamples: latency.searchLatencySamples,
@@ -669,9 +617,84 @@ export function getBookSearchStats(groupId?: string, activeEmbeddingModel = '', 
   };
 }
 
+export interface FailedIndexJobBook {
+  bookId: number;
+  filename: string;
+  path: string;
+  size: number;
+  mimeType: string;
+  /** Job types that failed for this book, e.g. `extract-text`, `cover`. */
+  types: string[];
+  error: string;
+  /** True when the reader gave up on purpose: retrying cannot help. */
+  permanent: boolean;
+  attempts: number;
+  updatedAt: number;
+}
+
+export interface FailedIndexJobList {
+  items: FailedIndexJobBook[];
+  /** Books with a failed job, which can exceed `items.length` when capped. */
+  total: number;
+}
+
+/**
+ * The books the indexer could not read, one row per book, newest failure first.
+ * Backs the "ошибки" panel on the analytics page: the counter alone says how
+ * many files are broken but not which ones, and every one of them needs a
+ * human decision (re-upload, delete, or leave).
+ */
+export async function listFailedIndexJobs(groupId?: string, limit = 500): Promise<FailedIndexJobList> {
+  const failed = await listFailedJobs(limit);
+  if (failed.items.length === 0) return { items: [], total: failed.total };
+
+  // The queue knows book ids; what the panel shows about each book — its name,
+  // folder and size — is still in the search index next door.
+  const byGroup = new Map<string, number[]>();
+  for (const item of failed.items) {
+    const bucket = byGroup.get(item.groupId) ?? [];
+    bucket.push(item.bookId);
+    byGroup.set(item.groupId, bucket);
+  }
+  const loaded = await Promise.all([...byGroup].map(([group, ids]) => getBooksByIds(group, ids)));
+  const bookById = new Map(loaded.flat()
+    .filter(row => row.deleted_at == null)
+    .map(row => [`${row.group_id}:${Number(row.id)}`, row]));
+
+  const items = failed.items.flatMap(job => {
+    const book = bookById.get(`${job.groupId}:${job.bookId}`);
+    if (!book) return [];
+    if (groupId && book.group_id !== groupId) return [];
+    return [{
+      bookId: job.bookId,
+      filename: book.filename ?? '',
+      path: book.path ?? '',
+      size: Number(book.size) || 0,
+      mimeType: book.mime_type ?? '',
+      types: job.types,
+      error: stripPermanentPrefix(job.error),
+      permanent: isPermanentFailure(job.error),
+      attempts: job.attempts,
+      updatedAt: job.updatedAt,
+    }];
+  });
+
+  return { items, total: failed.total };
+}
+
 export function recordBookSearchRebuild(groupId: string, timestamp = Date.now()): void {
   setBookSearchMeta(`last_rebuild_at:${groupId}`, String(timestamp), timestamp);
   setBookSearchMeta('last_rebuild_at', String(timestamp), timestamp);
+}
+
+/** A flag that has to outlive a deploy, e.g. "captions are pointless here". */
+export function setBookSearchFlag(key: string, value: boolean): void {
+  setBookSearchMeta(key, value ? '1' : '0');
+}
+
+export function getBookSearchFlag(key: string): boolean {
+  const row = getBookSearchDb().prepare('SELECT value FROM book_search_meta WHERE key = ?').get(key) as { value: string } | undefined;
+  return row?.value === '1';
 }
 
 function setBookSearchMeta(key: string, value: string, updatedAt = Date.now()): void {
@@ -693,85 +716,42 @@ function getBookSearchMetaNumber(key: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-export function countStaleBookEmbeddings(input: {
+/**
+ * Books whose recorded embedding was made by a different model than the one
+ * configured now — that is, how many need re-embedding.
+ *
+ * Read from the book rows rather than from the vectors: the vectors live in
+ * Postgres now, and this bookkeeping is what the queue acts on anyway.
+ */
+export async function countStaleBookEmbeddings(input: {
   groupId?: string;
   activeModel: string;
   activeDimensions?: number | null;
-}): number {
+}): Promise<number> {
   if (!input.activeModel) return 0;
-  const database = getBookSearchDb();
-  const groupClause = input.groupId ? 'AND b.group_id = @groupId' : '';
-  const row = database.prepare(`
-    SELECT COUNT(*) AS count
-    FROM book_embeddings e
-    JOIN books b ON b.id = e.book_id
-    WHERE (
-      e.model != @activeModel
-      OR (@activeDimensions IS NOT NULL AND (e.dimensions IS NULL OR e.dimensions != @activeDimensions))
-    )
-      ${groupClause}
-  `).get({
-    groupId: input.groupId,
-    activeModel: input.activeModel,
-    activeDimensions: input.activeDimensions ?? null,
-  }) as { count: number };
-  return Number(row.count) || 0;
+  return countBooksWithOtherEmbeddingModel(input.activeModel, input.activeDimensions ?? null, input.groupId);
 }
 
-export function cleanupStaleBookEmbeddings(input: {
+/**
+ * Forgets embeddings made by a previous model: the vectors themselves in
+ * Postgres, and the bookkeeping on the book rows that keeps them out of the
+ * re-embedding queue.
+ */
+export async function cleanupStaleBookEmbeddings(input: {
   groupId?: string;
   activeModel: string;
   activeDimensions?: number | null;
-}): StaleEmbeddingCleanupResult {
+}): Promise<StaleEmbeddingCleanupResult> {
   if (!input.activeModel) throw new Error('Active embedding model is required');
-  const database = getBookSearchDb();
-  const now = Date.now();
-  const groupBooksClause = input.groupId ? 'AND group_id = @groupId' : '';
-  const groupEmbeddingsClause = input.groupId ? 'AND b.group_id = @groupId' : '';
-  const params = {
-    groupId: input.groupId,
+  const deletedEmbeddings = await deleteStaleEmbeddings(input.activeModel);
+  const resetBooks = await resetStaleEmbeddingMarks(input.activeModel, input.activeDimensions ?? null, input.groupId);
+
+  return {
     activeModel: input.activeModel,
     activeDimensions: input.activeDimensions ?? null,
-    now,
+    deletedEmbeddings,
+    resetBooks,
   };
-
-  return database.transaction(() => {
-    const deletedEmbeddings = database.prepare(`
-      DELETE FROM book_embeddings
-      WHERE rowid IN (
-        SELECT e.rowid
-        FROM book_embeddings e
-        JOIN books b ON b.id = e.book_id
-        WHERE (
-          e.model != @activeModel
-          OR (@activeDimensions IS NOT NULL AND (e.dimensions IS NULL OR e.dimensions != @activeDimensions))
-        )
-          ${groupEmbeddingsClause}
-      )
-    `).run(params).changes;
-
-    const resetBooks = database.prepare(`
-      UPDATE books
-      SET embedding_hash = NULL,
-          embedding_model = NULL,
-          embedding_dimensions = NULL,
-          updated_at = @now
-      WHERE embedding_model IS NOT NULL
-        AND embedding_model != ''
-        AND (
-          embedding_model != @activeModel
-          OR (@activeDimensions IS NOT NULL AND (embedding_dimensions IS NULL OR embedding_dimensions != @activeDimensions))
-        )
-        ${groupBooksClause}
-    `).run(params).changes;
-
-    return {
-      activeModel: input.activeModel,
-      activeDimensions: input.activeDimensions ?? null,
-      deletedEmbeddings,
-      resetBooks,
-    };
-  })();
 }
 
 export async function exportBookSearchDbSnapshot(): Promise<BookSearchDbExportResult> {
@@ -927,13 +907,13 @@ function parseJsonNumberArray(value: unknown): number[] {
 
 function rowToBookSearchEvalQuery(row: any): BookSearchEvalQuery {
   return {
-    id: Number(row.id),
+    id: Number(row['id']),
     groupId: String(row.group_id),
     query: String(row.query || ''),
     expectedBookIds: parseJsonNumberArray(row.expected_ids_json),
     manualRating: row.manual_rating == null ? null : Number(row.manual_rating),
     createdAt: Number(row.created_at) || 0,
-    updatedAt: Number(row.updated_at) || 0,
+    updatedAt: Number(row['updated_at']) || 0,
   };
 }
 
@@ -1026,15 +1006,16 @@ export function setBookUserState(input: {
   return getBookUserState(input.bookId)!;
 }
 
-export function listReadBookIds(groupId: string): number[] {
-  const database = getBookSearchDb();
-  const rows = database.prepare(`
-    SELECT us.book_id AS book_id
-    FROM book_user_state us
-    JOIN books b ON b.id = us.book_id
-    WHERE us.status = 'read' AND b.group_id = ?
-  `).all(groupId) as Array<{ book_id: number }>;
-  return rows.map(row => Number(row.book_id));
+export async function listReadBookIds(groupId: string): Promise<number[]> {
+  const rows = getBookSearchDb().prepare(`
+    SELECT book_id FROM book_user_state WHERE status = 'read'
+  `).all() as Array<{ book_id: number }>;
+  const ids = rows.map(row => Number(row.book_id));
+  if (ids.length === 0) return [];
+  // Reading state is per person and stays local; which group a book belongs to
+  // is a fact about the library, and that moved to Postgres.
+  const books = await getBooksByIds(groupId, ids);
+  return books.map(book => Number(book.id));
 }
 
 function rowToBookUserState(row: any): BookUserState {
@@ -1044,7 +1025,7 @@ function rowToBookUserState(row: any): BookUserState {
     rating: row.rating == null ? null : Number(row.rating),
     notes: String(row.notes || ''),
     readAt: row.read_at == null ? null : Number(row.read_at),
-    updatedAt: Number(row.updated_at) || 0,
+    updatedAt: Number(row['updated_at']) || 0,
   };
 }
 
@@ -1091,7 +1072,7 @@ export function listEditionGroups(groupId: string): Array<EditionGroupRow & { me
     SELECT edition_id, book_id
     FROM book_edition_members
     WHERE edition_id IN (${rows.map(() => '?').join(',')})
-  `).all(...rows.map(row => Number(row.id))) as Array<{ edition_id: number; book_id: number }>;
+  `).all(...rows.map(row => Number(row['id']))) as Array<{ edition_id: number; book_id: number }>;
   const byEdition = new Map<number, number[]>();
   for (const member of memberRows) {
     const list = byEdition.get(Number(member.edition_id)) ?? [];
@@ -1099,15 +1080,15 @@ export function listEditionGroups(groupId: string): Array<EditionGroupRow & { me
     byEdition.set(Number(member.edition_id), list);
   }
   return rows.map(row => ({
-    id: Number(row.id),
+    id: Number(row['id']),
     groupId: String(row.group_id),
     canonicalTitle: String(row.canonical_title || ''),
     canonicalAuthor: String(row.canonical_author || ''),
     memberCount: Number(row.member_count) || 0,
     primaryBookId: row.primary_book_id == null ? null : Number(row.primary_book_id),
     createdAt: Number(row.created_at) || 0,
-    updatedAt: Number(row.updated_at) || 0,
-    memberBookIds: byEdition.get(Number(row.id)) ?? [],
+    updatedAt: Number(row['updated_at']) || 0,
+    memberBookIds: byEdition.get(Number(row['id'])) ?? [],
   }));
 }
 
@@ -1139,21 +1120,14 @@ export interface ExtendedBookSearchStats extends BookSearchStats {
   ratedBookCount: number;
 }
 
-export function getExtendedBookSearchStats(
+export async function getExtendedBookSearchStats(
   groupId: string,
   activeEmbeddingModel = '',
   activeEmbeddingDimensions: number | null = null,
-): ExtendedBookSearchStats {
-  const base = getBookSearchStats(groupId, activeEmbeddingModel, activeEmbeddingDimensions);
+): Promise<ExtendedBookSearchStats> {
+  const base = await getBookSearchStats(groupId, activeEmbeddingModel, activeEmbeddingDimensions);
   const database = getBookSearchDb();
-  const extra = database.prepare(`
-    SELECT
-      SUM(CASE WHEN author IS NULL OR author = '' THEN 1 ELSE 0 END) AS booksWithoutAuthor,
-      SUM(CASE WHEN description IS NULL OR description = '' THEN 1 ELSE 0 END) AS booksWithoutDescription,
-      SUM(CASE WHEN tags_json IS NULL OR tags_json = '' OR tags_json = '[]' THEN 1 ELSE 0 END) AS booksWithoutTags
-    FROM books
-    WHERE deleted_at IS NULL AND group_id = ?
-  `).get(groupId) as { booksWithoutAuthor: number | null; booksWithoutDescription: number | null; booksWithoutTags: number | null };
+  const coverage = await getCoverageCounts(groupId);
   const editionRow = database.prepare(`
     SELECT
       COUNT(*) AS editionGroupCount,
@@ -1161,20 +1135,24 @@ export function getExtendedBookSearchStats(
     FROM book_edition_groups
     WHERE group_id = ?
   `).get(groupId) as { editionGroupCount: number | null; duplicateBookCount: number | null };
-  const userStateRow = database.prepare(`
-    SELECT
-      SUM(CASE WHEN us.status = 'read' THEN 1 ELSE 0 END) AS readBookCount,
-      SUM(CASE WHEN us.rating IS NOT NULL THEN 1 ELSE 0 END) AS ratedBookCount
-    FROM book_user_state us
-    JOIN books b ON b.id = us.book_id
-    WHERE b.group_id = ?
-  `).get(groupId) as { readBookCount: number | null; ratedBookCount: number | null };
+  // Reading state is local and small, so it is counted here and narrowed to
+  // the group afterwards rather than joined across two databases.
+  const userStates = database.prepare(`
+    SELECT book_id, status, rating FROM book_user_state
+  `).all() as Array<{ book_id: number; status: string; rating: number | null }>;
+  const groupBookIds = new Set((await getBooksByIds(groupId, userStates.map(row => Number(row.book_id))))
+    .map(book => Number(book.id)));
+  const inGroup = userStates.filter(row => groupBookIds.has(Number(row.book_id)));
+  const userStateRow = {
+    readBookCount: inGroup.filter(row => row.status === 'read').length,
+    ratedBookCount: inGroup.filter(row => row.rating != null).length,
+  };
 
   return {
     ...base,
-    booksWithoutAuthor: Number(extra.booksWithoutAuthor) || 0,
-    booksWithoutDescription: Number(extra.booksWithoutDescription) || 0,
-    booksWithoutTags: Number(extra.booksWithoutTags) || 0,
+    booksWithoutAuthor: coverage.booksWithoutAuthor,
+    booksWithoutDescription: coverage.booksWithoutDescription,
+    booksWithoutTags: coverage.booksWithoutTags,
     editionGroupCount: Number(editionRow.editionGroupCount) || 0,
     duplicateBookCount: Number(editionRow.duplicateBookCount) || 0,
     readBookCount: Number(userStateRow.readBookCount) || 0,
@@ -1182,20 +1160,15 @@ export function getExtendedBookSearchStats(
   };
 }
 
-export function listBooksByGroupForDedup(groupId: string): Array<{ id: number; title: string; titleNormalized: string; authorNormalized: string; metadataScore: number; updatedAt: number }> {
-  const database = getBookSearchDb();
-  const rows = database.prepare(`
-    SELECT id, title, title_normalized, author_normalized, metadata_score, updated_at
-    FROM books
-    WHERE group_id = ? AND deleted_at IS NULL
-  `).all(groupId) as any[];
+export async function listBooksByGroupForDedup(groupId: string): Promise<Array<{ id: number; title: string; titleNormalized: string; authorNormalized: string; metadataScore: number; updatedAt: number }>> {
+  const rows = await listBooksForDedup(groupId);
   return rows.map(row => ({
-    id: Number(row.id),
-    title: String(row.title || ''),
-    titleNormalized: String(row.title_normalized || ''),
-    authorNormalized: String(row.author_normalized || ''),
-    metadataScore: Number(row.metadata_score) || 0,
-    updatedAt: Number(row.updated_at) || 0,
+    id: Number(row['id']),
+    title: String(row['title'] ?? ''),
+    titleNormalized: String(row['title_normalized'] ?? ''),
+    authorNormalized: String(row['author_normalized'] ?? ''),
+    metadataScore: Number(row['metadata_score']) || 0,
+    updatedAt: Number(row['updated_at']) || 0,
   }));
 }
 
@@ -1203,25 +1176,53 @@ export function getCachedSearchMeta(key: string): { value: string; updatedAt: nu
   const database = getBookSearchDb();
   const row = database.prepare('SELECT value, updated_at FROM book_search_meta WHERE key = ?').get(key) as { value: string; updated_at: number } | undefined;
   if (!row) return null;
-  return { value: String(row.value), updatedAt: Number(row.updated_at) };
+  return { value: String(row.value), updatedAt: Number(row['updated_at']) };
 }
 
 export function setSearchMetaValue(key: string, value: string): void {
   setBookSearchMeta(key, value);
 }
 
-export function applyPartialBookMetadata(input: {
+/** The library index is where a file's own fields live; this is the one door. */
+async function writeItemMetadata(
+  groupId: string,
+  bookId: number,
+  fields: { author: string; year: string; description: string; category: string; tags: string[] },
+  fillEmptyOnly: boolean,
+): Promise<void> {
+  const { fillEmptyFileMetadata, updateFileMetadata } = await import('@/lib/diskIndex/db');
+  if (fillEmptyOnly) {
+    await fillEmptyFileMetadata(groupId, [bookId], {
+      author: fields.author,
+      year: fields.year,
+      description: fields.description,
+    });
+    return;
+  }
+  await updateFileMetadata(groupId, [bookId], {
+    author: fields.author,
+    year: fields.year,
+    description: fields.description,
+    category: fields.category,
+    tags: fields.tags,
+  });
+}
+
+/**
+ * Fills in what the indexer worked out about a book.
+ *
+ * Author, year, description and the rest are facts about the file, so they go
+ * to the library index — the one place that holds them now. Only the derived
+ * fields are written here. The mirror this used to need is gone with the
+ * duplication that made it necessary.
+ */
+export async function applyPartialBookMetadata(input: {
+  groupId: string;
   bookId: number;
   fields: Partial<Pick<BookSearchDocument, 'title' | 'author' | 'year' | 'language' | 'description' | 'category' | 'tags'>>;
   fillEmptyOnly?: boolean;
-}): { updated: boolean; book: StoredBookSearchDocument | null } {
-  const database = getBookSearchDb();
-  const row = database.prepare(`
-    SELECT b.*, COALESCE(et.first_pages, '') AS extracted_text
-    FROM books b
-    LEFT JOIN book_extracted_text et ON et.book_id = b.id
-    WHERE b.id = ?
-  `).get(input.bookId) as any;
+}): Promise<{ updated: boolean; book: StoredBookSearchDocument | null }> {
+  const row = await getBook(input.groupId, input.bookId);
   if (!row) return { updated: false, book: null };
   const current = rowToBookSearchDocument(row);
   const fillOnly = input.fillEmptyOnly !== false;
@@ -1249,14 +1250,19 @@ export function applyPartialBookMetadata(input: {
     return { updated: false, book: current };
   }
 
+  // The library index owns these; writing them anywhere else is how the two
+  // copies drifted apart in the first place.
+  await writeItemMetadata(input.groupId, input.bookId, {
+    author: next.author,
+    year: next.year,
+    description: next.description,
+    category: next.category,
+    tags: next.tags,
+  }, fillOnly);
+
   next.metadataScore = computeMetadataScore(next);
-  upsertBookSearchDocuments([next]);
-  const refreshed = database.prepare(`
-    SELECT b.*, COALESCE(et.first_pages, '') AS extracted_text
-    FROM books b
-    LEFT JOIN book_extracted_text et ON et.book_id = b.id
-    WHERE b.id = ?
-  `).get(input.bookId) as any;
+  await upsertBookSearchDocuments([next]);
+  const refreshed = await getBook(input.groupId, input.bookId);
   return { updated: true, book: refreshed ? rowToBookSearchDocument(refreshed) : null };
 }
 
@@ -1395,7 +1401,7 @@ function rowToRecommendationRating(row: any): RecommendationRating {
     score: row.score == null ? null : Number(row.score),
     notes: String(row.notes || ''),
     createdAt: Number(row.created_at) || 0,
-    updatedAt: Number(row.updated_at) || 0,
+    updatedAt: Number(row['updated_at']) || 0,
   };
 }
 

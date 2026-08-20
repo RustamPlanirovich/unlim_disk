@@ -23,6 +23,12 @@ export interface SavedBookRecommendation {
   createdAt: number;
   updatedAt: number;
   sourceBookCount: number;
+  /** Username of the author; absent on collections made before ownership existed. */
+  createdBy?: string;
+  /** `private` collections are visible to their author and to admins only. Absent means shared. */
+  visibility?: 'shared' | 'private';
+  /** How many books were asked for; kept so a refresh reproduces the same size. */
+  requestedBookCount?: number;
 }
 
 export interface SavedRecommendedBook {
@@ -99,6 +105,10 @@ function normalizeRecommendation(groupId: string, value: Partial<SavedBookRecomm
     sourceBookCount: Number(value.sourceBookCount) || 0,
   };
   if (typeof value.title === 'string') normalized.title = value.title;
+  if (typeof value.createdBy === 'string' && value.createdBy) normalized.createdBy = value.createdBy;
+  if (value.visibility === 'private' || value.visibility === 'shared') normalized.visibility = value.visibility;
+  const requestedBookCount = Math.floor(Number(value.requestedBookCount));
+  if (Number.isFinite(requestedBookCount) && requestedBookCount > 0) normalized.requestedBookCount = requestedBookCount;
   if (typeof value.pitch === 'string') normalized.pitch = value.pitch;
   if (typeof value.answer === 'string') normalized.answer = value.answer;
   if (typeof value.mustHaveRationale === 'string') normalized.mustHaveRationale = value.mustHaveRationale;
@@ -241,4 +251,16 @@ export function saveBookRecommendation(groupId: string, recommendation: SavedBoo
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
   fs.renameSync(tmp, file);
   return normalized;
+}
+
+/** Removes one stored collection; used when a generation produced nothing usable. */
+export function deleteBookRecommendation(groupId: string, id: string): void {
+  const items = loadBookRecommendations(groupId);
+  const next = items.filter(item => item.id !== id);
+  if (next.length === items.length) return;
+
+  const file = storageFile(groupId);
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
+  fs.renameSync(tmp, file);
 }

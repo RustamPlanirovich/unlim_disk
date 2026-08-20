@@ -208,7 +208,7 @@ export async function POST(req: Request) {
       }
 
       try {
-        assertGroupCanAcceptUpload(groupId, normalizedOriginalSize);
+        await assertGroupCanAcceptUpload(groupId, normalizedOriginalSize);
       } catch (error) {
         if (isGroupStorageLimitError(error)) return groupStorageLimitResponse(error);
         throw error;
@@ -431,7 +431,7 @@ export async function POST(req: Request) {
     }
 
     try {
-      assertGroupCanAcceptUpload(groupId, file.size);
+      await assertGroupCanAcceptUpload(groupId, file.size);
     } catch (error) {
       if (isGroupStorageLimitError(error)) return groupStorageLimitResponse(error);
       throw error;

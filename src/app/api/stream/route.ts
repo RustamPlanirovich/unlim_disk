@@ -85,7 +85,7 @@ function fileMatchesTargetIds(item: Extract<DiskIndexItem, { type: 'file' }>, ta
 async function shareTokenAllowsTargets(shareToken: ShareToken, targetIds: number[]): Promise<boolean> {
   if (shareToken.targetType === 'file') {
     if (typeof shareToken.fileId !== 'number') return false;
-    const item = getItemById(shareToken.groupId, shareToken.fileId);
+    const item = await getItemById(shareToken.groupId, shareToken.fileId);
     return Boolean(item && item.type === 'file' && fileMatchesTargetIds(item, targetIds));
   }
 
@@ -237,7 +237,7 @@ export async function GET(req: NextRequest) {
       if (!await authorizeStreamAccess(req, groupId, [fileId])) {
         return new Response('Not authenticated', { status: 401 });
       }
-      item = getItemById(groupId, fileId);
+      item = await getItemById(groupId, fileId);
       if (!item || item.type !== 'file') return new Response('Not found', { status: 404 });
       if (item.isChunked) {
         const recoveredChunkIds = findLatestCompletedSessionChunkIds(
@@ -258,7 +258,7 @@ export async function GET(req: NextRequest) {
       const targetId = targetIds[0];
       if (targetId === undefined) return new Response('Invalid params', { status: 400 });
       const { getFileByAnyId } = await import("@/lib/diskIndex/db");
-      item = getFileByAnyId(groupId, targetId);
+      item = await getFileByAnyId(groupId, targetId);
       if (!item || item.type !== 'file') return new Response('Not found', { status: 404 });
     }
 

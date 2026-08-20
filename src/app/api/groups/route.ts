@@ -6,12 +6,11 @@ import { getGroupUsage } from '@/lib/groups/limits';
 
 export async function GET() {
   const config = loadGroups();
-  return NextResponse.json({
-    groups: config.groups.map(group => ({
-      ...group,
-      ...getGroupUsage(group.id),
-    })),
-  });
+  const groups = await Promise.all(config.groups.map(async group => ({
+    ...group,
+    ...(await getGroupUsage(group.id)),
+  })));
+  return NextResponse.json({ groups });
 }
 
 export async function POST(req: Request) {

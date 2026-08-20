@@ -1,29 +1,41 @@
 import { NextResponse } from 'next/server';
 import { getActiveGroupId } from '@/lib/groups/storage';
-import { cancelPendingJobsByType, enqueueAiMetadataJobs, enqueueMissingCoverJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, requeueStuckBookIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
+import { cancelPendingJobsByType, enqueueAiMetadataJobs, enqueueCaptionSyncJobs, enqueueCategorizeJobs, enqueueMissingCoverJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, requeueStuckBookIndexJobs, retryFailedIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
 import { getBookIndexWorker } from '@/lib/books/indexWorker';
 import { getEmbeddingProviderConfig } from '@/lib/books/embeddingProvider';
-import { cleanupStaleBookEmbeddings, exportBookSearchDbSnapshot, getBookSearchEvalSetSummary, getDefaultSearchWeights, getExtendedBookSearchStats, getSearchWeights, listEditionGroups, setSearchWeights, upsertBookSearchEvalQuery } from '@/lib/books/searchDb';
+import type { ExtendedBookSearchStats } from '@/lib/books/searchDb';
+import { cleanupStaleBookEmbeddings, exportBookSearchDbSnapshot, getBookSearchEvalSetSummary, getDefaultSearchWeights, getExtendedBookSearchStats, getSearchWeights, listEditionGroups, listFailedIndexJobs, setSearchWeights, upsertBookSearchEvalQuery } from '@/lib/books/searchDb';
 import { rebuildEditionGroups } from '@/lib/books/deduplicator';
 import { runBookSearchEvaluation } from '@/lib/books/searchService';
+import { buildCategoryTaxonomy, getCategoryTaxonomy } from '@/lib/books/categoryTaxonomy';
 import { createLogger } from '@/lib/logger';
 
 export const dynamic = 'force-dynamic';
 
 const logger = createLogger('books-search-index');
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const groupId = getActiveGroupId();
+    const { searchParams } = new URL(req.url);
+
+    // The failure list is asked for by name rather than folded into the stats:
+    // the analytics page polls this endpoint every three seconds, and hundreds
+    // of unreadable files do not belong in every poll.
+    if (searchParams.get('failed') === '1') {
+      return NextResponse.json({ failed: await listFailedIndexJobs(groupId, parseLimit(searchParams.get('limit'), 500)) });
+    }
+
     const embeddingConfig = getEmbeddingProviderConfig();
     return NextResponse.json({
-      stats: getSearchStats(groupId),
+      stats: await getSearchStats(groupId),
       embeddings: embeddingConfig,
       worker: getBookIndexWorker().getStatus(),
       evalSet: getBookSearchEvalSetSummary(groupId),
       weights: getSearchWeights(groupId),
       defaultWeights: getDefaultSearchWeights(),
       editionGroups: listEditionGroups(groupId).slice(0, 50),
+      taxonomy: getCategoryTaxonomy(groupId),
     });
   } catch (error) {
     logger.error('Search index stats error', { message: error instanceof Error ? error.message : String(error) });
@@ -41,16 +53,16 @@ export async function POST(req: Request) {
     // A crashed worker leaves jobs in 'running', and enqueueing skips book ids that
     // already have one. Sweep first so an enqueue can never be a silent no-op.
     if (action?.startsWith('enqueue-') === true || action === 'rebuild') {
-      const requeued = requeueStuckBookIndexJobs();
+      const requeued = await requeueStuckBookIndexJobs();
       if (requeued > 0) logger.info('Requeued stale running jobs', { requeued, action });
     }
 
     if (action === 'rebuild') {
-      const result = syncBookSearchIndex(groupId);
+      const result = await syncBookSearchIndex(groupId);
       const queueEmbeddings = searchParams.get('embeddings') === '1';
       const queueExtractText = searchParams.get('extractText') === '1';
-      const queuedEmbeddingJobs = queueEmbeddings ? enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('queueLimit'), 1000)) : 0;
-      const queuedExtractTextJobs = queueExtractText ? enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('extractLimit'), 200)) : 0;
+      const queuedEmbeddingJobs = queueEmbeddings ? await enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('queueLimit'), 1000)) : 0;
+      const queuedExtractTextJobs = queueExtractText ? await enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('extractLimit'), 200)) : 0;
       return indexActionResponse(groupId, startedAt, {
         ...result,
         queuedEmbeddingJobs,
@@ -59,57 +71,96 @@ export async function POST(req: Request) {
     }
 
     if (action === 'enqueue-embeddings') {
-      const queuedEmbeddingJobs = enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('limit'), 1000));
+      const queuedEmbeddingJobs = await enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('limit'), 1000));
       return indexActionResponse(groupId, startedAt, { queuedEmbeddingJobs });
     }
 
     if (action === 'cancel-embeddings') {
-      const cancelledJobs = cancelPendingJobsByType('embedding');
+      const cancelledJobs = await cancelPendingJobsByType('embedding');
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-extract-text') {
-      const queuedExtractTextJobs = enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('limit'), 200));
+      const queuedExtractTextJobs = await enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('limit'), 200));
       return indexActionResponse(groupId, startedAt, { queuedExtractTextJobs });
     }
 
     if (action === 'cancel-extract-text') {
-      const cancelledJobs = cancelPendingJobsByType('extract-text');
+      const cancelledJobs = await cancelPendingJobsByType('extract-text');
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-cover') {
-      const queuedCoverJobs = enqueueMissingCoverJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      const queuedCoverJobs = await enqueueMissingCoverJobs(groupId, parseLimit(searchParams.get('limit'), 500));
       return indexActionResponse(groupId, startedAt, { queuedCoverJobs });
     }
 
     if (action === 'cancel-cover') {
-      const cancelledJobs = cancelPendingJobsByType('cover');
+      const cancelledJobs = await cancelPendingJobsByType('cover');
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-metadata') {
-      const queuedMetadataJobs = enqueueMissingMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      const queuedMetadataJobs = await enqueueMissingMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
       return indexActionResponse(groupId, startedAt, { queuedMetadataJobs });
     }
 
     if (action === 'cancel-metadata') {
-      const cancelledJobs = cancelPendingJobsByType('extract-metadata');
+      const cancelledJobs = await cancelPendingJobsByType('extract-metadata');
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-ai-metadata') {
-      const queuedAiMetadataJobs = enqueueAiMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      const queuedAiMetadataJobs = await enqueueAiMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
       return indexActionResponse(groupId, startedAt, { queuedAiMetadataJobs });
     }
 
-    if (action === 'cancel-ai-metadata') {
-      const cancelledJobs = cancelPendingJobsByType('ai-metadata');
+    if (action === 'enqueue-captions') {
+      const queuedCaptionJobs = await enqueueCaptionSyncJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      return indexActionResponse(groupId, startedAt, { queuedCaptionJobs });
+    }
+
+    if (action === 'cancel-captions') {
+      const cancelledJobs = await cancelPendingJobsByType('caption-sync');
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
+    // Рубрикатор собирается отдельно от раскладки: это несколько запросов к
+    // модели на всю библиотеку, а не на книгу, и пересобирать его при каждом
+    // прогоне очереди не нужно.
+    if (action === 'build-categories') {
+      const taxonomy = await buildCategoryTaxonomy(groupId, {
+        ...(searchParams.get('rounds') !== null ? { rounds: parseLimit(searchParams.get('rounds'), 3) } : {}),
+        ...(searchParams.get('sample') !== null ? { sampleSize: parseLimit(searchParams.get('sample'), 400) } : {}),
+      });
+      return indexActionResponse(groupId, startedAt, { taxonomy });
+    }
+
+    if (action === 'enqueue-categorize') {
+      const queuedCategorizeJobs = await enqueueCategorizeJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      return indexActionResponse(groupId, startedAt, { queuedCategorizeJobs });
+    }
+
+    if (action === 'cancel-categorize') {
+      const cancelledJobs = await cancelPendingJobsByType('categorize');
+      return indexActionResponse(groupId, startedAt, { cancelledJobs });
+    }
+
+    if (action === 'cancel-ai-metadata') {
+      const cancelledJobs = await cancelPendingJobsByType('ai-metadata');
+      return indexActionResponse(groupId, startedAt, { cancelledJobs });
+    }
+
+    // Re-reads files that failed before, the way back in from the enqueue
+    // guard that now skips permanently broken books.
+    if (action === 'retry-failed') {
+      const bookId = Number(searchParams.get('bookId'));
+      const retriedJobs = Number.isFinite(bookId) && bookId > 0 ? await retryFailedIndexJobs(bookId) : await retryFailedIndexJobs();
+      return indexActionResponse(groupId, startedAt, { retriedJobs });
+    }
+
     if (action === 'rebuild-editions') {
-      const result = rebuildEditionGroups(groupId);
+      const result = await rebuildEditionGroups(groupId);
       return indexActionResponse(groupId, startedAt, {
         editions: result,
         editionGroups: listEditionGroups(groupId).slice(0, 50),
@@ -135,7 +186,7 @@ export async function POST(req: Request) {
       if (!embeddingConfig.enabled || !embeddingConfig.model) {
         return NextResponse.json({ error: 'Embedding provider disabled' }, { status: 400 });
       }
-      const cleanup = cleanupStaleBookEmbeddings({
+      const cleanup = await cleanupStaleBookEmbeddings({
         groupId,
         activeModel: embeddingConfig.model,
         activeDimensions: embeddingConfig.dimensions,
@@ -204,22 +255,23 @@ export async function POST(req: Request) {
   }
 }
 
-function getSearchStats(groupId: string) {
+function getSearchStats(groupId: string): Promise<ExtendedBookSearchStats> {
   const embeddingConfig = getEmbeddingProviderConfig();
   return getExtendedBookSearchStats(groupId, embeddingConfig.model, embeddingConfig.dimensions);
 }
 
-function indexActionResponse(groupId: string, startedAt: number, extra: object = {}) {
+async function indexActionResponse(groupId: string, startedAt: number, extra: object = {}) {
   const embeddingConfig = getEmbeddingProviderConfig();
   return NextResponse.json({
     success: true,
     ...extra,
-    stats: getSearchStats(groupId),
+    stats: await getSearchStats(groupId),
     embeddings: embeddingConfig,
     worker: getBookIndexWorker().getStatus(),
     evalSet: getBookSearchEvalSetSummary(groupId),
     weights: getSearchWeights(groupId),
     defaultWeights: getDefaultSearchWeights(),
+    taxonomy: getCategoryTaxonomy(groupId),
     durationMs: Date.now() - startedAt,
   });
 }
