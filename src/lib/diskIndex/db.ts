@@ -1,7 +1,9 @@
 import type { DiskIndex, DiskIndexFileItem, DiskIndexFolderItem, DiskIndexItem } from './types';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES, type BookFacets } from '@/lib/books/types';
+import type { PoolClient } from 'pg';
 import { query, withTransaction } from '@/lib/pg/client';
 import { ensureDiskIndexSchema } from './pgSchema';
+import { USER_HOME_ROOT } from '@/lib/userspace/paths';
 
 /**
  * The library index, in Postgres.
@@ -32,7 +34,7 @@ function inBatches<T>(items: T[], run: (batch: T[]) => Promise<void>): Promise<v
 const ITEM_COLUMNS = [
   'id', 'group_id', 'type', 'name', 'path', 'size', 'mime_type', 'date',
   'description', 'author', 'year', 'cover_url', 'category', 'is_chunked', 'chunk_ids',
-  'source_group_id', 'source_message_id', 'tags', 'is_broken',
+  'source_group_id', 'source_message_id', 'tags', 'is_broken', 'owner_username',
 ] as const;
 
 export function ensureDiskDb(): Promise<void> {
@@ -56,6 +58,15 @@ export async function isGroupDbEmpty(groupId: string): Promise<boolean> {
 // Writing
 // ---------------------------------------------------------------------------
 
+/**
+ * Values in `ITEM_COLUMNS` order.
+ *
+ * The lookup is by column name, so `serializeItem` has to key its result by the
+ * *column* name and not by the camelCase field name it came from. A mismatch is
+ * silent — the column simply arrives as NULL — which is how `group_id`,
+ * `mime_type`, `cover_url`, `is_chunked`, `chunk_ids` and `is_broken` were lost
+ * for a while after the move to Postgres.
+ */
 function itemValues(groupId: string, item: DiskIndexItem): unknown[] {
   const row = serializeItem(groupId, item);
   return ITEM_COLUMNS.map(column => row[column] ?? null);
@@ -66,24 +77,46 @@ const ITEM_UPSERT_SET = ITEM_COLUMNS
   .map(column => `${column} = EXCLUDED.${column}`)
   .join(', ');
 
+async function insertItemRows(client: PoolClient, groupId: string, items: DiskIndexItem[]): Promise<void> {
+  for (let offset = 0; offset < items.length; offset += SQL_PARAM_BATCH) {
+    const chunk = items.slice(offset, offset + SQL_PARAM_BATCH);
+    const values: unknown[] = [];
+    const tuples = chunk.map((item, index) => {
+      const base = index * ITEM_COLUMNS.length;
+      values.push(...itemValues(groupId, item));
+      return `(${ITEM_COLUMNS.map((_, k) => `$${base + k + 1}`).join(', ')})`;
+    }).join(', ');
+    await client.query(
+      `INSERT INTO items (${ITEM_COLUMNS.join(', ')}) VALUES ${tuples}
+       ON CONFLICT (group_id, id) DO UPDATE SET ${ITEM_UPSERT_SET}`,
+      values,
+    );
+  }
+}
+
 export async function upsertItems(groupId: string, items: DiskIndexItem[]): Promise<void> {
   if (items.length === 0) return;
   await ensureDiskDb();
+  await withTransaction(client => insertItemRows(client, groupId, items));
+}
+
+/**
+ * Writes the finished file's row and drops its quota reservation together.
+ *
+ * These two have to be one transaction. Release first and lose the row, and the
+ * bytes are never charged to anyone; write the row first and lose the release,
+ * and they are charged twice — once as a stored file and once as an upload that
+ * is still in flight, until the reservation's deadline passes hours later.
+ */
+export async function upsertItemsReleasingReservation(
+  groupId: string,
+  items: DiskIndexItem[],
+  reservationId: string,
+): Promise<void> {
+  await ensureDiskDb();
   await withTransaction(async client => {
-    for (let offset = 0; offset < items.length; offset += SQL_PARAM_BATCH) {
-      const chunk = items.slice(offset, offset + SQL_PARAM_BATCH);
-      const values: unknown[] = [];
-      const tuples = chunk.map((item, index) => {
-        const base = index * ITEM_COLUMNS.length;
-        values.push(...itemValues(groupId, item));
-        return `(${ITEM_COLUMNS.map((_, k) => `$${base + k + 1}`).join(', ')})`;
-      }).join(', ');
-      await client.query(
-        `INSERT INTO items (${ITEM_COLUMNS.join(', ')}) VALUES ${tuples}
-         ON CONFLICT (group_id, id) DO UPDATE SET ${ITEM_UPSERT_SET}`,
-        values,
-      );
-    }
+    if (items.length > 0) await insertItemRows(client, groupId, items);
+    await client.query('DELETE FROM quota_reservations WHERE upload_id = $1', [reservationId]);
   });
 }
 
@@ -92,20 +125,7 @@ export async function replaceGroupItems(groupId: string, items: DiskIndexItem[])
   await ensureDiskDb();
   await withTransaction(async client => {
     await client.query('DELETE FROM items WHERE group_id = $1', [groupId]);
-    for (let offset = 0; offset < items.length; offset += SQL_PARAM_BATCH) {
-      const chunk = items.slice(offset, offset + SQL_PARAM_BATCH);
-      const values: unknown[] = [];
-      const tuples = chunk.map((item, index) => {
-        const base = index * ITEM_COLUMNS.length;
-        values.push(...itemValues(groupId, item));
-        return `(${ITEM_COLUMNS.map((_, k) => `$${base + k + 1}`).join(', ')})`;
-      }).join(', ');
-      await client.query(
-        `INSERT INTO items (${ITEM_COLUMNS.join(', ')}) VALUES ${tuples}
-         ON CONFLICT (group_id, id) DO UPDATE SET ${ITEM_UPSERT_SET}`,
-        values,
-      );
-    }
+    await insertItemRows(client, groupId, items);
   });
 }
 
@@ -149,14 +169,127 @@ export async function getTrashedItems(groupId: string): Promise<any[]> {
   return query<any>('SELECT * FROM items WHERE group_id = $1 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC', [groupId]);
 }
 
-/** Trash older than thirty days, removed for good. */
-export async function purgeExpiredItems(groupId: string): Promise<number[]> {
+/** One folder row by its parent path and name, or null. */
+export async function findFolderRow(
+  groupId: string,
+  parentPath: string,
+  name: string,
+): Promise<DiskIndexItem | null> {
+  await ensureDiskDb();
+  const rows = await query<any>(
+    `SELECT * FROM items
+     WHERE group_id = $1 AND type = 'folder' AND deleted_at IS NULL AND path = $2 AND name = $3
+     LIMIT 1`,
+    [groupId, parentPath, name]);
+  return rows[0] ? deserializeRow(rows[0]) : null;
+}
+
+/**
+ * One user's trash, and nobody else's.
+ *
+ * `deletedAt` is carried alongside the item rather than inside it: the item
+ * shape describes a live file and has no field for it, but the trash view needs
+ * it to say how long is left. Reading it off `deserializeRow` alone gave every
+ * entry a deletion time of zero, and so a countdown that always said today.
+ */
+export async function getOwnedTrashedItems(
+  groupId: string,
+  owner: string,
+): Promise<Array<DiskIndexItem & { deletedAt: number }>> {
+  await ensureDiskDb();
+  const rows = await query<any>(
+    `SELECT * FROM items
+     WHERE group_id = $1 AND owner_username = $2 AND deleted_at IS NOT NULL
+     ORDER BY deleted_at DESC`,
+    [groupId, owner]);
+  return rows.map(row => ({ ...deserializeRow(row), deletedAt: Number(row.deleted_at) }));
+}
+
+/**
+ * Every Telegram message id standing behind these rows.
+ *
+ * A chunked file is one row and many messages: the row's id is its *first*
+ * chunk, and the rest live in `chunk_ids`. Deleting by row id therefore removes
+ * one message and abandons the others in the group, where nothing accounts for
+ * them any more — the file is gone from the index while its bytes still count
+ * against the group's capacity. Anything that deletes for good has to expand the
+ * ids through here first.
+ */
+export async function collectMessageIdsForItems(groupId: string, ids: number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  await ensureDiskDb();
+  const rows = await query<{ id: number; chunk_ids: string | null }>(
+    'SELECT id, chunk_ids FROM items WHERE group_id = $1 AND id = ANY($2::bigint[])',
+    [groupId, ids]);
+
+  const messageIds = new Set<number>();
+  for (const row of rows) {
+    messageIds.add(Number(row.id));
+    if (!row.chunk_ids) continue;
+    try {
+      const parsed: unknown = JSON.parse(row.chunk_ids);
+      if (Array.isArray(parsed)) {
+        for (const chunkId of parsed) {
+          const numeric = Number(chunkId);
+          if (Number.isInteger(numeric)) messageIds.add(numeric);
+        }
+      }
+    } catch {
+      // A row whose chunk list cannot be read still gets its own id deleted;
+      // losing the parts is better than losing the whole delete.
+    }
+  }
+  return [...messageIds];
+}
+
+/**
+ * Restores rows belonging to this owner. Returns the ids it actually restored.
+ *
+ * No quota check is needed, and that is a property of charging the trash: the
+ * bytes were never given back, so coming out of the trash costs nothing new.
+ */
+export async function restoreOwnedItems(groupId: string, ids: number[], owner: string): Promise<number[]> {
+  if (ids.length === 0) return [];
+  await ensureDiskDb();
+  const rows = await query<{ id: number }>(
+    `UPDATE items SET deleted_at = NULL
+     WHERE group_id = $1 AND id = ANY($2::bigint[]) AND owner_username = $3 AND deleted_at IS NOT NULL
+     RETURNING id`,
+    [groupId, ids, owner]);
+  return rows.map(row => Number(row.id));
+}
+
+/**
+ * Deletes rows for good, but only this owner's, and only from the trash.
+ *
+ * `deleted_at IS NOT NULL` is part of the condition rather than a separate
+ * check: without it this would be a hard delete that skips the trash entirely,
+ * reachable by passing a live id to a purge endpoint.
+ */
+export async function purgeOwnedItemsByIds(groupId: string, ids: number[], owner: string): Promise<number[]> {
+  if (ids.length === 0) return [];
+  await ensureDiskDb();
+  const rows = await query<{ id: number }>(
+    `DELETE FROM items
+     WHERE group_id = $1 AND id = ANY($2::bigint[]) AND owner_username = $3 AND deleted_at IS NOT NULL
+     RETURNING id`,
+    [groupId, ids, owner]);
+  return rows.map(row => Number(row.id));
+}
+
+/**
+ * Ids of trash past its thirty days, without deleting anything.
+ *
+ * Separate from the delete because the messages behind a row can only be found
+ * while the row is still there: a chunked file keeps its part ids in
+ * `chunk_ids`, so collecting them has to happen before the purge, not after.
+ */
+export async function listExpiredTrashIds(groupId: string): Promise<number[]> {
   await ensureDiskDb();
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
   const rows = await query<{ id: number }>(
-    'DELETE FROM items WHERE group_id = $1 AND deleted_at IS NOT NULL AND deleted_at < $2 RETURNING id',
-    [groupId, cutoff],
-  );
+    'SELECT id FROM items WHERE group_id = $1 AND deleted_at IS NOT NULL AND deleted_at < $2',
+    [groupId, cutoff]);
   return rows.map(row => Number(row.id));
 }
 
@@ -169,6 +302,100 @@ export async function purgeItemsByIds(groupId: string, ids: number[]): Promise<v
 export async function renameItem(groupId: string, id: number, newName: string): Promise<void> {
   await ensureDiskDb();
   await query('UPDATE items SET name = $3 WHERE group_id = $1 AND id = $2', [groupId, id, newName]);
+}
+
+/**
+ * Everything inside a folder, the folder itself included, owned by this user.
+ *
+ * Descendants are matched with `starts_with`, which compares bytes. The obvious
+ * alternatives are both wrong here: a `LIKE prefix || '/%'` would have to escape
+ * `_` and `%`, so a folder named `a_b` would swallow `axb`; and the range
+ * `[prefix || '/', prefix || '0')` — which reads as sound, since '/' is 0x2F and
+ * '0' is 0x30 — only holds under the C collation. This database is en_US.UTF-8,
+ * where punctuation carries a different weight and `/x/src0` sorts *before*
+ * `/x/src/inner`, so the upper bound cuts the subtree off after its first level.
+ */
+export async function listOwnedSubtree(
+  groupId: string,
+  owner: string,
+  folderFullPath: string,
+): Promise<DiskIndexItem[]> {
+  await ensureDiskDb();
+  const rows = await query<any>(
+    `
+      SELECT * FROM items
+      WHERE group_id = $1 AND owner_username = $2 AND deleted_at IS NULL
+        AND (
+          (path = $3 AND type = 'folder' AND name = $4)
+          OR path = $3 || '/' || $4
+          OR starts_with(path, $3 || '/' || $4 || '/')
+        )
+      ORDER BY path, id
+    `,
+    [groupId, owner, parentOf(folderFullPath), nameOf(folderFullPath)]);
+  return rows.map(deserializeRow);
+}
+
+function parentOf(fullPath: string): string {
+  const cut = fullPath.lastIndexOf('/');
+  return cut <= 0 ? '/' : fullPath.slice(0, cut);
+}
+
+function nameOf(fullPath: string): string {
+  return fullPath.slice(fullPath.lastIndexOf('/') + 1);
+}
+
+/**
+ * Moves a folder and everything under it, re-pathing the subtree in one go.
+ *
+ * `moveItemsToPath` cannot do this: it sets one path on the rows it is given,
+ * which for a folder would move the folder and leave its contents pointing at a
+ * path that no longer exists — a folder that looks empty next to files with no
+ * folder. The descendants' paths are rewritten by prefix instead, inside one
+ * transaction so the tree is never half moved.
+ */
+export async function moveOwnedSubtree(
+  groupId: string,
+  owner: string,
+  folderFullPath: string,
+  newParentPath: string,
+): Promise<number> {
+  await ensureDiskDb();
+  const folderName = nameOf(folderFullPath);
+  const oldParent = parentOf(folderFullPath);
+  const newFullPath = newParentPath === '/' ? `/${folderName}` : `${newParentPath}/${folderName}`;
+
+  return withTransaction(async client => {
+    const folder = await client.query(
+      `UPDATE items SET path = $5
+       WHERE group_id = $1 AND owner_username = $2 AND deleted_at IS NULL
+         AND type = 'folder' AND path = $3 AND name = $4
+       RETURNING id`,
+      [groupId, owner, oldParent, folderName, newParentPath]);
+
+    const descendants = await client.query(
+      `UPDATE items SET path = $4 || substring(path from length($3) + 1)
+       WHERE group_id = $1 AND owner_username = $2 AND deleted_at IS NULL
+         AND (path = $3 OR starts_with(path, $3 || '/'))
+       RETURNING id`,
+      [groupId, owner, folderFullPath, newFullPath]);
+
+    return folder.rowCount ?? 0 ? descendants.rows.length + 1 : 0;
+  });
+}
+
+/**
+ * Moves items to a folder, each keeping its own name.
+ *
+ * `moveItems` below takes a single filename and writes it to every id, which is
+ * right for the one-item case it was written for and wrong for a selection: the
+ * items all end up named after whichever one the client happened to send.
+ */
+export async function moveItemsToPath(groupId: string, ids: number[], newPath: string): Promise<void> {
+  if (ids.length === 0) return;
+  await ensureDiskDb();
+  await query('UPDATE items SET path = $3 WHERE group_id = $1 AND id = ANY($2::bigint[])',
+    [groupId, ids, newPath]);
 }
 
 export async function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): Promise<void> {
@@ -364,16 +591,24 @@ export async function getFavoriteIds(groupId: string, username = 'admin'): Promi
   return rows.map(row => Number(row.item_id));
 }
 
-export async function getFavoriteItems(groupId: string, username = 'admin'): Promise<any[]> {
+export async function getFavoriteItems(
+  groupId: string,
+  username = 'admin',
+  scope: DriveScope = {},
+): Promise<any[]> {
   await ensureDiskDb();
+  const params: unknown[] = [groupId, username];
+  // The owner rule only, not the whole drive rule: a user's own personal file is
+  // a legitimate favourite and lives under the reserved prefix by design.
+  const visibility = ownerVisibilitySql(scope.viewerUsername, params, 'i');
   return query<any>(
     `
       SELECT i.* FROM items i
       INNER JOIN favorites f ON f.group_id = i.group_id AND f.item_id = i.id
-      WHERE i.group_id = $1 AND i.deleted_at IS NULL AND f.username = $2
+      WHERE i.group_id = $1 AND i.deleted_at IS NULL AND f.username = $2${visibility}
       ORDER BY f.added_at DESC
     `,
-    [groupId, username],
+    params,
   );
 }
 
@@ -384,6 +619,82 @@ export async function getFavoriteItems(groupId: string, username = 'admin'): Pro
 // index in memory on every request. These queries answer with the one page
 // actually on screen, whatever the group's size.
 // ---------------------------------------------------------------------------
+
+/**
+ * Restricts a drive listing to what one caller is allowed to see.
+ *
+ * An omitted viewer means no restriction whatsoever: the admin drive, the backup
+ * runner, the rebuild — callers that must see a whole group. The WebDAV bridge
+ * is deliberately among them: it authenticates with a shared secret as a local
+ * admin-only process, so it reads what the admin reads. Should it ever grow
+ * per-user credentials, it has to start passing a viewer.
+ *
+ * Anything serving a plain user has to pass their username, or personal files
+ * appear in the shared drive.
+ *
+ * Two conditions, deliberately overlapping. The prefix test is the actual gate:
+ * the shared drive stops at the reserved personal root, and a user reaches their
+ * own files through their personal section instead. The owner test is there so
+ * that a personal row which somehow ends up outside that prefix — moved by an
+ * admin, restored from an old snapshot — is still not shown to the wrong person.
+ */
+function ownerVisibilitySql(viewerUsername: string | undefined, params: unknown[], alias = ''): string {
+  if (viewerUsername === undefined) return '';
+  const column = alias ? `${alias}.` : '';
+  params.push(viewerUsername);
+  return `
+      AND (${column}owner_username IS NULL OR ${column}owner_username = $${params.length})`;
+}
+
+/** Rows owned by exactly this user, and nothing else — the personal drive. */
+function ownedOnlySql(ownedBy: string, params: unknown[], alias = ''): string {
+  const column = alias ? `${alias}.` : '';
+  params.push(ownedBy);
+  return `
+      AND ${column}owner_username = $${params.length}`;
+}
+
+function driveVisibilitySql(scope: DriveScope, params: unknown[], alias = ''): string {
+  // The personal drive asks a different question from the shared one, so it gets
+  // a different answer rather than a modified one. `ownedBy` wins outright: the
+  // two are alternatives, not filters that stack.
+  if (scope.ownedBy !== undefined) return ownedOnlySql(scope.ownedBy, params, alias);
+
+  const viewerUsername = scope.viewerUsername;
+  if (viewerUsername === undefined) return '';
+  const column = alias ? `${alias}.` : '';
+
+  const ownedByViewer = ownerVisibilitySql(viewerUsername, params, alias);
+  params.push(USER_HOME_ROOT);
+  const homeRoot = `$${params.length}`;
+  params.push(`${USER_HOME_ROOT}/%`);
+  const homeSubtree = `$${params.length}`;
+  params.push(USER_HOME_ROOT.slice(1));
+  const homeName = `$${params.length}`;
+
+  return `${ownedByViewer}
+      AND ${column}path <> ${homeRoot}
+      AND ${column}path NOT LIKE ${homeSubtree}
+      AND NOT (${column}type = 'folder' AND ${column}path = '/' AND ${column}name = ${homeName})`;
+}
+
+/**
+ * Who a drive listing is for. Omit the username for an unrestricted read.
+ *
+ * `undefined` is spelled out rather than left to the optional marker because
+ * the project compiles with `exactOptionalPropertyTypes`: callers decide the
+ * viewer once and pass the same variable to every query, and that variable is
+ * legitimately `string | undefined`.
+ */
+export interface DriveScope {
+  /**
+   * The shared space plus this user's own rows, with the personal subtree left
+   * out. What the shared drive passes.
+   */
+  viewerUsername?: string | undefined;
+  /** Only rows owned by this user. What the personal drive passes. */
+  ownedBy?: string | undefined;
+}
 
 export async function countLiveFiles(groupId: string): Promise<number> {
   await ensureDiskDb();
@@ -410,6 +721,28 @@ export async function getLiveChildIds(groupId: string, folderPath: string): Prom
   return rows.map(row => Number(row.id));
 }
 
+/**
+ * Full rows for the ids that belong to this owner, and only those.
+ *
+ * The ownership condition is part of the query rather than a check on its
+ * result. A personal write resolves the ids it was handed through here, and a
+ * filter applied afterwards is one that a later edit can drop while the query
+ * above it still looks correct.
+ */
+export async function getOwnedItemsByIds(
+  groupId: string,
+  ids: number[],
+  owner: string,
+): Promise<DiskIndexItem[]> {
+  if (ids.length === 0) return [];
+  await ensureDiskDb();
+  const rows = await query<any>(
+    `SELECT * FROM items
+     WHERE group_id = $1 AND id = ANY($2::bigint[]) AND deleted_at IS NULL AND owner_username = $3`,
+    [groupId, ids, owner]);
+  return rows.map(deserializeRow);
+}
+
 export async function getItemsByIds(
   groupId: string,
   ids: number[],
@@ -422,8 +755,13 @@ export async function getItemsByIds(
   return rows.map(row => ({ ...row, id: Number(row.id) }));
 }
 
-export async function getGroupTotals(groupId: string): Promise<{ totalCount: number; totalFileCount: number; totalSize: number }> {
+export async function getGroupTotals(
+  groupId: string,
+  scope: DriveScope = {},
+): Promise<{ totalCount: number; totalFileCount: number; totalSize: number }> {
   await ensureDiskDb();
+  const params: unknown[] = [groupId];
+  const visibility = driveVisibilitySql(scope, params);
   const rows = await query<{ totalcount: number; totalfilecount: number; totalsize: number }>(
     `
       SELECT
@@ -431,9 +769,9 @@ export async function getGroupTotals(groupId: string): Promise<{ totalCount: num
         COUNT(*) FILTER (WHERE type = 'file') AS totalFileCount,
         COALESCE(SUM(CASE WHEN type = 'file' THEN COALESCE(size, 0) ELSE 0 END), 0) AS totalSize
       FROM items
-      WHERE group_id = $1 AND deleted_at IS NULL
+      WHERE group_id = $1 AND deleted_at IS NULL${visibility}
     `,
-    [groupId]);
+    params);
   const row = rows[0];
   return {
     totalCount: Number(row?.totalcount ?? 0),
@@ -442,10 +780,13 @@ export async function getGroupTotals(groupId: string): Promise<{ totalCount: num
   };
 }
 
-export async function countFolderItems(groupId: string, path: string): Promise<number> {
+export async function countFolderItems(groupId: string, path: string, scope: DriveScope = {}): Promise<number> {
   await ensureDiskDb();
+  const params: unknown[] = [groupId, path];
+  const visibility = driveVisibilitySql(scope, params);
   const rows = await query<{ count: number }>(
-    'SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND deleted_at IS NULL AND path = $2', [groupId, path]);
+    `SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND deleted_at IS NULL AND path = $2${visibility}`,
+    params);
   return Number(rows[0]?.count ?? 0);
 }
 
@@ -456,18 +797,28 @@ export async function countFolderItems(groupId: string, path: string): Promise<n
 export async function listFolderItems(
   groupId: string,
   path: string,
-  options: { limit?: number; offset?: number } = {},
+  options: { limit?: number; offset?: number } & DriveScope = {},
 ): Promise<DiskIndexItem[]> {
   await ensureDiskDb();
   const { limit, offset = 0 } = options;
+  const params: unknown[] = [groupId, path];
+  const visibility = driveVisibilitySql(options, params);
+
+  let limitClause = 'LIMIT ALL';
+  if (limit && limit > 0) {
+    params.push(limit);
+    limitClause = `LIMIT $${params.length}`;
+  }
+  params.push(offset);
+
   const rows = await query<any>(
     `
       SELECT * FROM items
-      WHERE group_id = $1 AND deleted_at IS NULL AND path = $2
+      WHERE group_id = $1 AND deleted_at IS NULL AND path = $2${visibility}
       ORDER BY (type = 'folder') DESC, lower(name) ASC, id ASC
-      LIMIT ${limit && limit > 0 ? '$3' : 'ALL'} OFFSET ${limit && limit > 0 ? '$4' : '$3'}
+      ${limitClause} OFFSET $${params.length}
     `,
-    limit && limit > 0 ? [groupId, path, limit, offset] : [groupId, path, offset]);
+    params);
   return rows.map(deserializeRow);
 }
 
@@ -475,39 +826,65 @@ export async function listFolderItems(
  * File count and byte total for the given folders, counting everything nested
  * beneath each one.
  *
- * The children bound is `[folder || '/', folder || '0')`: '/' is 0x2F and '0'
- * is 0x30, so the range holds exactly the paths starting with `folder || '/'`.
- * Widening it to start at the folder itself would be wrong — a sibling like
- * `/Book/Бизнес и деньги` sorts inside `['/Book/Бизнес', '/Book/Бизнес0')` and
- * would be counted as a child of `/Book/Бизнес`.
+ * Written as "which ancestor does each file roll up into" rather than "which
+ * files are under each folder", and the reason is cost. Matching every file
+ * against every requested prefix means one subtree scan per tile on the page —
+ * measured at three seconds for sixty folders over eighty thousand rows. Cutting
+ * each file's path down to the depth being asked about instead aggregates the
+ * whole page in one pass, at 180 ms for the same data.
+ *
+ * The folders are grouped by their own depth because that depth is what the path
+ * is truncated to; a page lists the children of one directory, so in practice
+ * there is exactly one group.
+ *
+ * The predecessor of this used the range `[folder || '/', folder || '0')`,
+ * reasoning that '/' is 0x2F and '0' is 0x30. That holds for byte order and not
+ * for this database's collation: under en_US.UTF-8 punctuation carries a
+ * different weight, `/Book/src0` sorts *before* `/Book/src/inner`, and the upper
+ * bound therefore cut every subtree off after its first level. Folder tiles were
+ * showing a fraction of what they held — `/Book` reported 10 files and 6 GB
+ * against the 39824 files and 166 GB actually beneath it.
  */
 export async function getFolderStats(
   groupId: string,
   folderPaths: string[],
+  scope: DriveScope = {},
 ): Promise<Map<string, { fileCount: number; folderSize: number }>> {
   const stats = new Map<string, { fileCount: number; folderSize: number }>();
   if (folderPaths.length === 0) return stats;
   await ensureDiskDb();
-
-  const rows = await query<{ folder: string; filecount: number; foldersize: number }>(
-    `
-      SELECT f.folder AS folder,
-             COUNT(i.id) AS fileCount,
-             COALESCE(SUM(COALESCE(i.size, 0)), 0) AS folderSize
-      FROM unnest($2::text[]) AS f(folder)
-      LEFT JOIN items i
-        ON i.group_id = $1
-       AND i.type = 'file'
-       AND i.deleted_at IS NULL
-       AND (i.path = f.folder OR (i.path >= f.folder || '/' AND i.path < f.folder || '0'))
-      GROUP BY f.folder
-    `,
-    [groupId, folderPaths]);
-
   for (const folderPath of folderPaths) stats.set(folderPath, { fileCount: 0, folderSize: 0 });
-  for (const row of rows) {
-    stats.set(row.folder, { fileCount: Number(row.filecount), folderSize: Number(row.foldersize) });
+
+  const byDepth = new Map<number, string[]>();
+  for (const folderPath of folderPaths) {
+    const depth = folderPath.split('/').filter(Boolean).length;
+    if (depth === 0) continue;
+    byDepth.set(depth, [...(byDepth.get(depth) ?? []), folderPath]);
   }
+
+  for (const [depth, paths] of byDepth) {
+    const params: unknown[] = [groupId, paths, depth];
+    const visibility = driveVisibilitySql(scope, params, 'i');
+    const rows = await query<{ folder: string; filecount: number; foldersize: number }>(
+      `
+        SELECT '/' || array_to_string(p.parts[1:$3], '/') AS folder,
+               COUNT(*) AS fileCount,
+               COALESCE(SUM(COALESCE(i.size, 0)), 0) AS folderSize
+        FROM items i,
+             regexp_split_to_array(trim(both '/' from i.path), '/') AS p(parts)
+        WHERE i.group_id = $1
+          AND i.type = 'file'
+          AND i.deleted_at IS NULL
+          AND COALESCE(array_length(p.parts, 1), 0) >= $3
+          AND ('/' || array_to_string(p.parts[1:$3], '/')) = ANY($2::text[])${visibility}
+        GROUP BY 1
+      `,
+      params);
+    for (const row of rows) {
+      stats.set(row.folder, { fileCount: Number(row.filecount), folderSize: Number(row.foldersize) });
+    }
+  }
+
   return stats;
 }
 
@@ -533,27 +910,31 @@ export async function listGroupFiles(
 }
 
 /** Every live item in a group. Only for callers that genuinely need them all. */
-export async function listGroupItems(groupId: string): Promise<DiskIndexItem[]> {
+export async function listGroupItems(groupId: string, scope: DriveScope = {}): Promise<DiskIndexItem[]> {
   await ensureDiskDb();
+  const params: unknown[] = [groupId];
+  const visibility = driveVisibilitySql(scope, params);
   const rows = await query<any>(
     `
       SELECT * FROM items
-      WHERE group_id = $1 AND deleted_at IS NULL
+      WHERE group_id = $1 AND deleted_at IS NULL${visibility}
       ORDER BY (type = 'folder') DESC, lower(name) ASC, id ASC
     `,
-    [groupId]);
+    params);
   return rows.map(deserializeRow);
 }
 
-export async function listAllPaths(groupId: string): Promise<string[]> {
+export async function listAllPaths(groupId: string, scope: DriveScope = {}): Promise<string[]> {
   await ensureDiskDb();
+  const params: unknown[] = [groupId];
+  const visibility = driveVisibilitySql(scope, params);
   const rows = await query<{ full_path: string }>(
     `
       SELECT DISTINCT CASE WHEN path = '/' THEN '/' || name ELSE path || '/' || name END AS full_path
       FROM items
-      WHERE group_id = $1 AND deleted_at IS NULL AND type = 'folder'
+      WHERE group_id = $1 AND deleted_at IS NULL AND type = 'folder'${visibility}
     `,
-    [groupId]);
+    params);
   return ['/', ...rows.map(row => row.full_path)];
 }
 
@@ -629,9 +1010,17 @@ const BOOK_SORT_SQL: Record<BookSortField, (direction: 'ASC' | 'DESC') => string
   size:   direction => `COALESCE(size, 0) ${direction}, lower(name) ASC, id ASC`,
 };
 
+/**
+ * The library is the shared catalogue, so personal files are excluded from it
+ * for everyone — the admin included, who still sees them in the drive under the
+ * personal root. Without this a user's own book would be listed, categorised,
+ * recommended and embedded as part of everybody's library.
+ */
+const SHARED_ONLY_SQL = 'owner_username IS NULL';
+
 function bookWhere(groupId: string, queryInput: BookQuery): { sql: string; params: unknown[] } {
   const params: unknown[] = [groupId];
-  let sql = `group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${BOOK_FILTER_SQL}`;
+  let sql = `group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${SHARED_ONLY_SQL} AND ${BOOK_FILTER_SQL}`;
 
   if (queryInput.category && queryInput.category !== 'all') {
     params.push(queryInput.category);
@@ -675,7 +1064,8 @@ export async function listBooksByIds(groupId: string, ids: number[]): Promise<Di
   if (ids.length === 0) return [];
   await ensureDiskDb();
   const rows = await query<any>(
-    `SELECT * FROM items WHERE group_id = $1 AND id = ANY($2::bigint[]) AND type = 'file' AND deleted_at IS NULL`,
+    `SELECT * FROM items WHERE group_id = $1 AND id = ANY($2::bigint[])
+       AND type = 'file' AND deleted_at IS NULL AND ${SHARED_ONLY_SQL}`,
     [groupId, ids]);
   return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
 }
@@ -778,6 +1168,7 @@ const DRIFT_PREDICATE = `
   OR COALESCE(t.category, '') <> COALESCE(s.category, '')
   OR COALESCE(t.tags, '[]') <> COALESCE(s.tags, '[]')
   OR COALESCE(t.is_broken, 0) <> COALESCE(s.is_broken, 0)
+  OR COALESCE(t.owner_username, '') <> COALESCE(s.owner_username, '')
 `;
 
 /**
@@ -874,26 +1265,28 @@ export async function insertRebuildChunk(groupId: string, chunk: {
   category?: string;
   tags?: string[];
   isBroken?: boolean;
+  owner?: string;
 }): Promise<void> {
   await ensureDiskDb();
   await query(
     `
       INSERT INTO rebuild_chunks (
         group_id, upload_id, chunk_index, msg_id, filename, path, size, mime_type, date,
-        description, author, year, cover_url, category, tags, is_broken
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        description, author, year, cover_url, category, tags, is_broken, owner_username
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
       ON CONFLICT (group_id, upload_id, chunk_index) DO UPDATE SET
         msg_id = EXCLUDED.msg_id, filename = EXCLUDED.filename, path = EXCLUDED.path,
         size = EXCLUDED.size, mime_type = EXCLUDED.mime_type, date = EXCLUDED.date,
         description = EXCLUDED.description, author = EXCLUDED.author, year = EXCLUDED.year,
         cover_url = EXCLUDED.cover_url, category = EXCLUDED.category, tags = EXCLUDED.tags,
-        is_broken = EXCLUDED.is_broken
+        is_broken = EXCLUDED.is_broken, owner_username = EXCLUDED.owner_username
     `,
     [
       groupId, chunk.uploadId, chunk.chunkIndex, chunk.msgId, chunk.filename, chunk.path,
       chunk.size, chunk.mimeType, chunk.date, chunk.description ?? null, chunk.author ?? null,
       chunk.year ?? null, chunk.coverUrl ?? null, chunk.category ?? null,
       chunk.tags ? JSON.stringify(chunk.tags) : null, chunk.isBroken ? 1 : 0,
+      chunk.owner ?? null,
     ]);
 }
 
@@ -906,13 +1299,13 @@ export async function processRebuildChunks(groupId: string): Promise<void> {
         INSERT INTO items (
           id, group_id, type, name, path, size, mime_type, date,
           description, author, year, cover_url, category, is_chunked, chunk_ids,
-          source_group_id, source_message_id, tags, is_broken
+          source_group_id, source_message_id, tags, is_broken, owner_username
         )
         SELECT
           first.msg_id, $1, 'file', first.filename, first.path, first.size, first.mime_type, first.date,
           first.description, first.author, first.year, first.cover_url, first.category, 1,
           to_jsonb(parts.chunk_ids)::text,
-          NULL, NULL, first.tags, first.is_broken
+          NULL, NULL, first.tags, first.is_broken, first.owner_username
         FROM (
           SELECT upload_id, array_agg(msg_id ORDER BY chunk_index) AS chunk_ids
           FROM rebuild_chunks WHERE group_id = $1 GROUP BY upload_id
@@ -927,7 +1320,8 @@ export async function processRebuildChunks(groupId: string): Promise<void> {
           mime_type = EXCLUDED.mime_type, date = EXCLUDED.date, description = EXCLUDED.description,
           author = EXCLUDED.author, year = EXCLUDED.year, cover_url = EXCLUDED.cover_url,
           category = EXCLUDED.category, is_chunked = EXCLUDED.is_chunked,
-          chunk_ids = EXCLUDED.chunk_ids, tags = EXCLUDED.tags, is_broken = EXCLUDED.is_broken
+          chunk_ids = EXCLUDED.chunk_ids, tags = EXCLUDED.tags, is_broken = EXCLUDED.is_broken,
+          owner_username = EXCLUDED.owner_username
       `,
       [groupId]);
     await client.query('DELETE FROM rebuild_chunks WHERE group_id = $1', [groupId]);
@@ -1044,47 +1438,49 @@ function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any
   if (item.type === 'folder') {
     return {
       id: item.id,
-      groupId,
+      group_id: groupId,
       type: item.type,
       name: item.name,
       path: item.path,
       size: null,
-      mimeType: null,
+      mime_type: null,
       date: item.date,
       description: null,
       author: null,
       year: null,
-      coverUrl: null,
+      cover_url: null,
       category: null,
-      isChunked: 0,
-      chunkIds: null,
+      is_chunked: 0,
+      chunk_ids: null,
       source_group_id: null,
       source_message_id: null,
       tags: null,
-      isBroken: 0,
+      is_broken: 0,
+      owner_username: item.owner ?? null,
     };
   }
 
   return {
     id: item.id,
-    groupId,
+    group_id: groupId,
     type: item.type,
     name: item.filename,
     path: item.path,
     size: item.size,
-    mimeType: item.mimeType,
+    mime_type: item.mimeType,
     date: item.date,
     description: item.description ?? null,
     author: item.author ?? null,
     year: item.year ?? null,
-    coverUrl: item.coverUrl ?? null,
+    cover_url: item.coverUrl ?? null,
     category: item.category ?? null,
-    isChunked: item.isChunked ? 1 : 0,
-    chunkIds: item.chunkIds ? JSON.stringify(item.chunkIds) : null,
+    is_chunked: item.isChunked ? 1 : 0,
+    chunk_ids: item.chunkIds ? JSON.stringify(item.chunkIds) : null,
     source_group_id: item.sourceGroupId ?? null,
     source_message_id: item.sourceMessageId ?? null,
     tags: item.tags?.length ? JSON.stringify(item.tags) : null,
-    isBroken: item.isBroken ? 1 : 0,
+    is_broken: item.isBroken ? 1 : 0,
+    owner_username: item.owner ?? null,
   };
 }
 
@@ -1096,6 +1492,7 @@ function deserializeRow(row: any): DiskIndexItem {
       name: row.name,
       path: row.path,
       date: row.date,
+      owner: row.owner_username ?? undefined,
     };
   }
 
@@ -1117,6 +1514,7 @@ function deserializeRow(row: any): DiskIndexItem {
     chunkIds: row.chunk_ids ? JSON.parse(row.chunk_ids) : undefined,
     sourceGroupId: row.source_group_id ?? undefined,
     sourceMessageId: row.source_message_id ?? undefined,
+    owner: row.owner_username ?? undefined,
   };
   const tags = parseTags(row.tags);
   if (tags) fileItem.tags = tags;
@@ -1152,10 +1550,13 @@ export async function listDiskFileRows(groupId: string, ids?: number[]): Promise
     ? query<any>(
         `SELECT ${columns} FROM items
          WHERE group_id = $1 AND id = ANY($2::bigint[]) AND type = 'file' AND deleted_at IS NULL
+           AND ${SHARED_ONLY_SQL}
          ORDER BY id`,
         [groupId, ids])
     : query<any>(
-        `SELECT ${columns} FROM items WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL ORDER BY id`,
+        `SELECT ${columns} FROM items
+         WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${SHARED_ONLY_SQL}
+         ORDER BY id`,
         [groupId]);
 }
 

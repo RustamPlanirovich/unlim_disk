@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
-import { getTrash, restoreItems, purgeExpired, purgeByIds } from "@/lib/diskIndex/operations";
+import { getTrash, restoreItems, listExpired, purgeByIds } from "@/lib/diskIndex/operations";
+import { collectMessageIdsForItems } from "@/lib/diskIndex/db";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { handleApiError } from "@/lib/api-error";
 
@@ -46,14 +47,15 @@ export async function POST(req: Request) {
 
     if (action === 'purge') {
       const client = await getTelegramClient();
-      let telegramIds: number[];
 
-      if (ids && ids.length > 0) {
-        telegramIds = ids;
-        await purgeByIds(groupId, ids);
-      } else {
-        telegramIds = await purgeExpired(groupId);
-      }
+      // Which rows are going, resolved before anything is deleted.
+      const targetIds: number[] = ids && ids.length > 0 ? ids : await listExpired(groupId);
+
+      // A chunked file is one row and many messages, and the part ids live in
+      // the row — so they have to be read while it still exists. Deleting by row
+      // id alone removed the first chunk and abandoned the rest in the group,
+      // where nothing accounted for them any more.
+      const telegramIds = await collectMessageIdsForItems(groupId, targetIds);
 
       if (telegramIds.length > 0) {
         // channels.DeleteMessages only accepts channels and supergroups. A storage
@@ -65,7 +67,11 @@ export async function POST(req: Request) {
         invalidateMessageCache();
       }
 
-      return NextResponse.json({ success: true, purged: telegramIds.length });
+      // Rows last. The other order loses them on a failed delete and leaves the
+      // messages with nothing pointing at them; this way the purge is retryable.
+      await purgeByIds(groupId, targetIds);
+
+      return NextResponse.json({ success: true, purged: targetIds.length, deletedMessages: telegramIds.length });
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });

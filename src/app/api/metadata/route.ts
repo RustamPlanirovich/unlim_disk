@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram/client";
-import { Api } from "telegram";
-import { updateCachedMessages } from "@/lib/telegram/messageCache";
+import { NextResponse, type NextRequest } from "next/server";
+import { isAdminRequest } from "@/lib/auth/access";
+import { rewriteMessageMetadata } from "@/lib/drive/messageMetadata";
 import { validateMetadata, sanitizeMetadata, ValidationError } from "@/lib/core/validation";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
@@ -11,8 +10,13 @@ import { syncBookSearchIndexForIds } from "@/lib/books/indexer";
 
 const logger = createLogger('metadata');
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+    // Same gate as the index write path: only an admin rewrites file metadata.
+    if (!await isAdminRequest(req)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const { id, ids, ...metadata } = await req.json();
     const groupId = getActiveGroupId();
 
@@ -25,60 +29,20 @@ export async function POST(req: Request) {
     validateMetadata(metadata);
     const sanitizedMetadata = sanitizeMetadata(metadata);
 
-    const client = await getTelegramClient();
-
-    const messages = await client.getMessages(groupId, { ids: idsToUpdate });
-    const updatedMessages: any[] = [];
-
-    for (const msg of messages) {
-      let parsed: any = {};
-      try {
-        if (msg.message) parsed = JSON.parse(msg.message);
-      } catch (e) {}
-
-      // Check if metadata actually changed
-      const originalMessage = JSON.stringify(parsed);
-
-      // If it's a chunk, "filename" in the form is actually the "originalFilename"
-      if (parsed.uploadId && sanitizedMetadata['filename']) {
-         sanitizedMetadata['originalFilename'] = sanitizedMetadata['filename'];
+    // Through the shared helper — see the note in the rename route. It edits with
+    // whichever pooled account authored the message, which this route could not
+    // do on its own: with more than one account in the pool the edit landed on a
+    // non-author roughly half the time and came back MESSAGE_AUTHOR_REQUIRED.
+    //
+    // The selective cache update this replaces is gone with it: the helper
+    // invalidates the message cache instead, which is coarser and correct.
+    await rewriteMessageMetadata(groupId, idsToUpdate, metadata => {
+      // On a chunk the form's "filename" means the name of the whole file.
+      if (metadata['uploadId'] !== undefined && sanitizedMetadata['filename']) {
+        metadata['originalFilename'] = sanitizedMetadata['filename'];
       }
-
-      Object.assign(parsed, sanitizedMetadata);
-      const newMessage = JSON.stringify(parsed);
-
-      // Skip if nothing changed
-      if (originalMessage === newMessage) {
-        continue;
-      }
-
-      try {
-        await client.invoke(
-          new Api.messages.EditMessage({
-            peer: groupId,
-            id: msg.id,
-            message: newMessage,
-          })
-        );
-
-        // Create updated message object for cache
-        const updatedMsg = { ...msg, message: newMessage };
-        updatedMessages.push(updatedMsg);
-      } catch (editError) {
-        // Ignore MESSAGE_NOT_MODIFIED errors (happens when content is the same)
-        const errorMessage = editError instanceof Error ? editError.message : String(editError);
-        if (errorMessage.includes('MESSAGE_NOT_MODIFIED')) {
-          logger.info(`Message ${msg.id} not modified, skipping`);
-        } else {
-          throw editError;
-        }
-      }
-    }
-
-    // Update only the modified messages in cache instead of invalidating everything
-    if (updatedMessages.length > 0) {
-      updateCachedMessages(updatedMessages);
-    }
+      Object.assign(metadata, sanitizedMetadata);
+    });
 
     updateFileMetadata(groupId, idsToUpdate, sanitizedMetadata);
     await syncBookSearchIndexForIds(groupId, idsToUpdate);

@@ -262,24 +262,23 @@ export async function GET(req: NextRequest) {
       if (!item || item.type !== 'file') return new Response('Not found', { status: 404 });
     }
 
-    // Now verify path access if the user is a restricted user
-    const session = req.cookies.get('ud_session')?.value;
-    const { getSessionData, hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
-    const sessionData = await getSessionData(session);
-    const hasLocal = hasLocalConfiguredTelegramSession(req.url);
-
-    if (!hasLocal && sessionData?.role === 'user') {
-      const { getUserByUsername, isPathAllowed } = await import("@/lib/auth/userDb");
-      const user = getUserByUsername(sessionData.username);
-      if (user && user.restrict_files === 1) {
-        return new Response('Forbidden', { status: 403 });
-      }
-      const allowedPaths = user ? user.allowed_paths : '';
-      
-      const fileFullPath = item.path === '/' ? `/${item.filename}` : `${item.path}/${item.filename}`;
-      if (!isPathAllowed(fileFullPath, allowedPaths)) {
-        return new Response('Forbidden', { status: 403 });
-      }
+    // Now verify that this caller may have this particular file.
+    //
+    // This used to re-implement the path ACL inline, which stopped being safe
+    // once files could have owners: a plain user with a blank `allowed_paths`
+    // passes `isPathAllowed` on everything, so the inline version would have
+    // streamed another user's personal file to them on a guessed id. The shared
+    // check knows about ownership, so it is used here instead of a copy.
+    //
+    // A null profile means the request carried no session at all and got here on
+    // a share token, which `authorizeStreamAccess` already validated against
+    // these exact targets — there is no user whose ACL could apply.
+    const { getAccessProfile, canAccessItem } = await import("@/lib/auth/access");
+    const profile = await getAccessProfile(req);
+    if (profile && !canAccessItem(profile, item)) {
+      // 404, not 403: a refusal that confirms the id exists is how someone maps
+      // out what another user holds.
+      return new Response('Not found', { status: 404 });
     }
 
     const client = await getTelegramClient();

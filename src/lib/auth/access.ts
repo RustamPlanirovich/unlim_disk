@@ -77,6 +77,16 @@ export async function getAccessProfile(req: RequestLike): Promise<AccessProfile 
 }
 
 /**
+ * Write gate for the endpoints that change the library itself — metadata,
+ * categories, the broken-file flag. Reading a book is a user action; editing
+ * the catalogue is not, and a section grant alone must not unlock it.
+ */
+export async function isAdminRequest(req: RequestLike): Promise<boolean> {
+  const profile = await getAccessProfile(req);
+  return profile?.role === 'admin';
+}
+
+/**
  * Section gate for the endpoints that back a tab. Admins are never restricted.
  * Pass several ids when one endpoint feeds more than one tab.
  */
@@ -93,6 +103,19 @@ export function itemFullPath(item: DiskIndexItem): string {
 
 export function canAccessItem(profile: AccessProfile, item: DiskIndexItem): boolean {
   if (profile.role === 'admin') return true;
+
+  // A personal item is decided by ownership alone, and by nothing else.
+  //
+  // `allowed_paths` and the two restrict flags describe what a user may reach in
+  // the *shared* drive: an admin who grants only `/Books` and ticks "hide files"
+  // is talking about shared content, not about what the user put in their own
+  // folder. Applying those rules to someone's own uploads would hand them a
+  // personal space they cannot read.
+  //
+  // The comparison is exact, so a row with an owner nobody matches — a blank
+  // string, an account since renamed — is reachable by the admin only.
+  if (item.owner !== undefined) return item.owner === profile.username;
+
   if (item.type === 'file' && profile.restrictFiles) return false;
   if (item.type === 'folder' && profile.restrictFolders) return false;
   return isPathAllowed(itemFullPath(item), profile.allowedPaths);

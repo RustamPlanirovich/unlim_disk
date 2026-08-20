@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
+import { isAdminRequest } from '@/lib/auth/access';
 import { addCustomCategory, loadCustomCategories, removeCustomCategory } from '@/lib/books/categoryStorage';
 
 export const dynamic = 'force-dynamic';
@@ -11,8 +12,13 @@ export async function GET() {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
+    // The category list is shared by everyone, so only an admin edits it.
+    if (!await isAdminRequest(req)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     const body = await req.json() as { name?: string; icon?: string; color?: string };
     const name = String(body.name || '').trim();
     if (!name) return NextResponse.json({ error: 'name required' }, { status: 400 });
@@ -28,8 +34,12 @@ export async function POST(req: Request) {
   }
 }
 
-export async function DELETE(req: Request) {
+export async function DELETE(req: NextRequest) {
   try {
+    if (!await isAdminRequest(req)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     const id = new URL(req.url).searchParams.get('id') || '';
     if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 });
     // Books keep the id they were tagged with; the category simply stops being

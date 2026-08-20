@@ -1,9 +1,7 @@
 import "@/lib/env";
 import { NextRequest, NextResponse } from "next/server";
 import { TelegramClient, Api } from "telegram";
-import { StringSession } from "telegram/sessions";
-import { ConnectionTCPFull } from "telegram/network";
-import { PromisedNetSockets } from "telegram/extensions";
+import { StringSession } from "@/lib/telegram/gramjs";
 import { clearSessionCookie, getSessionData, hasLocalConfiguredTelegramSession, setSessionCookie } from "@/lib/auth/session";
 import { handleApiError } from "@/lib/api-error";
 import { resetTelegramClient } from "@/lib/telegram/client";
@@ -406,8 +404,6 @@ export async function POST(req: NextRequest) {
     const sessionToUse = new StringSession(tempSession || "");
     const client = new TelegramClient(sessionToUse, apiId, apiHash, {
       connectionRetries: 5,
-      connection: ConnectionTCPFull,
-      networkSocket: PromisedNetSockets,
     });
 
     await client.connect();
@@ -431,8 +427,6 @@ export async function POST(req: NextRequest) {
 
       const qrClient = new TelegramClient(new StringSession(""), apiId, apiHash, {
         connectionRetries: 5,
-        connection: ConnectionTCPFull,
-        networkSocket: PromisedNetSockets,
       });
 
       await qrClient.connect();

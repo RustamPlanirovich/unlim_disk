@@ -26,9 +26,7 @@ export async function POST(req: NextRequest) {
     const sessionData = await getSessionData(session);
     const hasLocal = hasLocalConfiguredTelegramSession(req.url);
 
-    let allowedPathsStr = '/';
     let canShare = true;
-    let restrictFiles = false;
     let username = 'admin';
 
     if (!hasLocal && sessionData?.role === 'user') {
@@ -38,8 +36,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
       canShare = user.can_share === 1;
-      restrictFiles = user.restrict_files === 1;
-      allowedPathsStr = user.allowed_paths;
       username = user.username;
     } else if (!hasLocal && !sessionData) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
@@ -49,10 +45,6 @@ export async function POST(req: NextRequest) {
 
     if (!canShare) {
       return NextResponse.json({ error: "Sharing is disabled for your account" }, { status: 403 });
-    }
-
-    if (restrictFiles) {
-      return NextResponse.json({ error: "Access to files is restricted" }, { status: 403 });
     }
 
     const ttlMs = TTL_OPTIONS[ttl] ?? DEFAULT_TTL_MS;
@@ -67,11 +59,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
 
-    // Verify path access
-    const { isPathAllowed } = await import("@/lib/auth/userDb");
-    const fileFullPath = item.path === '/' ? `/${item.filename}` : `${item.path}/${item.filename}`;
-    if (!isPathAllowed(fileFullPath, allowedPathsStr)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    // Verify access to this particular file.
+    //
+    // A share token is public, so this is the highest-consequence gate in the
+    // app: the inline path check it replaces let a plain user with a blank
+    // `allowed_paths` — the default for a new account — mint a public link to
+    // any file id, another user's personal file included. `canAccessItem` knows
+    // about ownership, so it is used rather than copied.
+    const { getAccessProfile, canAccessItem } = await import("@/lib/auth/access");
+    const profile = await getAccessProfile(req);
+    if (!profile || !canAccessItem(profile, item)) {
+      return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
 
     const shareToken = createFileShareToken(item.path, item.id, groupId, ttlMs, username);

@@ -1,4 +1,4 @@
-import { Api } from 'telegram';
+import { editCaptionWithAnyAccount } from '@/lib/drive/messageMetadata';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { updateCachedMessages } from '@/lib/telegram/messageCache';
 import { createLogger } from '@/lib/logger';
@@ -92,7 +92,8 @@ export async function syncBookCaption(groupId: string, messageIds: number[], fie
 
     const next = JSON.stringify(caption);
     try {
-      await client.invoke(new Api.messages.EditMessage({ peer: groupId, id: message.id, message: next }));
+      // Whichever account authored the message has to be the one editing it.
+      await editCaptionWithAnyAccount(groupId, message.id, next);
       edited.push({ ...message, message: next });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);

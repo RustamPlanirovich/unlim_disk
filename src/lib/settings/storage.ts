@@ -6,9 +6,17 @@ export interface AppSettings {
   botReceiverEnabled?: boolean;
   /** How many book collections one plain user may generate per calendar month. */
   userCollectionsPerMonth?: number;
+  /**
+   * Personal storage granted to a user who has no explicit limit of their own.
+   * Applies from the moment it changes, including to users provisioned earlier:
+   * a stored `user_quotas.limit_bytes` is an override, not a copy of this.
+   */
+  defaultUserQuotaBytes?: number;
 }
 
-const SETTINGS_KEYS: Array<keyof AppSettings> = ['botToken', 'notifyChatId', 'botReceiverEnabled', 'userCollectionsPerMonth'];
+const SETTINGS_KEYS: Array<keyof AppSettings> = [
+  'botToken', 'notifyChatId', 'botReceiverEnabled', 'userCollectionsPerMonth', 'defaultUserQuotaBytes',
+];
 
 export function readSettings(): AppSettings {
   const database = getStateDb();

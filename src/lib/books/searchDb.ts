@@ -73,46 +73,13 @@ function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
+/**
+ * What is left in SQLite: the full-text index and the small per-person tables
+ * around it. Books, their text, their vectors and the job queue moved to
+ * Postgres — where the library index they describe already lived.
+ */
 function initDb(database: Database.Database): void {
   database.exec(`
-    CREATE TABLE IF NOT EXISTS books (
-      id INTEGER PRIMARY KEY,
-      group_id TEXT NOT NULL,
-      filename TEXT NOT NULL,
-      title TEXT,
-      title_normalized TEXT,
-      author TEXT,
-      author_normalized TEXT,
-      year TEXT,
-      language TEXT,
-      path TEXT NOT NULL,
-      size INTEGER DEFAULT 0,
-      mime_type TEXT NOT NULL,
-      category TEXT,
-      description TEXT,
-      tags_json TEXT,
-      cover_url TEXT,
-      is_chunked INTEGER DEFAULT 0,
-      chunk_ids_json TEXT,
-      metadata_score REAL DEFAULT 0,
-      content_score REAL DEFAULT 0,
-      search_text_hash TEXT,
-      embedding_hash TEXT,
-      embedding_model TEXT,
-      embedding_dimensions INTEGER,
-      indexed_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL,
-      deleted_at INTEGER
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_books_group_id ON books(group_id);
-    CREATE INDEX IF NOT EXISTS idx_books_path ON books(path);
-    CREATE INDEX IF NOT EXISTS idx_books_author ON books(author_normalized);
-    CREATE INDEX IF NOT EXISTS idx_books_year ON books(year);
-    CREATE INDEX IF NOT EXISTS idx_books_category ON books(category);
-    CREATE INDEX IF NOT EXISTS idx_books_deleted ON books(deleted_at);
-    CREATE INDEX IF NOT EXISTS idx_books_embedding_model ON books(embedding_model);
-
     CREATE VIRTUAL TABLE IF NOT EXISTS book_search_fts USING fts5(
       title,
       author,
@@ -124,55 +91,14 @@ function initDb(database: Database.Database): void {
       tokenize='unicode61 remove_diacritics 2'
     );
 
-    CREATE TABLE IF NOT EXISTS book_embeddings (
-      book_id INTEGER NOT NULL,
-      model TEXT NOT NULL,
-      dimensions INTEGER NOT NULL,
-      vector BLOB NOT NULL,
-      content_hash TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL,
-      PRIMARY KEY (book_id, model),
-      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS book_index_jobs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      book_id INTEGER NOT NULL,
-      type TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending',
-      attempts INTEGER NOT NULL DEFAULT 0,
-      priority INTEGER NOT NULL DEFAULT 100,
-      error TEXT,
-      created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL,
-      run_after INTEGER NOT NULL DEFAULT 0
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_book_jobs_status ON book_index_jobs(status, priority, run_after);
-    CREATE INDEX IF NOT EXISTS idx_book_jobs_book_type ON book_index_jobs(book_id, type);
-
-    CREATE TABLE IF NOT EXISTS book_extracted_text (
-      book_id INTEGER PRIMARY KEY,
-      toc TEXT,
-      first_pages TEXT,
-      metadata_raw TEXT,
-      extracted_at INTEGER NOT NULL,
-      extractor_version TEXT NOT NULL,
-      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
-    );
-
     CREATE TABLE IF NOT EXISTS book_search_metrics (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      group_id TEXT,
+      group_id TEXT NOT NULL,
       query TEXT NOT NULL,
       duration_ms INTEGER NOT NULL,
       result_count INTEGER NOT NULL,
-      candidate_count INTEGER NOT NULL,
       created_at INTEGER NOT NULL
     );
-
-    CREATE INDEX IF NOT EXISTS idx_book_search_metrics_group_time ON book_search_metrics(group_id, created_at);
 
     CREATE TABLE IF NOT EXISTS book_search_meta (
       key TEXT PRIMARY KEY,
@@ -184,14 +110,12 @@ function initDb(database: Database.Database): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       group_id TEXT NOT NULL,
       query TEXT NOT NULL,
-      expected_ids_json TEXT NOT NULL,
-      manual_rating REAL,
+      expected_book_ids TEXT NOT NULL,
+      manual_rating INTEGER,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
-      UNIQUE(group_id, query)
+      UNIQUE (group_id, query)
     );
-
-    CREATE INDEX IF NOT EXISTS idx_book_search_eval_group ON book_search_eval_queries(group_id, updated_at);
 
     CREATE TABLE IF NOT EXISTS book_user_state (
       book_id INTEGER PRIMARY KEY,
@@ -199,35 +123,25 @@ function initDb(database: Database.Database): void {
       rating INTEGER,
       notes TEXT,
       read_at INTEGER,
-      updated_at INTEGER NOT NULL,
-      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      updated_at INTEGER NOT NULL
     );
-
-    CREATE INDEX IF NOT EXISTS idx_book_user_state_status ON book_user_state(status);
 
     CREATE TABLE IF NOT EXISTS book_edition_groups (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       group_id TEXT NOT NULL,
       canonical_title TEXT NOT NULL,
-      canonical_author TEXT,
+      canonical_author TEXT NOT NULL,
       member_count INTEGER NOT NULL DEFAULT 0,
       primary_book_id INTEGER,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
 
-    CREATE INDEX IF NOT EXISTS idx_edition_groups_group ON book_edition_groups(group_id);
-
     CREATE TABLE IF NOT EXISTS book_edition_members (
       edition_id INTEGER NOT NULL,
       book_id INTEGER NOT NULL,
-      similarity REAL NOT NULL,
-      PRIMARY KEY (edition_id, book_id),
-      FOREIGN KEY (edition_id) REFERENCES book_edition_groups(id) ON DELETE CASCADE,
-      FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      PRIMARY KEY (edition_id, book_id)
     );
-
-    CREATE INDEX IF NOT EXISTS idx_edition_members_book ON book_edition_members(book_id);
 
     CREATE TABLE IF NOT EXISTS book_recommendation_ratings (
       recommendation_id TEXT PRIMARY KEY,

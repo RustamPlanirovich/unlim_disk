@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { hasLocalConfiguredTelegramSession, getSessionData } from '@/lib/auth/session';
 import { WEBDAV_SECRET, WEBDAV_SECRET_HEADER } from '@/lib/webdav/config';
 
-const PROTECTED_PATHS = ['/', '/books', '/backup', '/settings', '/trash', '/favorites'];
+const PROTECTED_PATHS = ['/', '/books', '/backup', '/settings', '/trash', '/favorites', '/my'];
 const AUTH_EXEMPT_PATHS = ['/setup'];
 const AUTH_EXEMPT_API_PATHS = ['/api/auth'];
 // /api/health is public so uptime monitoring can reach it; it returns only a
@@ -40,6 +40,15 @@ const ADMIN_ONLY_API_PREFIXES = [
   '/api/bulk-upload',
   '/api/telegram-sessions'
 ];
+
+// `/api/my` is deliberately absent from the list above and must stay absent.
+// Those are the shared-space write endpoints: they take ids and paths straight
+// from the request body and rely on this gate having established that the caller
+// is an admin. The personal endpoints do their own authorisation instead, in
+// lib/userspace/guard, because their caller is by definition not an admin — they
+// resolve the owner, the group and the allowed path themselves and never read
+// any of the three from the request.
+
 
 function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`));

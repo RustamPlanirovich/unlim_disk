@@ -3,8 +3,9 @@ import { createLogger } from '@/lib/logger';
 import { removeBookSearchIndexItems, syncBookSearchIndexForIds } from '@/lib/books/indexer';
 import {
   addFolderRecord, deleteItems, moveItems as moveItemsDb, renameItem as renameItemDb, upsertItems,
-  softDeleteItems, restoreItemsDb, getTrashedItems, purgeExpiredItems, purgeItemsByIds,
-  getLiveChildCount, getLiveChildIds, getItemsByIds,
+  upsertItemsReleasingReservation,
+  softDeleteItems, restoreItemsDb, getTrashedItems, purgeItemsByIds,
+  getLiveChildCount, getLiveChildIds, getItemsByIds, listExpiredTrashIds,
 } from './db';
 
 export { getItemsByIds };
@@ -12,8 +13,18 @@ import { invalidateDiskIndexCache, queueIndexBackup } from './storage';
 
 const logger = createLogger('disk-index-operations');
 
-export async function addItem(groupId: string, item: DiskIndexFileItem, options: { skipBookSync?: boolean } = {}): Promise<void> {
-  await upsertItems(groupId, [item]);
+export async function addItem(
+  groupId: string,
+  item: DiskIndexFileItem,
+  options: { skipBookSync?: boolean; releaseReservationId?: string } = {},
+): Promise<void> {
+  // A personal upload holds a quota reservation that has to disappear in the
+  // same transaction as the row it turns into.
+  if (options.releaseReservationId !== undefined) {
+    await upsertItemsReleasingReservation(groupId, [item], options.releaseReservationId);
+  } else {
+    await upsertItems(groupId, [item]);
+  }
   if (!options.skipBookSync) {
     syncBookSearchIndexBestEffort(groupId, [item.id]);
   }
@@ -21,8 +32,18 @@ export async function addItem(groupId: string, item: DiskIndexFileItem, options:
   queueIndexBackup(groupId);
 }
 
-export async function addFolder(groupId: string, name: string, folderPath: string, id: number, date: number): Promise<void> {
-  const item: DiskIndexFolderItem = { id, type: 'folder', name, path: folderPath, date };
+export async function addFolder(
+  groupId: string,
+  name: string,
+  folderPath: string,
+  id: number,
+  date: number,
+  owner?: string,
+): Promise<void> {
+  const item: DiskIndexFolderItem = {
+    id, type: 'folder', name, path: folderPath, date,
+    ...(owner !== undefined ? { owner } : {}),
+  };
   await addFolderRecord(groupId, item);
   invalidateDiskIndexCache(groupId);
   queueIndexBackup(groupId);
@@ -53,15 +74,10 @@ export async function getTrash(groupId: string): Promise<any[]> {
   return getTrashedItems(groupId);
 }
 
-export async function purgeExpired(groupId: string): Promise<number[]> {
-  const ids = await purgeExpiredItems(groupId);
-  if (ids.length > 0) {
-    removeBookSearchIndexBestEffort(groupId, ids);
-    invalidateDiskIndexCache(groupId);
-    queueIndexBackup(groupId);
-  }
-  return ids;
+export async function listExpired(groupId: string): Promise<number[]> {
+  return listExpiredTrashIds(groupId);
 }
+
 
 export async function purgeByIds(groupId: string, ids: number[]): Promise<void> {
   await purgeItemsByIds(groupId, ids);

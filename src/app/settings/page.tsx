@@ -22,6 +22,7 @@ import {
 import styles from "./page.module.css";
 import Sidebar from "@/components/Sidebar";
 import { parseSections, serializeSections, USER_SECTIONS, type SectionId } from "@/lib/auth/sections";
+import { formatSize } from "@/lib/files/formatters";
 import QRCode from "qrcode";
 
 interface SettingsData {
@@ -61,7 +62,11 @@ interface ManageableUser {
   restrict_files?: number;
   restrict_folders?: number;
   allowed_sections?: string;
+  /** Null until the account has actually opened its personal section. */
+  quota?: { limitBytes: number; usedBytes: number; trashBytes: number } | null;
 }
+
+const GIB = 1024 ** 3;
 
 /** Human-readable summary of a user's tabs for the collapsed row. */
 function sectionLabels(raw: string | undefined): string {
@@ -114,6 +119,9 @@ export default function SettingsPage() {
   const [editAllowedPaths, setEditAllowedPaths] = useState('');
   const [editSections, setEditSections] = useState<SectionId[]>([]);
   const [editCanShare, setEditCanShare] = useState<boolean>(true);
+  // Held as a GiB string so the field stays editable while being typed into.
+  const [editQuotaGib, setEditQuotaGib] = useState('');
+  const [defaultQuotaBytes, setDefaultQuotaBytes] = useState(100 * GIB);
   const [editRestrictFiles, setEditRestrictFiles] = useState<boolean>(false);
   const [editRestrictFolders, setEditRestrictFolders] = useState<boolean>(false);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
@@ -168,7 +176,10 @@ export default function SettingsPage() {
         if (!r.ok) throw new Error('Not authorized');
         return r.json();
       })
-      .then((d: { users: ManageableUser[] }) => setUsers(d.users))
+      .then((d: { users: ManageableUser[]; defaultQuotaBytes?: number }) => {
+        setUsers(d.users);
+        if (typeof d.defaultQuotaBytes === 'number') setDefaultQuotaBytes(d.defaultQuotaBytes);
+      })
       .catch(() => {});
 
     fetchSessions();
@@ -391,6 +402,22 @@ export default function SettingsPage() {
     setEditCanShare(user.can_share !== 0);
     setEditRestrictFiles(user.restrict_files === 1);
     setEditRestrictFolders(user.restrict_folders === 1);
+    setEditQuotaGib(user.quota ? String(Math.round(user.quota.limitBytes / GIB)) : '');
+  };
+
+  /**
+   * The limit to send, or undefined to leave it alone.
+   *
+   * An empty field means "not changing it" rather than "zero": the account may
+   * have no space yet, and sending a number would provision one for a user who
+   * has never asked for the section.
+   */
+  const quotaBytesToSend = (): number | undefined => {
+    const trimmed = editQuotaGib.trim();
+    if (trimmed === '') return undefined;
+    const gib = Number(trimmed);
+    if (!Number.isFinite(gib) || gib < 0) return undefined;
+    return Math.round(gib * GIB);
   };
 
   const handleSaveUser = async (username: string) => {
@@ -408,7 +435,8 @@ export default function SettingsPage() {
           canShare: editCanShare,
           restrictFiles: editRestrictFiles,
           restrictFolders: editRestrictFolders,
-          allowedSections: editSections
+          allowedSections: editSections,
+          ...(quotaBytesToSend() !== undefined ? { quotaBytes: quotaBytesToSend() } : {}),
         }),
       });
       if (!res.ok) {
@@ -918,6 +946,27 @@ export default function SettingsPage() {
                             onChange={e => setEditAllowedPaths(e.target.value)}
                           />
                           <p className={styles['hint']}>Какие папки видны внутри разрешённых вкладок. Пустое поле или / — весь диск.</p>
+                        </div>
+
+                        <div className={styles['fieldGroup']}>
+                          <label className={styles['label']}>Личное хранилище, ГиБ</label>
+                          <input
+                            className={styles['input']}
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder={`По умолчанию ${Math.round(defaultQuotaBytes / GIB)}`}
+                            value={editQuotaGib}
+                            onChange={e => setEditQuotaGib(e.target.value)}
+                          />
+                          <p className={styles['hint']}>
+                            {user.quota
+                              ? `Занято ${formatSize(user.quota.usedBytes)} из ${formatSize(user.quota.limitBytes)}` +
+                                (user.quota.trashBytes > 0 ? `, из них в корзине ${formatSize(user.quota.trashBytes)}` : '')
+                              : 'Хранилище ещё не выделено — оно создаётся при первом открытии раздела «Мои файлы».'}
+                            {' '}Пустое поле — не менять. Объём резервируется в группе целиком, поэтому число
+                            влияет на то, сколько пользователей в неё поместится.
+                          </p>
                         </div>
 
                         <div className={styles['fieldGroup']} style={{ marginTop: '8px' }}>

@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram/client";
-import { Api } from "telegram";
-import { invalidateMessageCache } from "@/lib/telegram/messageCache";
+import { rewriteMessageMetadata } from "@/lib/drive/messageMetadata";
 import { validatePath, validateFilename, ValidationError } from "@/lib/core/validation";
 import { moveItems } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
@@ -20,25 +18,13 @@ export async function POST(req: Request) {
 
     const validatedFilename = validateFilename(filename);
     const validatedPath = validatePath(newPath);
-    const client = await getTelegramClient();
-    const messages = await client.getMessages(groupId, { ids: idsToMove });
+    // Through the shared helper — see the note in the rename route.
+    await rewriteMessageMetadata(groupId, idsToMove, metadata => {
+      metadata['path'] = validatedPath;
+      if (metadata['uploadId'] !== undefined) metadata['originalFilename'] = validatedFilename;
+      else metadata['filename'] = validatedFilename;
+    });
 
-    for (const msg of messages) {
-      let parsed: any = {};
-      try {
-        if (msg.message) parsed = JSON.parse(msg.message);
-      } catch {
-        parsed = { filename: validatedFilename };
-      }
-
-      parsed.path = validatedPath;
-      if (parsed.uploadId) parsed.originalFilename = validatedFilename;
-      else parsed.filename = validatedFilename;
-
-      await client.invoke(new Api.messages.EditMessage({ peer: groupId, id: msg.id, message: JSON.stringify(parsed) }));
-    }
-
-    invalidateMessageCache();
     moveItems(groupId, idsToMove, validatedPath, validatedFilename);
 
     return NextResponse.json({ success: true });

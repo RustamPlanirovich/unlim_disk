@@ -3,7 +3,7 @@ import path from 'path';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { telegramPriorityStorage } from '@/lib/telegram/queue';
 import { gunzipSync, gzipSync } from 'zlib';
-import { CustomFile } from 'telegram/client/uploads';
+import { CustomFile } from '@/lib/telegram/gramjs';
 import { Api } from 'telegram';
 import type { DiskIndex, DiskIndexItem, DiskIndexMeta } from './types';
 import {
@@ -24,9 +24,10 @@ import {
   insertRebuildChunk,
   processRebuildChunks,
   upsertItems,
+  collectMessageIdsForItems,
 } from './db';
 import Database from 'better-sqlite3';
-import { purgeExpired } from './operations';
+import { listExpired, purgeByIds } from './operations';
 import { syncBookSearchIndex } from '@/lib/books/indexer';
 import { createLogger } from '@/lib/logger';
 import { getRebuildStatus, setRebuildStatus, clearRebuildStatus, type RebuildStatus } from './rebuildStatus';
@@ -326,26 +327,43 @@ async function ensureDb(groupId: string): Promise<void> {
   autoPurgeExpired(groupId);
 }
 
+/**
+ * Removes trash that has run out its thirty days.
+ *
+ * The order is Telegram first, index rows second, and it used to be the other
+ * way round. Deleting the rows first meant that any failure here left the files
+ * in Telegram with nothing pointing at them — invisible, unfindable, and still
+ * occupying the group's capacity. That mattered little while capacity was
+ * notional; it matters now that personal quotas are carved out of it. Rows last
+ * makes a failed purge simply happen again on the next attempt.
+ *
+ * The ids are also expanded to every message behind each row before anything is
+ * deleted, which can only be done while the rows still exist: a chunked file
+ * keeps its parts in `chunk_ids`, and deleting its row id alone abandoned all of
+ * them but the first.
+ */
 async function autoPurgeExpired(groupId: string): Promise<void> {
   try {
-    const ids = await purgeExpired(groupId);
+    const ids = await listExpired(groupId);
     if (ids.length === 0) return;
+
+    const messageIds = await collectMessageIdsForItems(groupId, ids);
+
     telegramPriorityStorage.run('low', () => {
-      getTelegramClient().then(client =>
-        client.deleteMessages(groupId, ids, { revoke: true })
-      ).catch((error: unknown) => {
-        // The index rows are already gone, so a failure here means the files
-        // stay in Telegram with nothing left pointing at them — invisible, and
-        // impossible to find later. It stayed invisible for a long time because
-        // this handler used to discard the error, so it gets logged now. Still
-        // not rethrown: purging is a background chore and must not break the
-        // page load that triggered it.
-        logger.warn('Failed to delete purged messages from Telegram', {
-          groupId,
-          count: ids.length,
-          message: error instanceof Error ? error.message : String(error),
+      getTelegramClient()
+        .then(client => client.deleteMessages(groupId, messageIds, { revoke: true }))
+        .then(() => purgeByIds(groupId, ids))
+        .catch((error: unknown) => {
+          // Not rethrown: purging is a background chore and must not break the
+          // page load that triggered it. The rows stay in the trash, so the next
+          // attempt picks them up again.
+          logger.warn('Failed to purge expired items from Telegram', {
+            groupId,
+            rows: ids.length,
+            messages: messageIds.length,
+            message: error instanceof Error ? error.message : String(error),
+          });
         });
-      });
     });
   } catch (error) {
     logger.warn('Auto-purge of expired items failed', {
@@ -541,7 +559,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
 
       if (!msg.media && metadata.type === 'folder') {
         const bucket = metadata.path || '/';
-        itemsToInsert.push({ id: msg.id, type: 'folder', name: metadata.name, path: bucket, date: msg.date });
+        itemsToInsert.push({ id: msg.id, type: 'folder', name: metadata.name, path: bucket, date: msg.date, owner: metadata.owner });
       } else if (msg.media && (msg.media.document || msg.media.photo)) {
         const doc = msg.media.document;
         const photo = msg.media.photo;
@@ -575,6 +593,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
             coverUrl: metadata.coverUrl,
             category: metadata.category,
             tags: metadata.tags,
+            owner: metadata.owner,
             isBroken: Boolean(metadata.isBroken)
           });
         } else {
@@ -589,6 +608,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
             coverUrl: metadata.coverUrl,
             category: metadata.category,
             tags: metadata.tags,
+            owner: metadata.owner,
             isBroken: Boolean(metadata.isBroken),
             size,
             date: msg.date,
@@ -663,7 +683,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
 
         if (!msg.media && metadata.type === 'folder') {
           const bucket = metadata.path || '/';
-          itemsToInsert.push({ id: msg.id, type: 'folder', name: metadata.name, path: bucket, date: msg.date });
+          itemsToInsert.push({ id: msg.id, type: 'folder', name: metadata.name, path: bucket, date: msg.date, owner: metadata.owner });
           continue;
         }
 
@@ -700,6 +720,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
               coverUrl: metadata.coverUrl,
               category: metadata.category,
               tags: metadata.tags,
+              owner: metadata.owner,
               isBroken: Boolean(metadata.isBroken)
             });
           } else {
@@ -714,6 +735,7 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
               coverUrl: metadata.coverUrl,
               category: metadata.category,
               tags: metadata.tags,
+              owner: metadata.owner,
               isBroken: Boolean(metadata.isBroken),
               size,
               date: msg.date,

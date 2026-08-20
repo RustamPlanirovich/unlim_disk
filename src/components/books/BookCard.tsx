@@ -22,7 +22,12 @@ interface BookCardProps {
 export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onReader, onDownload, onDelete, onToggleFavorite, isFavorite, cover }: BookCardProps) {
   const favorite = isFavorite === true;
   return (
-    <div className={viewMode === 'grid' ? styles['bookCard'] : styles['bookListRow']}>
+    // The whole card is the tap target on touch screens; the cover keeps the
+    // focusable role so keyboards get one trigger, not one per card region.
+    <div
+      className={viewMode === 'grid' ? styles['bookCard'] : styles['bookListRow']}
+      onClick={() => onDetail(book)}
+    >
       {book.isBroken && (
         <div className={styles['brokenBookBadge']} title="Битый файл" aria-label="Битый файл">
           <span>!</span>
@@ -30,13 +35,16 @@ export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onR
       )}
       <div
         className={viewMode === 'grid' ? `${styles['bookCoverContainer']} ${coverSizeClass}` : styles['bookListCover']}
-        onClick={() => onDetail(book)}
+        role="button"
+        tabIndex={0}
+        aria-label={`Открыть сведения: ${book.filename}`}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDetail(book); } }}
       >
         {cover}
       </div>
 
       <div className={styles['bookInfo']}>
-        <div className={styles['bookTitle']} onClick={() => onDetail(book)}>{book.filename}</div>
+        <div className={styles['bookTitle']}>{book.filename}</div>
         {book.author && (
           <div className={styles['bookAuthor']}>
             <User size={12} /> {book.author} {book.year ? `(${book.year})` : ''}
@@ -54,9 +62,9 @@ export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onR
       </div>
 
       <div className={styles['actions']} onClick={e => e.stopPropagation()}>
-        <button className={styles['actionBtn']} onClick={() => onReader(book)} title="Читать"><BookOpen size={16} /></button>
-        <button className={styles['actionBtn']} onClick={() => onDownload(book)} title="Скачать"><Download size={16} /></button>
-        <button className={styles['actionBtn']} onClick={() => onDetail(book)} title="Подробнее"><Info size={16} /></button>
+        <button className={`${styles['actionBtn']} ${styles['readBtn']}`} onClick={() => onReader(book)} title="Читать" aria-label="Читать"><BookOpen size={16} /></button>
+        <button className={`${styles['actionBtn']} ${styles['downloadBtn']}`} onClick={() => onDownload(book)} title="Скачать" aria-label="Скачать"><Download size={16} /></button>
+        <button className={`${styles['actionBtn']} ${styles['infoBtn']}`} onClick={() => onDetail(book)} title="Подробнее" aria-label="Подробнее"><Info size={16} /></button>
         {onToggleFavorite !== undefined && (
           <button
             className={`${styles['actionBtn']} ${styles['favBtn']} ${favorite ? styles['favBtnActive'] : ''}`}
@@ -67,7 +75,7 @@ export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onR
             <Star size={16} fill={favorite ? 'currentColor' : 'none'} />
           </button>
         )}
-        <button className={styles['actionBtn']} onClick={() => onDelete(book)} title="Удалить"><Trash2 size={16} /></button>
+        <button className={`${styles['actionBtn']} ${styles['deleteBtn']}`} onClick={() => onDelete(book)} title="Удалить" aria-label="Удалить"><Trash2 size={16} /></button>
       </div>
     </div>
   );

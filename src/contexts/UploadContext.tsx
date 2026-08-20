@@ -5,6 +5,34 @@ import { uploadWithProgress } from '@/lib/http/uploadWithProgress';
 import type { DriveItem } from '@/lib/drive/types';
 
 export type UploadStatus = 'pending' | 'uploading' | 'completed' | 'failed' | 'canceled';
+
+/**
+ * Which storage an upload is headed for.
+ *
+ * The uploader itself is the same either way — the chunking, the retries, the
+ * session resume — so the destination is a property of the queued file rather
+ * than a second copy of the uploader. `shared` is the drive an admin manages;
+ * `personal` is the caller's own space, where the server decides the owner, the
+ * group and the allowed path and ignores whatever the request says about them.
+ */
+export type UploadDestination = 'shared' | 'personal';
+
+const UPLOAD_ENDPOINTS: Record<UploadDestination, {
+  upload: string; session: string; finalize: string; cancel: string;
+}> = {
+  shared: {
+    upload: '/api/upload',
+    session: '/api/upload/session',
+    finalize: '/api/upload/finalize',
+    cancel: '/api/upload/cancel',
+  },
+  personal: {
+    upload: '/api/my/upload',
+    session: '/api/my/upload/session',
+    finalize: '/api/my/upload/finalize',
+    cancel: '/api/my/upload/cancel',
+  },
+};
 export type UploadPhase = 'checking-session' | 'uploading-chunk' | 'waiting-between-chunks' | 'retrying-chunk' | 'finalizing';
 
 export interface UploadQueueItem {
@@ -25,6 +53,7 @@ export interface UploadQueueItem {
   retryAttempt?: number | undefined;
   lastProgressAt?: number | undefined;
   isResuming?: boolean | undefined;
+  destination?: UploadDestination | undefined;
 }
 
 interface UploadContextValue {
@@ -33,7 +62,12 @@ interface UploadContextValue {
   uploadPanelMinimized: boolean;
   uploadQueuePaused: boolean;
   setUploadPanelMinimized: (v: boolean) => void;
-  enqueueFiles: (files: File[], targetPath: string, groupId?: string) => Promise<void>;
+  enqueueFiles: (
+    files: File[],
+    targetPath: string,
+    groupId?: string,
+    destination?: UploadDestination,
+  ) => Promise<void>;
   cancelUpload: (id: string) => Promise<void>;
   cancelAllUploads: () => Promise<void>;
   pauseUploads: () => void;
@@ -248,6 +282,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       totalChunks: number,
       filename: string,
       isResuming: boolean,
+      uploadUrl: string,
     ): Promise<void> => {
       let lastErr: unknown;
       for (let attempt = 0; attempt < CHUNK_MAX_RETRIES; attempt++) {
@@ -265,7 +300,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           const controller = new AbortController();
           activeUploadControllersRef.current.set(id, controller);
           try {
-            await uploadWithProgress('/api/upload', formData, (loaded) => {
+            await uploadWithProgress(uploadUrl, formData, (loaded) => {
               if (!isItemCanceled(id)) onProgress(loaded);
             }, { signal: controller.signal });
           } finally {
@@ -306,6 +341,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
         updateQueueItem(next.id, { status: 'uploading', progressPercent: 0, error: undefined });
         const { file, targetPath, id } = next;
+        const endpoints = UPLOAD_ENDPOINTS[next.destination ?? 'shared'];
         let uploadedItem: DriveItem | undefined;
 
         const applyStalledState = () => {
@@ -353,7 +389,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 chunkSize: String(CHUNK_SIZE),
               });
               if (storedUploadId) sessionParams.set('uploadId', storedUploadId);
-              const sessionRes = await fetch(`/api/upload/session?${sessionParams.toString()}`);
+              const sessionRes = await fetch(`${endpoints.session}?${sessionParams.toString()}`);
               if (sessionRes.ok) {
                 const sessionData = await sessionRes.json();
                 if (sessionData.exists && sessionData.compatible === false) {
@@ -455,7 +491,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                   totalChunks,
                   isResuming,
                 });
-              }, chunkIndex, totalChunks, file.name, isResuming);
+              }, chunkIndex, totalChunks, file.name, isResuming, endpoints.upload);
 
               throwIfCanceled(id);
               previousChunksLoaded += chunkBlob.size;
@@ -485,7 +521,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             });
 
             // Finalize: create logical file record in disk index
-            const finalizeRes = await fetch('/api/upload/finalize', {
+            const finalizeRes = await fetch(endpoints.finalize, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -523,7 +559,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             const controller = new AbortController();
             activeUploadControllersRef.current.set(id, controller);
             try {
-              const uploadData = await uploadWithProgress('/api/upload', formData, (loaded, total) => {
+              const uploadData = await uploadWithProgress(endpoints.upload, formData, (loaded, total) => {
                 if (isItemCanceled(id)) return;
                 const elapsedSec = (Date.now() - fileStartTime) / 1000;
                 const speedBps = elapsedSec > 0 ? loaded / elapsedSec : 0;
@@ -620,14 +656,25 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     }
   }, [triggerRefresh, updateQueueItem]);
 
-  const enqueueFiles = useCallback(async (files: File[], targetPath: string, groupId?: string) => {
+  const enqueueFiles = useCallback(async (
+    files: File[],
+    targetPath: string,
+    groupId?: string,
+    destination: UploadDestination = 'shared',
+  ) => {
     if (files.length === 0) return;
     if (groupId !== undefined) groupIdRef.current = groupId;
 
     let filesToUpload = files;
     try {
-      const groupParam = groupIdRef.current ? `&groupId=${encodeURIComponent(groupIdRef.current)}` : '';
-      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}${groupParam}`);
+      // The existing-names check reads the same listing the upload writes into.
+      // A personal upload must not ask the shared endpoint: it would be answered
+      // about a folder the user cannot see, and every name would look free.
+      const listing = destination === 'personal' ? '/api/my/files' : '/api/files';
+      const groupParam = destination === 'personal' || !groupIdRef.current
+        ? ''
+        : `&groupId=${encodeURIComponent(groupIdRef.current)}`;
+      const res = await fetch(`${listing}?path=${encodeURIComponent(targetPath)}${groupParam}`);
       const data = await res.json();
       const existingNames = new Set<string>(
         (data.items || [])
@@ -655,6 +702,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       totalBytes: file.size,
       speedBps: 0,
       timeRemainingSec: 0,
+      destination,
     }));
 
     uploadQueueRef.current = [...uploadQueueRef.current, ...newItems];
@@ -689,7 +737,11 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      const res = await fetch('/api/upload/cancel', {
+      // The destination comes off the queue item: cancelling a personal upload
+      // through the shared endpoint would be refused as admin-only, and the
+      // reservation it holds would sit until its deadline.
+      const destination = uploadQueueRef.current.find(it => it.id === id)?.destination ?? 'shared';
+      const res = await fetch(UPLOAD_ENDPOINTS[destination].cancel, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

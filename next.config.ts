@@ -19,6 +19,31 @@ const nextConfig: NextConfig = {
     ],
   },
 
+  // An externalised package is required at runtime, so all of it has to reach the
+  // standalone output. Tracing alone brought over 1.1 MB of gramjs's 2.7 MB —
+  // it loads parts of `tl/` in ways the tracer cannot follow — and a partial copy
+  // is worse than none.
+  outputFileTracingIncludes: {
+    '*': ['node_modules/telegram/**'],
+  },
+
+  // gramjs must exist as exactly one module instance, so it is required at
+  // runtime instead of being bundled.
+  //
+  // Its API is built on `instanceof`: `uploadFile` decides whether it may stream
+  // from disk with `file instanceof CustomFile`, `_fileToMedia` recognises an
+  // uploaded handle with `instanceof Api.InputFile`, and the client validates its
+  // own session the same way. Bundled, the same module can be duplicated across
+  // chunks — and whether it is depends on the chunk layout of that particular
+  // build, so uploads worked in one build and died in the next on "Could not
+  // create buffer from file [object Object]" with no source change between them.
+  //
+  // This only externalises the specifier `telegram`, not `telegram/sessions` or
+  // `telegram/client/uploads`, which would still be bundled and reintroduce the
+  // split. Everything the app needs is therefore reached through the package
+  // root, from lib/telegram/gramjs.ts — see the note there.
+  serverExternalPackages: ['telegram'],
+
   experimental: {
     proxyClientMaxBodySize: '450mb',
   },

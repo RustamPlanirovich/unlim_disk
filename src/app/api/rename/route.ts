@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-import { getTelegramClient } from "@/lib/telegram/client";
-import { Api } from "telegram";
-import { invalidateMessageCache } from "@/lib/telegram/messageCache";
+import { rewriteMessageMetadata } from "@/lib/drive/messageMetadata";
 import { renameItem } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { loadDiskIndex } from "@/lib/diskIndex/storage";
@@ -16,8 +14,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
-    const client = await getTelegramClient();
-
     // For chunked files we need to update all chunk messages
     const index = await loadDiskIndex(groupId);
     const allItems = Object.values(index.items).flat();
@@ -27,30 +23,17 @@ export async function POST(req: Request) {
       ? item.chunkIds
       : [id];
 
-    const messages = await client.getMessages(groupId, { ids: idsToUpdate });
-    for (const msg of messages) {
-      let parsed: any = {};
-      try {
-        if (msg.message) parsed = JSON.parse(msg.message);
-      } catch {
-        parsed = {};
-      }
+    // Through the shared helper: it edits with whichever pooled account authored
+    // the message — only the author may — resolves the peer against that account,
+    // treats an unchanged caption as success, and leaves every key it was not
+    // asked about alone, which is how `owner` survives a rename by an admin.
+    await rewriteMessageMetadata(groupId, idsToUpdate, metadata => {
+      // A chunk message names the whole file in `originalFilename`; its own
+      // `filename` belongs to the part.
+      if (metadata['uploadId'] !== undefined) metadata['originalFilename'] = newName;
+      else metadata['filename'] = newName;
+    });
 
-      // Preserve chunk metadata — update originalFilename for chunks, filename for regular
-      if (parsed.uploadId) {
-        parsed.originalFilename = newName;
-      } else {
-        parsed.filename = newName;
-      }
-
-      await client.invoke(new Api.messages.EditMessage({
-        peer: groupId,
-        id: msg.id,
-        message: JSON.stringify(parsed),
-      }));
-    }
-
-    invalidateMessageCache();
     renameItem(groupId, id, newName);
 
     return NextResponse.json({ success: true, newName });

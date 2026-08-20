@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { canAccessItem, canUseSection, getAccessProfile } from '@/lib/auth/access';
+import { canAccessItem, canUseSection, getAccessProfile, isAdminRequest } from '@/lib/auth/access';
 import { ensureDiskIndexReady, invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex, queueIndexBackup } from '@/lib/diskIndex/storage';
 import { countGroupFiles, listGroupFiles, updateFileMetadata } from '@/lib/diskIndex/db';
 import { getActiveGroupId, loadGroups } from '@/lib/groups/storage';
@@ -113,8 +113,14 @@ export async function POST(req: NextRequest) {
 }
 
 // Update metadata for one or more items in the index (no Telegram round-trip)
-export async function PATCH(req: Request) {
+export async function PATCH(req: NextRequest) {
   try {
+    // Editing the catalogue is an admin chore; a reader with the books section
+    // can browse and download, but not rewrite what everyone else sees.
+    if (!await isAdminRequest(req)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     const { ids, ...fields } = await req.json() as { ids: number[]; [key: string]: any };
     if (!ids || ids.length === 0) {
       return NextResponse.json({ error: 'ids required' }, { status: 400 });

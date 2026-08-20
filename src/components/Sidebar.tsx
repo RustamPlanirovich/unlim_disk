@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   HardDrive, BookOpen, Shield, Settings, X, ChevronLeft,
   ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2, Trash2, Star,
-  Sparkles, Library,
+  Sparkles, Library, FolderLock,
 } from "lucide-react";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
 import { useSectionAccess } from "@/hooks/useSectionAccess";
@@ -25,7 +25,7 @@ interface SidebarProps {
   onGroupsOpen?: (v: boolean) => void;
   onSwitchGroup?: (id: string) => void;
   // active page override (for pages that don't use router)
-  activePage?: "drive" | "books" | "collections" | "aiAnalytics" | "backup" | "settings" | "favorites";
+  activePage?: "drive" | "books" | "collections" | "aiAnalytics" | "backup" | "settings" | "favorites" | "personal";
 }
 
 export default function Sidebar({
@@ -45,7 +45,7 @@ export default function Sidebar({
   const isRunning = backup.status === "running";
   const { isAdmin, can } = useSectionAccess();
 
-  const isActive = (page: "drive" | "books" | "collections" | "aiAnalytics" | "backup" | "settings" | "trash" | "favorites") => {
+  const isActive = (page: "drive" | "books" | "collections" | "aiAnalytics" | "backup" | "settings" | "trash" | "favorites" | "personal") => {
     if (activePage) return activePage === page;
     if (page === "drive") return pathname === "/";
     if (page === "books") return pathname === "/books";
@@ -55,6 +55,7 @@ export default function Sidebar({
     if (page === "settings") return pathname === "/settings";
     if (page === "trash") return pathname === "/trash";
     if (page === "favorites") return pathname === "/favorites";
+    if (page === "personal") return pathname === "/my" || pathname.startsWith("/my/");
     return false;
   };
 
@@ -92,6 +93,17 @@ export default function Sidebar({
             <Link href="/" className={`${styles['navItem']} ${isActive("drive") ? styles['active'] : ""}`}>
               <HardDrive size={18} />
               {!collapsed && <span>Мой диск</span>}
+            </Link>
+          )}
+          {/* Only for user accounts: personal storage is refused to an admin
+              session on purpose — an admin manages these files through the drive,
+              where the personal root is visible like any other folder. Offering
+              the tab to an admin only leads to a page that explains it cannot
+              serve them. */}
+          {isAdmin === false && can("personal") && (
+            <Link href="/my" className={`${styles['navItem']} ${isActive("personal") ? styles['active'] : ""}`}>
+              <FolderLock size={18} />
+              {!collapsed && <span>Мои файлы</span>}
             </Link>
           )}
           {can("books") && (

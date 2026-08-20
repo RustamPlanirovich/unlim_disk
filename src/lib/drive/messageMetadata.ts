@@ -1,0 +1,153 @@
+import { Api } from 'telegram';
+import { getTelegramClient, runAcrossSessions } from '@/lib/telegram/client';
+import { invalidateMessageCache } from '@/lib/telegram/messageCache';
+import { createLogger } from '@/lib/logger';
+
+const logger = createLogger('message-metadata');
+
+function rpcErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Errors that mean "this account cannot do it, ask another one".
+ *
+ * MESSAGE_AUTHOR_REQUIRED: only the author may edit, and any account in the pool
+ * could have sent the message — nothing records which.
+ *
+ * CHANNEL_INVALID: the session cannot address the channel — not because the
+ * account is not a member, but because a channel needs an access hash and a
+ * session only holds hashes for channels it has met. Sessions are primed with
+ * `getDialogs` on connect precisely so this does not happen; it stays listed
+ * here for the case where priming failed, since an account that cannot resolve
+ * the group genuinely cannot perform the edit.
+ */
+export function isWrongAccount(error: unknown): boolean {
+  const message = rpcErrorMessage(error);
+  return message.includes('MESSAGE_AUTHOR_REQUIRED') || message.includes('CHANNEL_INVALID');
+}
+
+/**
+ * The caption already says what we were about to write.
+ *
+ * Telegram treats a no-op edit as an error; for this helper it is the desired
+ * state, and treating it as a failure would make a multi-message rewrite
+ * impossible to retry — the second attempt would die on the messages the first
+ * one had already fixed.
+ */
+function isAlreadyApplied(error: unknown): boolean {
+  return rpcErrorMessage(error).includes('MESSAGE_NOT_MODIFIED');
+}
+
+/**
+ * Editing the metadata carried by the Telegram messages behind an item.
+ *
+ * A message caption is the durable copy of an item's name, path and owner: the
+ * index can be rebuilt from these, so a rename or a move that only touched
+ * Postgres would be undone by the next rebuild. Both the shared-space routes and
+ * the personal ones need that, and both need to get the chunked case right — one
+ * file can be dozens of messages, and missing one leaves the file half renamed.
+ */
+
+/** Metadata as stored in a message caption. Unknown keys are preserved. */
+export type MessageMetadata = Record<string, unknown>;
+
+/**
+ * Edits one caption with whichever pooled account is able to.
+ *
+ * For callers that keep their own error handling around the edit — the backup
+ * metadata sync and the book caption sync both react to specific RPC errors —
+ * and only need the account and peer resolution part.
+ */
+export async function editCaptionWithAnyAccount(
+  groupId: string,
+  messageId: number,
+  caption: string,
+): Promise<void> {
+  await runAcrossSessions(
+    async sender => {
+      const peer = await sender.getInputEntity(groupId);
+      return sender.invoke(new Api.messages.EditMessage({ peer, id: messageId, message: caption }));
+    },
+    isWrongAccount,
+    'edit caption',
+  );
+}
+
+/**
+ * Applies `mutate` to the parsed caption of every given message.
+ *
+ * Unparseable captions are handed to `mutate` as an empty object, so a caller
+ * can decide whether to rebuild them or leave them alone. Every key it does not
+ * touch survives — which is how `owner` stays put through a rename by an admin
+ * who knows nothing about it.
+ */
+export async function rewriteMessageMetadata(
+  groupId: string,
+  messageIds: number[],
+  mutate: (metadata: MessageMetadata) => void,
+): Promise<void> {
+  if (messageIds.length === 0) return;
+
+  const client = await getTelegramClient();
+  const messages = await client.getMessages(groupId, { ids: messageIds });
+
+  for (const message of messages) {
+    if (!message) continue;
+    let parsed: MessageMetadata = {};
+    try {
+      if (message.message) {
+        const candidate: unknown = JSON.parse(message.message);
+        if (candidate && typeof candidate === 'object') parsed = candidate as MessageMetadata;
+      }
+    } catch {
+      parsed = {};
+    }
+
+    mutate(parsed);
+    const caption = JSON.stringify(parsed);
+    try {
+      await runAcrossSessions(
+        async sender => {
+          // Resolved against the account that will send the edit: `peer` carries
+          // an access hash, and only that account's own entity cache has it.
+          // Passing the raw group id here is what produced CHANNEL_INVALID from
+          // an account that had never resolved the group itself.
+          const peer = await sender.getInputEntity(groupId);
+          // The raw request rather than `client.editMessage`, which would run the
+          // caption through a parse mode — these captions are JSON, and an
+          // underscore or an asterisk in a filename would come back mangled.
+          return sender.invoke(new Api.messages.EditMessage({ peer, id: message.id, message: caption }));
+        },
+        isWrongAccount,
+        'edit caption',
+      );
+    } catch (error) {
+      if (!isAlreadyApplied(error)) throw error;
+      logger.debug('Caption already as intended', { groupId, messageId: message.id });
+    }
+  }
+
+  invalidateMessageCache();
+}
+
+/**
+ * Posts the message that *is* a folder, and returns its id and date.
+ *
+ * A folder has no file behind it — the message is the whole record, which is why
+ * its id has to come back to the caller to be stored as the item id.
+ */
+export async function sendFolderMessage(
+  groupId: string,
+  metadata: MessageMetadata,
+): Promise<{ messageId: number; date: number }> {
+  const client = await getTelegramClient();
+  const sent = await client.sendMessage(groupId, { message: JSON.stringify(metadata) });
+  invalidateMessageCache();
+
+  const raw = sent as unknown as { id?: number; date?: number };
+  return {
+    messageId: raw.id ?? 0,
+    date: raw.date ?? Math.floor(Date.now() / 1000),
+  };
+}

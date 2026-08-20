@@ -38,3 +38,18 @@ export const getTelegramClient = async (): Promise<TelegramClient> => {
   await pool.initialize();
   return pool.getProxyClient();
 };
+
+/**
+ * Runs a call against each pooled session until one accepts it.
+ *
+ * For calls where the accounts are not interchangeable — editing a message is
+ * the case that matters, since only its author may. See
+ * `TelegramSessionPool.runAcrossSessions`.
+ */
+export async function runAcrossSessions<T>(
+  run: (client: TelegramClient) => Promise<T>,
+  shouldTryNext: (error: unknown) => boolean,
+  label?: string,
+): Promise<T> {
+  return getSessionPool().runAcrossSessions<T>(run, shouldTryNext, label);
+}

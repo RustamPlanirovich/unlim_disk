@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { CustomFile } from "telegram/client/uploads";
+import { CustomFile } from "@/lib/telegram/gramjs";
 import { addCachedMessages } from "@/lib/telegram/messageCache";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { createLogger } from "@/lib/logger";

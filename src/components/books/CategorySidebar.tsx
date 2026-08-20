@@ -19,7 +19,7 @@ export default function CategorySidebar({ categories, counts, total, selectedCat
     <div className={styles['categorySidebar']}>
       <div className={styles['categoryHeader']}>
         <BookMarked size={18} />
-        <h3>Categories</h3>
+        <h3>Категории</h3>
         <button className={styles['toggleCategoriesBtn']} onClick={onHide} title="Скрыть категории">−</button>
       </div>
       <div className={styles['categoryList']}>
@@ -31,10 +31,14 @@ export default function CategorySidebar({ categories, counts, total, selectedCat
               key={cat.id}
               className={`${styles['categoryItem']} ${selectedCategory === cat.id ? styles['categoryActive'] : ''}`}
               onClick={() => onSelect(cat.id)}
+              title={`${cat.name} — ${count}`}
+              aria-pressed={selectedCategory === cat.id}
             >
               <span className={styles['categoryIcon']}>{cat.icon}</span>
               <span className={styles['categoryName']}>{cat.name}</span>
-              <span className={styles['categoryCount']} style={{ backgroundColor: cat.color }}>{count}</span>
+              {/* The count pill stays neutral: a category colour behind it had no
+                  guaranteed contrast with the theme's text colour. */}
+              <span className={styles['categoryCount']}>{count}</span>
             </button>
           );
         })}

@@ -1,0 +1,414 @@
+.container {
+  display: flex;
+  height: 100vh;
+  background: var(--md-sys-color-background);
+  color: var(--md-sys-color-on-background);
+  overflow: hidden;
+  position: relative;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.4);
+  z-index: 99;
+}
+
+.main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: margin-left 0.3s ease;
+}
+
+.mainExpanded {
+  margin-left: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+}
+
+.hamburger {
+  display: none;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--md-sys-color-on-surface);
+  padding: 4px;
+}
+
+@media (max-width: 768px) {
+  .hamburger { display: flex; }
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface);
+}
+
+.content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 60vh;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.emptyHint {
+  font-size: 0.85rem;
+  opacity: 0.7;
+  text-align: center;
+  max-width: 320px;
+}
+
+.backLink {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--md-sys-color-primary);
+  text-decoration: none;
+  font-weight: 500;
+  margin-top: 4px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--md-sys-color-surface);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  transition: background 0.15s;
+}
+
+.row:hover {
+  background: var(--md-sys-color-surface-variant);
+}
+
+.icon {
+  color: var(--md-sys-color-primary);
+  flex-shrink: 0;
+}
+
+.info {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meta {
+  font-size: 0.8rem;
+  color: var(--md-sys-color-on-surface-variant);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.btnIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.15s;
+}
+
+.btnIcon:hover {
+  background: var(--md-sys-color-surface-variant);
+}
+
+.btnIconStar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--md-sys-color-primary);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.btnIconStar:hover {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+}
+
+/* Neumorphism skin */
+.container {
+  background:
+    linear-gradient(145deg, color-mix(in srgb, var(--neu-bg) 88%, white), var(--neu-bg) 48%, color-mix(in srgb, var(--neu-bg) 94%, #94a3b8));
+}
+
+.header,
+.row {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow);
+}
+
+.header {
+  margin: 16px 16px 0;
+  padding: 18px 24px;
+  border-bottom: 0;
+  border-radius: var(--neu-radius-lg);
+}
+
+.content {
+  padding: 24px 28px 32px;
+}
+
+.list {
+  gap: 12px;
+}
+
+.row {
+  border-radius: var(--neu-radius-md);
+  transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+}
+
+.row:hover {
+  background: var(--neu-surface);
+  border-color: color-mix(in srgb, var(--neu-accent) 18%, var(--neu-border));
+  box-shadow: var(--neu-shadow-soft);
+  transform: translateX(2px);
+}
+
+.hamburger,
+.btnIcon,
+.btnIconStar {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-tight);
+}
+
+.hamburger:hover,
+.btnIcon:hover,
+.btnIconStar:hover {
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft);
+}
+
+.overlay {
+  background: rgba(15, 23, 42, 0.32);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+@media (max-width: 768px) {
+  .header {
+    margin: 10px 10px 0;
+    padding: 14px;
+    border-radius: 22px;
+  }
+
+  .hamburger {
+    width: 42px;
+    height: 42px;
+    border-radius: 15px;
+    justify-content: center;
+  }
+
+  .content {
+    padding: 14px 12px 28px;
+  }
+
+  .row {
+    align-items: flex-start;
+    border-radius: 20px;
+    padding: 14px;
+  }
+
+  .actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .btnIcon,
+  .btnIconStar {
+    width: 38px;
+    height: 38px;
+    border-radius: 14px;
+  }
+}
+
+
+/* --- Личный раздел --- */
+
+.headerActions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn,
+.btnPrimary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface);
+  color: var(--md-sys-color-on-surface);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn:hover:not(:disabled),
+.btnPrimary:hover:not(:disabled) {
+  border-color: var(--md-sys-color-primary);
+}
+
+.btn:disabled,
+.btnPrimary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btnPrimary {
+  background: var(--md-sys-color-primary);
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
+}
+
+.btnActive {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+}
+
+.quota {
+  padding: 12px 24px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quotaBar {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--md-sys-color-surface-variant);
+}
+
+.quotaFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--md-sys-color-primary);
+}
+
+/* Drawn over the used bar, from the same origin: the trash is a part of what is
+   taken, not something added on top of it. */
+.quotaTrash {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--md-sys-color-outline);
+  opacity: 0.7;
+}
+
+.quotaText {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 0.8rem;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.quotaHint {
+  opacity: 0.75;
+}
+
+.contentDragging {
+  outline: 2px dashed var(--md-sys-color-primary);
+  outline-offset: -8px;
+}
+
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-bottom: 12px;
+  font-size: 0.9rem;
+}
+
+.crumbWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: none;
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: inherit;
+}
+
+.crumb:hover {
+  background: var(--md-sys-color-surface-variant);
+  color: var(--md-sys-color-on-surface);
+}
+
+.btnIconDanger {
+  composes: btnIcon;
+  color: var(--md-sys-color-error);
+}

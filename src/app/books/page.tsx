@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import styles from "./page.module.css";
 import {
-  BookOpen, Upload, Search, LayoutGrid, List, X,
+  BookOpen, Upload, Search, LayoutGrid, List, X, ChevronLeft, ChevronRight,
   BookMarked, HardDrive, FolderOpen, Library, Menu, Plus, User,
 } from "lucide-react";
 import PdfCover from "@/components/viewers/PdfCover";
@@ -36,6 +36,31 @@ interface AiMetadataResponse {
   tags?: unknown;
   error?: unknown;
   details?: unknown;
+}
+
+// The scroll compensation must land before paint, but this page is also
+// prerendered — on the server the layout variant only logs a warning.
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
+/** Thin spaces every three digits — done by hand so the server and the browser
+ *  can never disagree about which space character ICU would have used. */
+function formatCount(value: number): string {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009');
+}
+
+/** Compact page list: first, last, the current page and its neighbours. */
+function pageWindow(current: number, total: number): (number | 'gap')[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current, current - 1, current + 1]);
+  if (current <= 3) [2, 3, 4].forEach(p => pages.add(p));
+  if (current >= total - 2) [total - 3, total - 2, total - 1].forEach(p => pages.add(p));
+  const sorted = [...pages].filter(p => p >= 1 && p <= total).sort((a, b) => a - b);
+  const out: (number | 'gap')[] = [];
+  sorted.forEach((page, index) => {
+    if (index > 0 && page - (sorted[index - 1] ?? 0) > 1) out.push('gap');
+    out.push(page);
+  });
+  return out;
 }
 
 function cleanAiString(value: unknown): string {
@@ -85,6 +110,20 @@ export default function LibraryPage() {
   // they survive a reload and show up for everyone.
   const [customCategories, setCustomCategories] = useState<BookCategory[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // The chip strip scrolls horizontally, so the active category is kept in view
+  // instead of hiding somewhere off the right edge.
+  const activeChipRef = useRef<HTMLButtonElement | null>(null);
+  // Phones only: the top bar and the chip strip hand their space back while the
+  // user scrolls down the grid, and come back on the first upward flick.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const chromeRef = useRef<HTMLDivElement>(null);
+  const lastScrollTopRef = useRef(0);
+  const chromeHeightRef = useRef(0);
+  // Collapsing chrome that sits *above* the scroller makes the scroller taller,
+  // which would yank the grid upward. The offset is paid back to scrollTop in a
+  // layout effect, so the books stay exactly where the finger left them.
+  const scrollCompensationRef = useRef(0);
+  const [chromeHidden, setChromeHidden] = useState(false);
   // Responses can land out of order once filters change quickly; only the newest
   // request is allowed to write to state.
   const requestIdRef = useRef(0);
@@ -98,6 +137,54 @@ export default function LibraryPage() {
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [searchQuery]);
+
+  useEffect(() => {
+    activeChipRef.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [selectedCategory]);
+
+  const handleContentScroll = useCallback(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    if (!window.matchMedia('(max-width: 768px)').matches) return;
+    const top = el.scrollTop;
+    const delta = top - lastScrollTopRef.current;
+    // Momentum scrolling fires constantly; only a deliberate move counts.
+    if (Math.abs(delta) < 8) return;
+    lastScrollTopRef.current = top;
+
+    if (delta > 0 && !chromeHidden) {
+      const active = document.activeElement;
+      // Never pull the search field out from under someone who is typing in it.
+      if (active instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName)) return;
+      const height = chromeRef.current?.offsetHeight ?? 0;
+      // Below that mark there is not enough scrolled distance to pay the
+      // collapse back, and the grid would visibly jump.
+      if (height === 0 || top < height + 24) return;
+      chromeHeightRef.current = height;
+      scrollCompensationRef.current = -height;
+      setChromeHidden(true);
+    } else if (delta < 0 && chromeHidden) {
+      scrollCompensationRef.current = chromeHeightRef.current;
+      setChromeHidden(false);
+    }
+  }, [chromeHidden]);
+
+  useIsomorphicLayoutEffect(() => {
+    const offset = scrollCompensationRef.current;
+    if (offset === 0) return;
+    scrollCompensationRef.current = 0;
+    const el = contentRef.current;
+    if (!el) return;
+    el.scrollTop += offset;
+    lastScrollTopRef.current = el.scrollTop;
+  }, [chromeHidden]);
+
+  // A new filter, query or page is a new list: back to the top, controls in view.
+  useEffect(() => {
+    setChromeHidden(false);
+    lastScrollTopRef.current = 0;
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [selectedCategory, debouncedSearch, currentPage, sortBy, sortOrder]);
 
   // One request per view: fifty rows plus the counters, whatever the library's
   // size. The whole index used to be pulled into the browser on every load.
@@ -475,64 +562,84 @@ export default function LibraryPage() {
 
       <Sidebar collapsed={sidebarCollapsed} onCollapse={setSidebarCollapsed} mobileOpen={mobileMenuOpen} onMobileClose={() => setMobileMenuOpen(false)} activePage="books" />
 
-      {/* Category Modal for Mobile */}
-      {showCategories && (
-        <div className={styles['categoryModalOverlay']} onClick={() => setShowCategories(false)}>
-          <div className={styles['categoryModal']} onClick={e => e.stopPropagation()}>
-            <div className={styles['categoryModalHeader']}>
-              <FolderOpen size={18} /><h3>Categories</h3>
-              <button className={styles['closeBtn']} onClick={() => setShowCategories(false)}><X size={24} /></button>
-            </div>
-            <div className={styles['categoryModalList']}>
-              {allCategories.map(cat => {
-                const count = categoryCount(cat.id);
-                if (count === 0 && cat.id !== 'all') return null;
-                return (
-                  <button key={cat.id} className={`${styles['categoryItem']} ${selectedCategory === cat.id ? styles['categoryActive'] : ''}`} onClick={() => { applyCategory(cat.id); setShowCategories(false); }}>
-                    <span className={styles['categoryIcon']}>{cat.icon}</span>
-                    <span className={styles['categoryName']}>{cat.name}</span>
-                    <span className={styles['categoryCount']} style={{ backgroundColor: cat.color }}>{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
       <div className={`${styles['main']} ${sidebarCollapsed ? styles['mainExpanded'] : ''}`}>
         {!sidebarCollapsed && showCategories && (
           <CategorySidebar categories={allCategories} counts={facets.categories} total={facets.total} selectedCategory={selectedCategory} onSelect={applyCategory} onHide={() => setShowCategories(false)} />
         )}
 
         <div className={styles['contentWrapper']}>
+          {/* Header + category chips. On desktop this wrapper is display:contents,
+              so the two keep their own places in the column; on a phone it is the
+              block that collapses away while scrolling down. */}
+          <div ref={chromeRef} className={`${styles['mobileChrome']} ${chromeHidden ? styles['mobileChromeHidden'] : ''}`}>
           <div className={styles['header']}>
-            <button className={styles['hamburgerBtn']} onClick={() => setMobileMenuOpen(!mobileMenuOpen)}><Menu size={24} /></button>
+            {/* Row 1 on desktop: where you are and what the library holds.
+                Hidden on phones, where the screen is the context. */}
+            <div className={styles['headerTitle']}>
+              <h1>Библиотека</h1>
+              <div className={styles['stats']}>
+                <BookMarked size={15} />
+                {selectedCategory === 'all'
+                  ? `${formatCount(facets.total)} книг`
+                  : `${formatCount(booksInCategory)} из ${formatCount(facets.total)}`}
+                <span className={styles['statsDot']}>·</span>
+                <User size={14} /> {formatCount(facets.authorCount)} авторов
+                <span className={styles['statsDot']}>·</span>
+                {formatSize(facets.totalSize)}
+              </div>
+            </div>
+
+            <div className={styles['headerQuick']}>
+              <ThemeToggle />
+              {canUpload && (
+                <>
+                  <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.djv,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} />
+                  <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()}>
+                    <Upload size={18} /> <span>Добавить книги</span>
+                  </button>
+                </>
+              )}
+            </div>
+
             <div className={styles['searchBar']}>
               <Search size={18} style={{ marginRight: '8px', opacity: 0.5 }} />
-              <input type="text" placeholder="Поиск книг по названию, автору, году..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} />
-            </div>
-            <div className={styles['headerActions']}>
-              <div className={styles['stats']}>
-                <BookMarked size={16} /> {booksInCategory} of {facets.total} books · <User size={14} /> {facets.authorCount} authors · {formatSize(facets.totalSize)}
-              </div>
-              <div className={styles['viewToggle']}>
-                <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')}><LayoutGrid size={18} /></button>
-                <button className={`${styles['viewBtn']} ${viewMode === 'list' ? styles['active'] : ''}`} onClick={() => setViewMode('list')}><List size={18} /></button>
-              </div>
-              <div className={styles['coverSizeToggle']}>
-                <button className={`${styles['coverSizeBtn']} ${coverSize === 'small' ? styles['active'] : ''}`} onClick={() => setCoverSize('small')}>S</button>
-                <button className={`${styles['coverSizeBtn']} ${coverSize === 'medium' ? styles['active'] : ''}`} onClick={() => setCoverSize('medium')}>M</button>
-                <button className={`${styles['coverSizeBtn']} ${coverSize === 'large' ? styles['active'] : ''}`} onClick={() => setCoverSize('large')}>L</button>
-              </div>
-              <ThemeToggle />
-              {!sidebarCollapsed && (
-                <button className={styles['showCategoriesBtn']} onClick={() => setShowCategories(!showCategories)}>
-                  <FolderOpen size={16} /><span>Categories</span>
+              <input
+                type="search"
+                inputMode="search"
+                enterKeyHint="search"
+                autoComplete="off"
+                placeholder="Название, автор, год..."
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+              />
+              {searchQuery !== '' && (
+                <button className={styles['searchClearBtn']} onClick={() => setSearchQuery('')} aria-label="Очистить поиск">
+                  <X size={16} />
                 </button>
               )}
+            </div>
+
+            {/* Row 2 on desktop: everything that changes how the grid is shown. */}
+            <div className={styles['headerTools']}>
+              <button
+                className={`${styles['showCategoriesBtn']} ${showCategories ? styles['showCategoriesBtnActive'] : ''}`}
+                onClick={() => setShowCategories(!showCategories)}
+                aria-pressed={showCategories}
+                title={showCategories ? 'Скрыть категории' : 'Показать категории'}
+              >
+                <FolderOpen size={16} /><span>Категории</span>
+              </button>
+              <div className={styles['coverSizeToggle']} role="group" aria-label="Размер обложек">
+                <button className={`${styles['coverSizeBtn']} ${coverSize === 'small' ? styles['active'] : ''}`} onClick={() => setCoverSize('small')} title="Мелкие обложки">S</button>
+                <button className={`${styles['coverSizeBtn']} ${coverSize === 'medium' ? styles['active'] : ''}`} onClick={() => setCoverSize('medium')} title="Средние обложки">M</button>
+                <button className={`${styles['coverSizeBtn']} ${coverSize === 'large' ? styles['active'] : ''}`} onClick={() => setCoverSize('large')} title="Крупные обложки">L</button>
+              </div>
+              <div className={styles['viewToggle']} role="group" aria-label="Вид списка">
+                <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')} title="Сетка" aria-label="Сетка"><LayoutGrid size={18} /></button>
+                <button className={`${styles['viewBtn']} ${viewMode === 'list' ? styles['active'] : ''}`} onClick={() => setViewMode('list')} title="Список" aria-label="Список"><List size={18} /></button>
+              </div>
               <div className={styles['sortControls']}>
-                <select value={`${sortBy}-${sortOrder}`} onChange={e => { const [by, order] = e.target.value.split('-') as [typeof sortBy, typeof sortOrder]; setSortBy(by); setSortOrder(order); setCurrentPage(1); }} className={styles['sortSelect']}>
+                <select value={`${sortBy}-${sortOrder}`} onChange={e => { const [by, order] = e.target.value.split('-') as [typeof sortBy, typeof sortOrder]; setSortBy(by); setSortOrder(order); setCurrentPage(1); }} className={styles['sortSelect']} aria-label="Сортировка">
                   <option value="title-asc">Название А-Я</option>
                   <option value="title-desc">Название Я-А</option>
                   <option value="author-asc">Автор А-Я</option>
@@ -545,14 +652,6 @@ export default function LibraryPage() {
                   <option value="size-asc">Сначала маленькие</option>
                 </select>
               </div>
-              {canUpload && (
-                <>
-                  <input type="file" multiple accept=".epub,.pdf,.mobi,.azw,.azw3,.fb2,.djvu,.djv,.cbz,.cbr" ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} />
-                  <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()}>
-                    <Upload size={18} /> Добавить книги
-                  </button>
-                </>
-              )}
             </div>
           </div>
 
@@ -562,15 +661,22 @@ export default function LibraryPage() {
               const count = categoryCount(cat.id);
               if (count === 0 && cat.id !== 'all') return null;
               return (
-                <button key={cat.id} className={`${styles['mobileCategoryChip']} ${selectedCategory === cat.id ? styles['mobileCategoryChipActive'] : ''}`} onClick={() => applyCategory(cat.id)}>
+                <button
+                  key={cat.id}
+                  ref={selectedCategory === cat.id ? activeChipRef : null}
+                  className={`${styles['mobileCategoryChip']} ${selectedCategory === cat.id ? styles['mobileCategoryChipActive'] : ''}`}
+                  aria-pressed={selectedCategory === cat.id}
+                  onClick={() => applyCategory(cat.id)}
+                >
                   <span>{cat.icon}</span><span>{cat.name}</span>
                   <span className={styles['mobileCategoryChipCount']}>{count}</span>
                 </button>
               );
             })}
           </div>
+          </div>
 
-          <div className={styles['content']}>
+          <div className={styles['content']} ref={contentRef} onScroll={handleContentScroll}>
             {!loading && refreshing && (
               <div className={styles['loadingState']}>Обновление...</div>
             )}
@@ -604,23 +710,42 @@ export default function LibraryPage() {
             )}
             {!loading && matchedTotal > BOOKS_PER_PAGE && (
               <div className={styles['pagination']}>
-                <button
-                  className={styles['paginationBtn']}
-                  onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
-                  disabled={currentPage === 1}
-                >
-                  Назад
-                </button>
                 <span className={styles['paginationInfo']}>
-                  {pageStart + 1}-{Math.min(pageEnd, matchedTotal)} из {matchedTotal} · страница {currentPage} / {totalPages}
+                  {formatCount(pageStart + 1)}–{formatCount(Math.min(pageEnd, matchedTotal))} из {formatCount(matchedTotal)}
                 </span>
-                <button
-                  className={styles['paginationBtn']}
-                  onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
-                  disabled={currentPage === totalPages}
-                >
-                  Вперёд
-                </button>
+                <div className={styles['paginationControls']}>
+                  <button
+                    className={styles['paginationBtn']}
+                    onClick={() => setCurrentPage(page => Math.max(1, page - 1))}
+                    disabled={currentPage === 1}
+                    aria-label="Предыдущая страница"
+                  >
+                    <ChevronLeft size={16} /> <span>Назад</span>
+                  </button>
+                  {/* Jumping to a page beats clicking "Вперёд" forty times. */}
+                  <div className={styles['paginationPages']}>
+                    {pageWindow(currentPage, totalPages).map((page, index) => page === 'gap' ? (
+                      <span key={`gap-${index}`} className={styles['paginationGap']}>…</span>
+                    ) : (
+                      <button
+                        key={page}
+                        className={`${styles['paginationPage']} ${page === currentPage ? styles['paginationPageActive'] : ''}`}
+                        onClick={() => setCurrentPage(page)}
+                        aria-current={page === currentPage ? 'page' : undefined}
+                      >
+                        {page}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    className={styles['paginationBtn']}
+                    onClick={() => setCurrentPage(page => Math.min(totalPages, page + 1))}
+                    disabled={currentPage === totalPages}
+                    aria-label="Следующая страница"
+                  >
+                    <span>Вперёд</span> <ChevronRight size={16} />
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -650,10 +775,12 @@ export default function LibraryPage() {
           onDismissCloseConfirm={() => setShowUnsavedBookDialog(false)}
           onDiscardChanges={closeBookDetail}
           onOpenReader={b => { setReaderContext(b); setBookDetail(null); }}
+          onDownload={handleDownload}
           onAssignCategory={assignCategory}
           onToggleBroken={toggleBookBroken}
           onAiFill={fillMetadataWithAi}
           canAiFill={canUpload}
+          canEdit={canUpload}
           aiLoading={aiLoading}
           aiError={aiError}
           aiFillState={aiFillState}
@@ -671,7 +798,7 @@ export default function LibraryPage() {
 
       <nav className={styles['mobileBottomNav']}>
         {canSection('drive') && <Link href="/" className={styles['mobileNavItem']}><HardDrive size={22} /><span>Диск</span></Link>}
-        <Link href="/books" className={`${styles['mobileNavItem']} ${styles['mobileNavActive']}`}><BookOpen size={22} /><span>Библиотека</span></Link>
+        <Link href="/books" aria-current="page" className={`${styles['mobileNavItem']} ${styles['mobileNavActive']}`}><BookOpen size={22} /><span>Библиотека</span></Link>
         <Link href="/books/collections" className={styles['mobileNavItem']}><Library size={22} /><span>Подборки</span></Link>
         <button className={styles['mobileNavItem']} onClick={() => setMobileMenuOpen(true)}><Menu size={22} /><span>Меню</span></button>
       </nav>

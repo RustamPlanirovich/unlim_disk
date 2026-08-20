@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { addFavorite, removeFavorite, getFavoriteIds, getFavoriteItems } from "@/lib/diskIndex/db";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { getSessionData } from "@/lib/auth/session";
-import { canUseSection, getAccessProfile } from "@/lib/auth/access";
+import { canAccessItem, canUseSection, getAccessProfile } from "@/lib/auth/access";
+import { getItemById } from "@/lib/diskIndex/db";
 
 export async function GET(req: NextRequest) {
   const groupId = req.nextUrl.searchParams.get("groupId") || getActiveGroupId();
@@ -18,7 +19,9 @@ export async function GET(req: NextRequest) {
   const username = sessionData?.username || 'admin';
 
   const ids = await getFavoriteIds(groupId, username);
-  const rows = await getFavoriteItems(groupId, username);
+  const rows = await getFavoriteItems(groupId, username, {
+    viewerUsername: profile && profile.role !== 'admin' ? profile.username : undefined,
+  });
 
   const items = rows.map((row: any) => {
     if (row.type === "folder") {
@@ -50,8 +53,21 @@ export async function POST(req: NextRequest) {
   const sessionData = await getSessionData(cookie);
   const username = sessionData?.username || 'admin';
 
-  if (action === "add") await addFavorite(groupId, itemId, username);
-  else await removeFavorite(groupId, itemId, username);
+  if (action === "add") {
+    // A favourite returns the whole item row when the list is read, so adding
+    // one has to be gated the same way opening the item is. Without this a user
+    // could favourite a guessed id and read back another user's filename, size
+    // and path from their own favourites list.
+    const profile = await getAccessProfile(req);
+    const item = profile ? await getItemById(groupId, itemId) : null;
+    if (!profile || !item || !canAccessItem(profile, item)) {
+      return NextResponse.json({ error: "not found" }, { status: 404 });
+    }
+    await addFavorite(groupId, itemId, username);
+  } else {
+    // Removal only ever touches this caller's own row, so it needs no gate.
+    await removeFavorite(groupId, itemId, username);
+  }
 
   return NextResponse.json({ ok: true });
 }

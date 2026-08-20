@@ -39,15 +39,27 @@ async function migrate(): Promise<void> {
       deleted_at bigint,
       tags text,
       is_broken integer DEFAULT 0,
+      owner_username text,
       PRIMARY KEY (group_id, id)
     )
   `);
+  // The column is listed above for a fresh database and added here for one that
+  // already exists — `CREATE TABLE IF NOT EXISTS` does neither on its own.
+  await query(`ALTER TABLE items ADD COLUMN IF NOT EXISTS owner_username text`);
   // The library lists a folder at a time and hides deleted rows; the drive
   // pages through a whole group. Both are covered here.
   await query(`CREATE INDEX IF NOT EXISTS idx_items_group_path ON items (group_id, path) WHERE deleted_at IS NULL`);
   await query(`CREATE INDEX IF NOT EXISTS idx_items_group_type ON items (group_id, type) WHERE deleted_at IS NULL`);
   await query(`CREATE INDEX IF NOT EXISTS idx_items_group_deleted ON items (group_id, deleted_at)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_items_name_lower ON items (group_id, lower(name))`);
+  // Personal storage asks two questions: "what is in this user's folder" and
+  // "how much does this user hold". Both are answered from this index, and it
+  // stays small because the shared space — the overwhelming majority of rows —
+  // is excluded from it entirely.
+  await query(`
+    CREATE INDEX IF NOT EXISTS idx_items_owner ON items (owner_username, path)
+    WHERE deleted_at IS NULL AND owner_username IS NOT NULL
+  `);
 
   await query(`
     CREATE TABLE IF NOT EXISTS favorites (
@@ -83,9 +95,41 @@ async function migrate(): Promise<void> {
       category text,
       tags text,
       is_broken integer NOT NULL,
+      owner_username text,
       PRIMARY KEY (group_id, upload_id, chunk_index)
     )
   `);
+  await query(`ALTER TABLE rebuild_chunks ADD COLUMN IF NOT EXISTS owner_username text`);
+  // Quotas live in this database rather than next to the user accounts in
+  // SQLite for one reason: a reservation has to be released in the same
+  // transaction that inserts the finished file's row. Two databases cannot do
+  // that, and any gap between the two writes is a leaked or a double-counted
+  // reservation.
+  await query(`
+    CREATE TABLE IF NOT EXISTS user_quotas (
+      username text PRIMARY KEY,
+      limit_bytes bigint NOT NULL,
+      group_id text NOT NULL,
+      created_at bigint NOT NULL,
+      updated_at bigint NOT NULL
+    )
+  `);
+  // One row per upload in flight. Without it a user could open any number of
+  // parallel sessions that each pass the check on their own and together blow
+  // through the limit — nothing is written to `items` until finalize, so usage
+  // alone cannot see them coming.
+  await query(`
+    CREATE TABLE IF NOT EXISTS quota_reservations (
+      upload_id text PRIMARY KEY,
+      username text NOT NULL,
+      bytes bigint NOT NULL,
+      created_at bigint NOT NULL,
+      expires_at bigint NOT NULL
+    )
+  `);
+  await query(`CREATE INDEX IF NOT EXISTS idx_quota_reservations_username ON quota_reservations (username)`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_quota_reservations_expires ON quota_reservations (expires_at)`);
+
   logger.info('Disk index schema ready');
 }
 

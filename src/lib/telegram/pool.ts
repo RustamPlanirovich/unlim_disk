@@ -1,7 +1,5 @@
 import { TelegramClient, Api } from "telegram";
-import { StringSession } from "telegram/sessions";
-import { ConnectionTCPFull } from "telegram/network";
-import { PromisedNetSockets } from "telegram/extensions";
+import { StringSession } from "@/lib/telegram/gramjs";
 import { getStateDb } from "../state/db";
 import { getFloodWaitSeconds } from "./floodWait";
 import { createLogger } from "../logger";
@@ -85,11 +83,38 @@ class ManagedSessionClient {
     this.connectPromise = (async () => {
       try {
         await this.client.connect();
+        await this.primeEntityCache();
       } finally {
         this.connectPromise = null;
       }
     })();
     return this.connectPromise;
+  }
+
+  /**
+   * Teaches this session which channels it can see.
+   *
+   * A channel is addressed by id *and* access hash, and a session only knows the
+   * hash for channels it has encountered. Asked for one it has never seen,
+   * gramjs falls back to `channels.GetChannels` with no usable hash, and
+   * Telegram answers CHANNEL_INVALID — which reads like "you are not a member"
+   * and is nothing of the kind: the account can be a member of every group and
+   * still fail, because the failure is about the session's own cache.
+   *
+   * `getDialogs` returns the dialog list with hashes attached and gramjs records
+   * them, so one call after connecting is enough. Failure is logged and
+   * swallowed: a session that could not prime its cache is still usable for
+   * everything that does not need to resolve a channel by bare id.
+   */
+  private async primeEntityCache(): Promise<void> {
+    try {
+      await this.client.getDialogs({ limit: 100 });
+    } catch (error) {
+      logger.warn('Could not prime the entity cache for a session', {
+        sessionId: this.id,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }
 
@@ -139,8 +164,6 @@ class TelegramSessionPool {
           logger.info("Importing legacy Telegram session into pool...");
           const testClient = new TelegramClient(new StringSession(legacySession), apiId, apiHash, {
             connectionRetries: 3,
-            connection: ConnectionTCPFull,
-            networkSocket: PromisedNetSockets,
           });
 
           try {
@@ -177,8 +200,6 @@ class TelegramSessionPool {
           connectionRetries: 5,
           requestRetries: 5,
           autoReconnect: true,
-          connection: ConnectionTCPFull,
-          networkSocket: PromisedNetSockets,
         });
 
         const managed = new ManagedSessionClient(
@@ -253,8 +274,6 @@ class TelegramSessionPool {
 
     const testClient = new TelegramClient(new StringSession(sessionString), apiId, apiHash, {
       connectionRetries: 3,
-      connection: ConnectionTCPFull,
-      networkSocket: PromisedNetSockets,
     });
 
     await testClient.connect();
@@ -299,8 +318,6 @@ class TelegramSessionPool {
       connectionRetries: 5,
       requestRetries: 5,
       autoReconnect: true,
-      connection: ConnectionTCPFull,
-      networkSocket: PromisedNetSockets,
     });
 
     const managed = new ManagedSessionClient(id, newClient, 'active');
@@ -420,6 +437,63 @@ class TelegramSessionPool {
     } finally {
       managedClient.activeRequests--;
     }
+  }
+
+  /**
+   * Runs a call on each available session until one of them accepts it.
+   *
+   * `execute` load-balances, which is right for anything the accounts can do
+   * interchangeably — and wrong for editing a message. Telegram lets only the
+   * author edit, so an edit dispatched to the other account comes back
+   * MESSAGE_AUTHOR_REQUIRED; with two accounts in the pool that is a coin flip
+   * on every rename, move and metadata change. Nothing records which account
+   * sent which message, so the reliable answer available without a schema change
+   * is to ask each of them in turn.
+   *
+   * The callback receives the client rather than a method name, because a raw
+   * request often has to be built against that particular account: `peer` needs
+   * an access hash, and only the account's own entity cache has it.
+   *
+   * `shouldTryNext` decides which failures mean "wrong account, ask another" as
+   * opposed to a real error that every account would give.
+   */
+  async runAcrossSessions<T>(
+    run: (client: TelegramClient) => Promise<T>,
+    shouldTryNext: (error: unknown) => boolean,
+    label = 'call',
+  ): Promise<T> {
+    const candidates = this.clients.filter(c => c.isAvailable());
+    if (candidates.length === 0) {
+      throw new Error('No Telegram session is available');
+    }
+
+    let lastError: unknown;
+    logger.debug('Trying call across sessions', { label, sessions: candidates.map(c => c.id) });
+
+    for (const managedClient of candidates) {
+      if (!managedClient.client.connected) await managedClient.connect();
+      try {
+        managedClient.activeRequests++;
+        managedClient.totalRequests++;
+        const result = await run(managedClient.client);
+        managedClient.successfulRequests++;
+        return result;
+      } catch (error) {
+        managedClient.failedRequests++;
+        lastError = error;
+        if (!shouldTryNext(error)) throw error;
+        // Which account refused, and why — the only way to tell "the other
+        // account authored it" from "this account cannot see the group at all".
+        logger.warn('Session declined the call, trying the next one', {
+          sessionId: managedClient.id,
+          label,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        managedClient.activeRequests--;
+      }
+    }
+    throw lastError;
   }
 
   private async selectClient(methodName: string): Promise<ManagedSessionClient> {

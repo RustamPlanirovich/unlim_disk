@@ -50,16 +50,36 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Sharing is disabled for your account" }, { status: 403 });
     }
 
-    if (restrictFolders) {
-      return NextResponse.json({ error: "Access to folders is restricted" }, { status: 403 });
-    }
-
     const validatedFolderPath = validatePath(folderPath);
 
-    // Verify path access
-    const { isPathAllowed } = await import("@/lib/auth/userDb");
-    if (!isPathAllowed(validatedFolderPath, allowedPathsStr)) {
+    // A folder token names a path rather than an item, so the ownership rule has
+    // to be read off the path here.
+    //
+    // Two things are being prevented. A public link aimed into someone else's
+    // personal space, or at the personal root itself — which `isPathAllowed`
+    // would have waved through for any account with a blank `allowed_paths`.
+    // And, in the other direction, the shared-space path ACL being applied to a
+    // user's own folder, which would stop them sharing what is theirs.
+    const { isPersonalPath, ownerFromPath } = await import("@/lib/userspace/paths");
+    const isAdmin = hasLocal || sessionData?.role === 'admin';
+    const isOwnPersonal = !isAdmin && ownerFromPath(validatedFolderPath) === username;
+
+    if (isPersonalPath(validatedFolderPath) && !isAdmin && !isOwnPersonal) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    // `restrict_folders` describes the shared drive — it is how an admin hides
+    // shared folders from an account. Applying it to the account's own personal
+    // folder would leave them unable to share what is theirs, so both it and the
+    // path ACL are skipped there.
+    if (!isOwnPersonal) {
+      if (restrictFolders) {
+        return NextResponse.json({ error: "Access to folders is restricted" }, { status: 403 });
+      }
+      const { isPathAllowed } = await import("@/lib/auth/userDb");
+      if (!isPathAllowed(validatedFolderPath, allowedPathsStr)) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      }
     }
 
     const ttlMs = TTL_OPTIONS[ttl] ?? DEFAULT_TTL_MS;

@@ -37,10 +37,10 @@ export default function BookReaderModal({ book, onClose }: BookReaderModalProps)
             {book.author && <span className={styles["readerAuthor"]}> by {book.author}</span>}
           </div>
           <div className={styles["readerActions"]}>
-            <button className={styles["actionBtn"]} onClick={() => downloadBook(book)}>
-              <Download size={16} /> Download
+            <button className={styles["actionBtn"]} onClick={() => downloadBook(book)} title="Скачать" aria-label="Скачать">
+              <Download size={16} /> <span className={styles["readerActionLabel"]}>Скачать</span>
             </button>
-            <button className={styles["closeBtn"]} onClick={onClose}>
+            <button className={styles["closeBtn"]} onClick={onClose} title="Закрыть" aria-label="Закрыть">
               <X size={24} />
             </button>
           </div>

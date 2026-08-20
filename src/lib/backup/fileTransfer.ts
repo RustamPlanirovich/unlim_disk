@@ -1,5 +1,6 @@
 import { Api } from 'telegram';
-import { CustomFile } from 'telegram/client/uploads';
+import { CustomFile } from '@/lib/telegram/gramjs';
+import { editCaptionWithAnyAccount } from '@/lib/drive/messageMetadata';
 import { addItem, removeItems } from '@/lib/diskIndex/operations';
 import { findBackupTargetItem } from '@/lib/diskIndex/db';
 import { assertGroupCanAcceptUpload } from '@/lib/groups/limits';
@@ -86,6 +87,11 @@ function buildSingleFileMetadata(file: DiskIndexFileItem): string {
   return JSON.stringify(cleanMetadataObject({
     filename: file.filename,
     path: file.path,
+    // Ownership travels with the copy. Without it a personal file lands in the
+    // backup group as shared content: the rows there are rebuilt from these
+    // captions, so promoting or restoring that group would hand every user's
+    // private files to anyone with drive access.
+    owner: file.owner,
     mimeType: file.mimeType,
     description: file.description,
     author: file.author,
@@ -106,6 +112,7 @@ function buildChunkMetadataObj(file: DiskIndexFileItem, uploadId: string, chunkI
     filename: file.filename,
     originalFilename: file.filename,
     path: file.path,
+    owner: file.owner,
     uploadId,
     chunkIndex,
     totalChunks,
@@ -137,7 +144,8 @@ function hasSameBackupMetadata(source: DiskIndexFileItem, target: DiskIndexFileI
     (source.coverUrl ?? '') === (target.coverUrl ?? '') &&
     (source.category ?? '') === (target.category ?? '') &&
     Boolean(source.isBroken) === Boolean(target.isBroken) &&
-    sameArray(source.tags, target.tags)
+    sameArray(source.tags, target.tags) &&
+    (source.owner ?? '') === (target.owner ?? '')
   );
 }
 
@@ -154,6 +162,11 @@ function withSyncedMetadata(
     sourceGroupId,
     sourceMessageId: source.id,
   };
+
+  // Taken from the source rather than left as the target's: a copy made before
+  // personal storage existed has no owner, and drift sync is where it catches up.
+  if (source.owner !== undefined) synced.owner = source.owner;
+  else delete synced.owner;
 
   delete synced.description;
   delete synced.author;
@@ -234,11 +247,9 @@ async function syncMetadataToTarget(
     if (msg.message === nextCaption) continue;
 
     try {
-      await client.invoke(new Api.messages.EditMessage({
-        peer: targetGroupId,
-        id: msg.id,
-        message: nextCaption,
-      }));
+      // Whichever account authored the copy has to be the one editing it, and
+      // the peer needs that account's own access hash.
+      await editCaptionWithAnyAccount(targetGroupId, msg.id, nextCaption);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // The row points at a message that no longer exists — the index is stale,
@@ -476,6 +487,7 @@ export async function uploadFileToTarget(
           ...(file.category !== undefined ? { category: file.category } : {}),
           ...(file.tags !== undefined ? { tags: file.tags } : {}),
           ...(file.isBroken !== undefined ? { isBroken: file.isBroken } : {}),
+          ...(file.owner !== undefined ? { owner: file.owner } : {}),
           isChunked: true,
           chunkIds: newChunkIds,
           sourceGroupId,
@@ -517,6 +529,7 @@ export async function uploadFileToTarget(
         ...(file.category !== undefined ? { category: file.category } : {}),
         ...(file.tags !== undefined ? { tags: file.tags } : {}),
         ...(file.isBroken !== undefined ? { isBroken: file.isBroken } : {}),
+        ...(file.owner !== undefined ? { owner: file.owner } : {}),
         sourceGroupId,
         sourceMessageId: file.id,
       }, { skipBookSync: true });
