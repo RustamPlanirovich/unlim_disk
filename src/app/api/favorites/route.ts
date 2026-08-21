@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { addFavorite, removeFavorite, getFavoriteIds, getFavoriteItems } from "@/lib/diskIndex/db";
+import { addFavorite, removeFavorite, getFavoriteIdsByDisk, getFavoriteItems } from "@/lib/diskIndex/db";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { getSessionData } from "@/lib/auth/session";
-import { canAccessItem, canUseGroup, canUseSection, defaultGroupIdFor, getAccessProfile } from "@/lib/auth/access";
+import {
+  browsableDisksFor, canAccessItem, canUseGroup, canUseSection, defaultGroupIdFor, getAccessProfile,
+} from "@/lib/auth/access";
 import { getItemById } from "@/lib/diskIndex/db";
 
 export async function GET(req: NextRequest) {
@@ -11,34 +13,37 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  // The default disk follows the caller's grant rather than being the active
-  // one unconditionally, so a user who was given only a secondary disk sees
-  // their favourites from it.
-  const groupId = req.nextUrl.searchParams.get("groupId")
-    || (profile ? defaultGroupIdFor(profile) : getActiveGroupId());
-  if (!groupId) return NextResponse.json({ items: [], ids: [] });
-
-  // The id may come off the query, so it needs the same grant a listing of that
-  // disk needs — the rows below carry names, sizes and paths.
-  if (profile && !canUseGroup(profile, groupId)) {
+  // Without an explicit disk the list spans every disk the caller can reach,
+  // because that is what the favourites page shows — one list, each row labelled
+  // with the disk it is on. Naming a disk narrows it, which is what the drive and
+  // the library do when all they need is "which ids here are starred".
+  const requestedDisk = req.nextUrl.searchParams.get("groupId");
+  if (requestedDisk && profile && !canUseGroup(profile, requestedDisk)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+
+  const reachable = profile
+    ? browsableDisksFor(profile, { includeBackup: true }).map(disk => disk.id)
+    : [getActiveGroupId()].filter(Boolean);
+  const scope = requestedDisk ? [requestedDisk] : reachable;
+  if (scope.length === 0) return NextResponse.json({ items: [], ids: [], idsByDisk: {}, disks: [] });
 
   const cookie = req.cookies.get('ud_session')?.value;
   const sessionData = await getSessionData(cookie);
   const username = sessionData?.username || 'admin';
 
-  const ids = await getFavoriteIds(groupId, username);
-  const rows = await getFavoriteItems(groupId, username, {
+  const idsByDisk = await getFavoriteIdsByDisk(scope, username);
+  const rows = await getFavoriteItems(scope, username, {
     viewerUsername: profile && profile.role !== 'admin' ? profile.username : undefined,
   });
 
   const items = rows.map((row: any) => {
+    const groupId = String(row.group_id);
     if (row.type === "folder") {
-      return { id: row.id, type: "folder", name: row.name, path: row.path, date: row.date };
+      return { id: row.id, groupId, type: "folder", name: row.name, path: row.path, date: row.date };
     }
     return {
-      id: row.id, type: "file", filename: row.name, size: row.size ?? 0,
+      id: row.id, groupId, type: "file", filename: row.name, size: row.size ?? 0,
       mimeType: row.mime_type ?? "application/octet-stream", date: row.date,
       path: row.path, description: row.description ?? undefined,
       author: row.author ?? undefined, year: row.year ?? undefined,
@@ -48,7 +53,13 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  return NextResponse.json({ items, ids });
+  // `ids` stays a flat list for the callers that asked about a single disk and
+  // only want to know which of its ids are starred. It is the union when several
+  // disks are in scope, which is why it must not be used to decide anything then
+  // — `idsByDisk` is. The disk names travel once, for the labels.
+  const flatIds = Object.values(idsByDisk).flat();
+  const disks = profile ? browsableDisksFor(profile, { includeBackup: true }) : [];
+  return NextResponse.json({ items, ids: flatIds, idsByDisk, disks });
 }
 
 export async function POST(req: NextRequest) {

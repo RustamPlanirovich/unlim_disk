@@ -5,6 +5,7 @@ import { float32ArrayToBuffer } from './embeddingProvider';
 import { isPermanentFailure, stripPermanentPrefix } from './permanentError';
 import { deleteStaleEmbeddings } from './embeddingStore';
 import { getJobCounts, listFailedJobs } from './jobStore';
+import { getActiveGroupId } from '@/lib/groups/storage';
 import {
   countBooks as countBooksInStore,
   countBooksWithOtherEmbeddingModel,
@@ -118,12 +119,14 @@ function initDb(database: Database.Database): void {
     );
 
     CREATE TABLE IF NOT EXISTS book_user_state (
-      book_id INTEGER PRIMARY KEY,
+      group_id TEXT NOT NULL,
+      book_id INTEGER NOT NULL,
       status TEXT NOT NULL DEFAULT 'unread',
       rating INTEGER,
       notes TEXT,
       read_at INTEGER,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (group_id, book_id)
     );
 
     CREATE TABLE IF NOT EXISTS book_edition_groups (
@@ -156,6 +159,61 @@ function initDb(database: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_book_rec_ratings_group ON book_recommendation_ratings(group_id, updated_at);
   `);
+
+  migrateUserStateToDisks(database);
+}
+
+/**
+ * Adds the disk to the reading state of an installation that predates a second
+ * one.
+ *
+ * The table keyed rows by book id alone, and a book id is a Telegram message id
+ * — unique inside a disk and not across them. Marking one book read therefore
+ * marked whatever book shares its id on every other disk. The two readers that
+ * aggregate this compensated by re-checking each id against the library in
+ * Postgres, so counts were right; a write never was.
+ *
+ * SQLite cannot add a column to a primary key, so the table is rebuilt. Existing
+ * rows are attributed to the active disk, which is not a guess: they were
+ * written when it was the only one.
+ */
+function migrateUserStateToDisks(database: Database.Database): void {
+  const columns = database.prepare(`PRAGMA table_info(book_user_state)`).all() as Array<{ name: string }>;
+  if (columns.length === 0 || columns.some(column => column.name === 'group_id')) return;
+
+  let activeGroupId = '';
+  try {
+    activeGroupId = getActiveGroupId();
+  } catch {
+    // No disk configured yet: the rows cannot be attributed, and an install in
+    // that state has no library to have read anything from.
+  }
+
+  database.exec('BEGIN');
+  try {
+    database.exec(`
+      CREATE TABLE book_user_state_next (
+        group_id TEXT NOT NULL,
+        book_id INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unread',
+        rating INTEGER,
+        notes TEXT,
+        read_at INTEGER,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, book_id)
+      )
+    `);
+    database.prepare(`
+      INSERT INTO book_user_state_next (group_id, book_id, status, rating, notes, read_at, updated_at)
+      SELECT ?, book_id, status, rating, notes, read_at, updated_at FROM book_user_state
+    `).run(activeGroupId);
+    database.exec('DROP TABLE book_user_state');
+    database.exec('ALTER TABLE book_user_state_next RENAME TO book_user_state');
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 const DEFAULT_SEARCH_WEIGHTS: SearchWeights = {
@@ -871,65 +929,63 @@ function clampWeight(value: unknown, fallback: number): number {
   return Math.max(0, Math.min(1, numeric));
 }
 
-export function getBookUserState(bookId: number): BookUserState | null {
+export function getBookUserState(groupId: string, bookId: number): BookUserState | null {
   const database = getBookSearchDb();
   const row = database.prepare(`
     SELECT book_id, status, rating, notes, read_at, updated_at
     FROM book_user_state
-    WHERE book_id = ?
-  `).get(bookId) as any;
+    WHERE group_id = ? AND book_id = ?
+  `).get(groupId, bookId) as any;
   if (!row) return null;
   return rowToBookUserState(row);
 }
 
-export function listBookUserStates(bookIds: number[]): BookUserState[] {
+export function listBookUserStates(groupId: string, bookIds: number[]): BookUserState[] {
   if (bookIds.length === 0) return [];
   const database = getBookSearchDb();
   const placeholders = bookIds.map(() => '?').join(',');
   const rows = database.prepare(`
     SELECT book_id, status, rating, notes, read_at, updated_at
     FROM book_user_state
-    WHERE book_id IN (${placeholders})
-  `).all(...bookIds) as any[];
+    WHERE group_id = ? AND book_id IN (${placeholders})
+  `).all(groupId, ...bookIds) as any[];
   return rows.map(rowToBookUserState);
 }
 
 export function setBookUserState(input: {
+  groupId: string;
   bookId: number;
   status?: BookUserState['status'];
   rating?: number | null;
   notes?: string;
 }): BookUserState {
   const database = getBookSearchDb();
-  const existing = getBookUserState(input.bookId);
+  const existing = getBookUserState(input.groupId, input.bookId);
   const status = input.status ?? existing?.status ?? 'unread';
   const rating = input.rating === undefined ? existing?.rating ?? null : input.rating;
   const notes = input.notes === undefined ? existing?.notes ?? '' : input.notes;
   const now = Date.now();
   const readAt = status === 'read' ? (existing?.readAt ?? now) : (status === 'unread' ? null : existing?.readAt ?? null);
   database.prepare(`
-    INSERT INTO book_user_state (book_id, status, rating, notes, read_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(book_id) DO UPDATE SET
+    INSERT INTO book_user_state (group_id, book_id, status, rating, notes, read_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(group_id, book_id) DO UPDATE SET
       status = excluded.status,
       rating = excluded.rating,
       notes = excluded.notes,
       read_at = excluded.read_at,
       updated_at = excluded.updated_at
-  `).run(input.bookId, status, rating, notes, readAt, now);
-  return getBookUserState(input.bookId)!;
+  `).run(input.groupId, input.bookId, status, rating, notes, readAt, now);
+  return getBookUserState(input.groupId, input.bookId)!;
 }
 
-export async function listReadBookIds(groupId: string): Promise<number[]> {
+export function listReadBookIds(groupId: string): number[] {
+  // The rows carry their disk now, so this no longer has to ask Postgres which
+  // of these ids belong to the group before trusting them.
   const rows = getBookSearchDb().prepare(`
-    SELECT book_id FROM book_user_state WHERE status = 'read'
-  `).all() as Array<{ book_id: number }>;
-  const ids = rows.map(row => Number(row.book_id));
-  if (ids.length === 0) return [];
-  // Reading state is per person and stays local; which group a book belongs to
-  // is a fact about the library, and that moved to Postgres.
-  const books = await getBooksByIds(groupId, ids);
-  return books.map(book => Number(book.id));
+    SELECT book_id FROM book_user_state WHERE group_id = ? AND status = 'read'
+  `).all(groupId) as Array<{ book_id: number }>;
+  return rows.map(row => Number(row.book_id));
 }
 
 function rowToBookUserState(row: any): BookUserState {
@@ -1049,17 +1105,12 @@ export async function getExtendedBookSearchStats(
     FROM book_edition_groups
     WHERE group_id = ?
   `).get(groupId) as { editionGroupCount: number | null; duplicateBookCount: number | null };
-  // Reading state is local and small, so it is counted here and narrowed to
-  // the group afterwards rather than joined across two databases.
   const userStates = database.prepare(`
-    SELECT book_id, status, rating FROM book_user_state
-  `).all() as Array<{ book_id: number; status: string; rating: number | null }>;
-  const groupBookIds = new Set((await getBooksByIds(groupId, userStates.map(row => Number(row.book_id))))
-    .map(book => Number(book.id)));
-  const inGroup = userStates.filter(row => groupBookIds.has(Number(row.book_id)));
+    SELECT status, rating FROM book_user_state WHERE group_id = ?
+  `).all(groupId) as Array<{ status: string; rating: number | null }>;
   const userStateRow = {
-    readBookCount: inGroup.filter(row => row.status === 'read').length,
-    ratedBookCount: inGroup.filter(row => row.rating != null).length,
+    readBookCount: userStates.filter(row => row.status === 'read').length,
+    ratedBookCount: userStates.filter(row => row.rating != null).length,
   };
 
   return {

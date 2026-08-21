@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { canAccessItem, canUseSection, getAccessProfile, isAdminRequest } from '@/lib/auth/access';
 import { ensureDiskIndexReady, invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex, queueIndexBackup } from '@/lib/diskIndex/storage';
 import { countGroupFiles, listGroupFiles, updateFileMetadata } from '@/lib/diskIndex/db';
-import { getActiveGroupId, loadGroups } from '@/lib/groups/storage';
+import { getActiveGroupId, loadGroups, resolveGroupId } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 import { createLogger } from '@/lib/logger';
 import { syncBookSearchIndex, syncBookSearchIndexForIds } from '@/lib/books/indexer';
@@ -121,9 +121,16 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const { ids, ...fields } = await req.json() as { ids: number[]; [key: string]: any };
+    const { ids, groupId: requestedGroupId, ...fields } = await req.json() as {
+      ids: number[]; groupId?: string; [key: string]: any;
+    };
     if (!ids || ids.length === 0) {
       return NextResponse.json({ error: 'ids required' }, { status: 400 });
+    }
+    // See /api/metadata: the disk is part of what identifies these items.
+    const groupId = resolveGroupId(requestedGroupId);
+    if (!groupId) {
+      return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
     }
 
     const ALLOWED = ['filename', 'author', 'year', 'description', 'coverUrl', 'category', 'path', 'tags', 'isBroken'];
@@ -132,7 +139,6 @@ export async function PATCH(req: NextRequest) {
       if (key in fields) update[key] = fields[key];
     }
 
-    const groupId = getActiveGroupId();
     await updateFileMetadata(groupId, ids, update);
     await syncBookSearchIndexForIds(groupId, ids);
     invalidateDiskIndexCache(groupId);

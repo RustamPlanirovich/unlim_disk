@@ -1,5 +1,7 @@
 export interface BookItem {
   id: number;
+  /** Which disk the book is on; see DriveItem.groupId. */
+  groupId?: string;
   type: 'file';
   filename: string;
   size?: number;

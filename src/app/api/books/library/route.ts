@@ -1,9 +1,11 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { canAccessItem, canUseSection, getAccessProfile, type AccessProfile } from '@/lib/auth/access';
-import { countBooks, getBookFacets, listBooks, listBooksByIds, type BookQuery, type BookSortField } from '@/lib/diskIndex/db';
+import { canAccessItem, canUseSection, getAccessProfile, browsableDisksFor, type AccessProfile } from '@/lib/auth/access';
+import {
+  countBooks, getBookFacets, listBooks, listBooksByIds,
+  type BookQuery, type BookSortField, type LibraryBook,
+} from '@/lib/diskIndex/db';
 import type { BookFacets } from '@/lib/books/types';
 import { ensureDiskIndexReady } from '@/lib/diskIndex/storage';
-import { getActiveGroupId } from '@/lib/groups/storage';
 import { validateSearchQuery, ValidationError } from '@/lib/core/validation';
 import { handleApiError } from '@/lib/api-error';
 import { matchesDiskIndexSearch } from '@/lib/search/search';
@@ -66,7 +68,7 @@ function matchesCategory(item: DiskIndexFileItem, category: string): boolean {
 }
 
 /** The SQL facets, recomputed over the subset of books an ACL leaves visible. */
-function facetsFromItems(items: DiskIndexFileItem[]): BookFacets {
+function facetsFromItems(items: readonly DiskIndexFileItem[]): BookFacets {
   const categories: Record<string, number> = {};
   const authors = new Set<string>();
   let totalSize = 0;
@@ -99,8 +101,25 @@ export async function GET(req: NextRequest) {
     const limit = parseCount(searchParams.get('limit'), DEFAULT_LIMIT, MAX_LIMIT) || DEFAULT_LIMIT;
     const offset = parseCount(searchParams.get('offset'), 0, Number.MAX_SAFE_INTEGER);
 
-    const groupId = getActiveGroupId();
-    await ensureDiskIndexReady(groupId);
+    // The library spans every disk this reader was granted rather than the
+    // active one alone, so a book's disk is part of what comes back: with two
+    // disks in one list, "which one is this on" stops being obvious. The names
+    // travel once, in `disks`, not repeated on every row.
+    const disks = browsableDisksFor(profile);
+    const requestedDisk = searchParams.get('groupId');
+    if (requestedDisk && !disks.some(disk => disk.id === requestedDisk)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+    const scope = requestedDisk ? [requestedDisk] : disks.map(disk => disk.id);
+    if (scope.length === 0) {
+      return NextResponse.json(
+        { items: [], total: 0, offset: 0, limit, facets: EMPTY_FACETS, disks },
+        { headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+    // In parallel: each disk probes Telegram for a newer index at most once a
+    // minute, and doing that in sequence would put the whole wait on the page.
+    await Promise.all(scope.map(id => ensureDiskIndexReady(id)));
 
     // A single book by id, for links that point at one file rather than at a
     // filtered page — the ACL still decides whether it comes back.
@@ -108,23 +127,23 @@ export async function GET(req: NextRequest) {
     if (requestedIds.length > 0) {
       const found = profile.restrictFiles
         ? []
-        : (await listBooksByIds(groupId, requestedIds)).filter(item => canAccessItem(profile, item));
+        : (await listBooksByIds(scope, requestedIds)).filter(item => canAccessItem(profile, item));
       return NextResponse.json(
-        { items: found, total: found.length, offset: 0, limit: found.length, facets: EMPTY_FACETS },
+        { items: found, total: found.length, offset: 0, limit: found.length, facets: EMPTY_FACETS, disks },
         { headers: { 'Cache-Control': 'no-store' } },
       );
     }
 
     const query: BookQuery = { category, search, sortBy, sortOrder };
 
-    let items: DiskIndexFileItem[];
+    let items: LibraryBook[];
     let total: number;
     let facets: BookFacets;
 
     if (seesEveryFile(profile)) {
-      items = await listBooks(groupId, { ...query, limit, offset });
-      total = await countBooks(groupId, query);
-      facets = await getBookFacets(groupId);
+      items = await listBooks(scope, { ...query, limit, offset });
+      total = await countBooks(scope, query);
+      facets = await getBookFacets(scope);
     } else if (profile.restrictFiles) {
       // No file is visible to this caller, so there is nothing to read at all.
       items = [];
@@ -135,7 +154,7 @@ export async function GET(req: NextRequest) {
       // the requested order and filtered here — the same check the rest of the
       // app uses, rather than a second copy of it in SQL. Search and category
       // then reuse the matchers the browser used to run.
-      const visible = (await listBooks(groupId, { sortBy, sortOrder }))
+      const visible = (await listBooks(scope, { sortBy, sortOrder }))
         .filter(item => canAccessItem(profile, item));
       facets = facetsFromItems(visible);
       const matched = visible.filter(item => matchesCategory(item, category) && matchesDiskIndexSearch(item, search));
@@ -144,7 +163,7 @@ export async function GET(req: NextRequest) {
     }
 
     return NextResponse.json(
-      { items, total, offset, limit, facets },
+      { items, total, offset, limit, facets, disks },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error) {

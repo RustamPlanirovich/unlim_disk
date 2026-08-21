@@ -2,14 +2,17 @@ import { NextResponse } from "next/server";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { softRemoveItems, getFolderChildCount, getFolderChildIds } from "@/lib/diskIndex/operations";
 import { getItemsByIds } from "@/lib/diskIndex/db";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { resolveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { handleApiError } from "@/lib/api-error";
 
 export async function POST(req: Request) {
   try {
-    const { id, ids, force } = await req.json();
-    const groupId = getActiveGroupId();
+    const { id, ids, force, groupId: requestedGroupId } = await req.json();
+    // The disk has to come off the request now that a book can live on a
+    // secondary one: ids are unique per disk, so deleting id 34551 "on the
+    // active disk" would remove a different file entirely.
+    const groupId = resolveGroupId(requestedGroupId);
     const idsToDelete: number[] = ids || (id ? [id] : []);
 
     if (!groupId || idsToDelete.length === 0) {

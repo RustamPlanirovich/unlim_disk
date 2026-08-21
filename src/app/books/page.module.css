@@ -1011,6 +1011,25 @@
   color: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 72%, transparent);
 }
 
+/* Метка диска на карточке. Появляется только когда дисков больше одного, и
+   поэтому должна читаться как признак, а не как ещё одна строка метаданных:
+   отсюда фон и усечение — имя диска задаёт администратор, длина непредсказуема,
+   а полное имя есть в подсказке. */
+.bookDisk {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, transparent);
+  color: var(--md-sys-color-primary);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
 /* Small size - smaller meta text */
 .bookGrid[data-size="small"] .bookSize {
   font-size: 0.7rem;

@@ -1,5 +1,13 @@
 export interface DriveItem {
   id: number;
+  /**
+   * Which disk the item is on, when the list it came from spans more than one.
+   *
+   * Absent means "the caller's default disk", which is what every list meant
+   * before there was a second one. Present, it has to travel with the item into
+   * every request about it: ids are message ids, unique per disk only.
+   */
+  groupId?: string;
   type: 'file' | 'folder';
   filename?: string;
   name?: string;
@@ -62,9 +70,13 @@ export const getItemIds = (item: DriveItem) =>
 export const getItemStreamUrl = (item: DriveItem, download = false) => {
   const filename = encodeURIComponent(item.filename || 'download');
   const downloadParam = download ? `&download=true&filename=${filename}` : '';
+  // The disk goes into the URL whenever the item knows it. Without it /api/stream
+  // falls back to the caller's default disk, which is right for a single-disk
+  // list and silently wrong for a book on a secondary one.
+  const groupParam = item.groupId ? `&groupId=${encodeURIComponent(item.groupId)}` : '';
   if (item.isChunked && item.chunkIds?.length) {
     // Use fileId instead of listing all chunk IDs in the URL — scales to 500+ chunks
-    return `/api/stream?fileId=${item.id}${downloadParam}`;
+    return `/api/stream?fileId=${item.id}${downloadParam}${groupParam}`;
   }
-  return `/api/stream?id=${item.id}${downloadParam}`;
+  return `/api/stream?id=${item.id}${downloadParam}${groupParam}`;
 };

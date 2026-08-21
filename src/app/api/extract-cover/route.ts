@@ -4,6 +4,7 @@ import { getTelegramClient } from "@/lib/telegram/client";
 import { createLogger } from "@/lib/logger";
 import { checkItemAccess } from "@/lib/auth/access";
 import { getFileByAnyId } from "@/lib/diskIndex/db";
+import { resolveGroupId } from "@/lib/groups/storage";
 import { loadEpubCover } from "@/lib/books/coverService";
 import { coverCacheKey, withCoverCache } from "@/lib/books/coverCache";
 
@@ -20,7 +21,10 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
     const idsParam = searchParams.get('ids');
-    const groupId = process.env['TELEGRAM_GROUP_ID'];
+    // Was the env group, which is the active disk and nothing else: a cover for
+    // a book on a secondary disk therefore rendered whatever file shared its id
+    // on the primary one, or nothing. checkItemAccess below gates the disk.
+    const groupId = resolveGroupId(searchParams.get('groupId'));
 
     if ((!id && !idsParam) || !groupId) {
       return new Response("Missing params", { status: 400 });

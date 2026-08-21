@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { canAccessItem, canUseSection, getAccessProfile, type AccessProfile } from '@/lib/auth/access';
+import {
+  browsableDisksFor, canAccessItem, canUseSection, defaultGroupIdFor, getAccessProfile, type AccessProfile,
+} from '@/lib/auth/access';
 import { getItemById } from '@/lib/diskIndex/db';
 import { ensureDiskIndexReady } from '@/lib/diskIndex/storage';
-import { getActiveGroupId } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 import {
   deleteBookRecommendation,
@@ -54,6 +55,8 @@ interface CollectionPhase {
 }
 
 interface Collection {
+  /** Which disk the collection and its books live on; the page labels them. */
+  groupId: string;
   id: string;
   title: string;
   topic: string;
@@ -99,7 +102,9 @@ async function resolveBook(profile: AccessProfile, groupId: string, entry: Saved
     bookId: entry.bookId,
     priority: entry.priority,
     keyQuestions: entry.keyQuestions,
-    book,
+    // The disk goes with the book, or the reader modal would stream whatever
+    // file carries this id on the default disk.
+    book: { ...book, groupId },
   };
   if (entry.section) resolved.section = entry.section;
   if (entry.why) resolved.why = entry.why;
@@ -121,6 +126,7 @@ async function toCollection(profile: AccessProfile, groupId: string, saved: Save
   const visibleIds = new Set(books.map(entry => entry.bookId));
   const collection: Collection = {
     id: saved.id,
+    groupId,
     title: saved.title || 'Подборка книг',
     topic: saved.topic,
     reasons: saved.reasons,
@@ -185,18 +191,28 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
-    const groupId = getActiveGroupId();
-    await ensureDiskIndexReady(groupId);
+    // Collections are stored per disk, so the list is the union over every disk
+    // this reader may browse, newest first regardless of which disk it came from.
+    // Each one carries its disk, because with two of them in one list "where does
+    // this book live" is no longer obvious.
+    const disks = browsableDisksFor(profile);
+    await Promise.all(disks.map(disk => ensureDiskIndexReady(disk.id)));
 
-    const resolvedCollections = await Promise.all(
-      loadBookRecommendations(groupId)
-        .filter(saved => isVisibleTo(profile, saved))
-        .map(saved => toCollection(profile, groupId, saved)));
-    const collections = resolvedCollections.filter((collection): collection is Collection => collection !== null);
+    const perDisk = await Promise.all(disks.map(async disk => {
+      const resolved = await Promise.all(
+        loadBookRecommendations(disk.id)
+          .filter(saved => isVisibleTo(profile, saved))
+          .map(saved => toCollection(profile, disk.id, saved)));
+      return resolved.filter((collection): collection is Collection => collection !== null);
+    }));
+    const collections = perDisk.flat().sort((a, b) => b.updatedAt - a.updatedAt);
 
     return NextResponse.json({
       collections,
-      quota: quotaFor(profile, groupId),
+      disks,
+      // The quota belongs to the disk a new collection would be created on,
+      // which is the one POST below writes to.
+      quota: quotaFor(profile, defaultGroupIdFor(profile)),
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return handleApiError(error, 'books collections GET');
@@ -220,7 +236,13 @@ export async function POST(req: NextRequest) {
     }
     const bookCount = normalizeCollectionBookCount(body.bookCount);
 
-    const groupId = getActiveGroupId();
+    // The caller's own default disk, not the active one unconditionally: an
+    // account granted only a secondary disk would otherwise have its collection
+    // generated over a library it cannot read, and then see nothing in it.
+    const groupId = defaultGroupIdFor(profile);
+    if (!groupId) {
+      return NextResponse.json({ error: 'Нет доступного диска для подборки' }, { status: 403 });
+    }
     const quota = quotaFor(profile, groupId);
     if (quota && quota.remaining <= 0) {
       const message = quota.limit === 0

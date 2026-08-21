@@ -584,20 +584,53 @@ export async function removeFavorite(groupId: string, itemId: number, username =
   await query('DELETE FROM favorites WHERE group_id = $1 AND item_id = $2 AND username = $3', [groupId, itemId, username]);
 }
 
-export async function getFavoriteIds(groupId: string, username = 'admin'): Promise<number[]> {
+/**
+ * Which disks a query covers.
+ *
+ * One disk, or several: a reader may be granted more than one, and the library
+ * and the favourites list them together rather than making them pick. Every row
+ * already carries its `group_id`, so this is a widened predicate and not a
+ * second query per disk. An empty list matches nothing, which is the right
+ * answer for an account that was granted no disk at all.
+ */
+export type DiskScope = string | readonly string[];
+
+function diskScopeIds(scope: DiskScope): string[] {
+  return typeof scope === 'string' ? [scope] : [...scope];
+}
+
+/**
+ * Favourite ids grouped by the disk they are on.
+ *
+ * A flat list of ids cannot describe favourites across disks: ids are message
+ * ids, unique per disk and not globally, so the same number names a different
+ * file on each. Grouping is what lets a caller draw a filled star against the
+ * right one.
+ */
+export async function getFavoriteIdsByDisk(
+  scope: DiskScope,
+  username = 'admin',
+): Promise<Record<string, number[]>> {
   await ensureDiskDb();
-  const rows = await query<{ item_id: number }>(
-    'SELECT item_id FROM favorites WHERE group_id = $1 AND username = $2 ORDER BY added_at DESC', [groupId, username]);
-  return rows.map(row => Number(row.item_id));
+  const rows = await query<{ group_id: string; item_id: number }>(
+    `SELECT group_id, item_id FROM favorites
+     WHERE group_id = ANY($1::text[]) AND username = $2 ORDER BY added_at DESC`,
+    [diskScopeIds(scope), username]);
+  const byDisk: Record<string, number[]> = {};
+  for (const row of rows) {
+    const key = String(row.group_id);
+    (byDisk[key] ??= []).push(Number(row.item_id));
+  }
+  return byDisk;
 }
 
 export async function getFavoriteItems(
-  groupId: string,
+  disks: DiskScope,
   username = 'admin',
   scope: DriveScope = {},
 ): Promise<any[]> {
   await ensureDiskDb();
-  const params: unknown[] = [groupId, username];
+  const params: unknown[] = [diskScopeIds(disks), username];
   // The owner rule only, not the whole drive rule: a user's own personal file is
   // a legitimate favourite and lives under the reserved prefix by design.
   const visibility = ownerVisibilitySql(scope.viewerUsername, params, 'i');
@@ -605,7 +638,7 @@ export async function getFavoriteItems(
     `
       SELECT i.* FROM items i
       INNER JOIN favorites f ON f.group_id = i.group_id AND f.item_id = i.id
-      WHERE i.group_id = $1 AND i.deleted_at IS NULL AND f.username = $2${visibility}
+      WHERE i.group_id = ANY($1::text[]) AND i.deleted_at IS NULL AND f.username = $2${visibility}
       ORDER BY f.added_at DESC
     `,
     params,
@@ -1018,9 +1051,26 @@ const BOOK_SORT_SQL: Record<BookSortField, (direction: 'ASC' | 'DESC') => string
  */
 const SHARED_ONLY_SQL = 'owner_username IS NULL';
 
-function bookWhere(groupId: string, queryInput: BookQuery): { sql: string; params: unknown[] } {
-  const params: unknown[] = [groupId];
-  let sql = `group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${SHARED_ONLY_SQL} AND ${BOOK_FILTER_SQL}`;
+/**
+ * A book plus the disk it came from.
+ *
+ * The disk is not part of `DiskIndexItem` on purpose: that type round-trips
+ * through `serializeItem`, and a field the column list does not know about is
+ * how `group_id` and five others once went to the database as NULL. It is
+ * attached here instead, for the callers that list across disks and have to
+ * label what they show.
+ */
+export type LibraryBook = DiskIndexFileItem & { groupId: string };
+
+function toLibraryBook(row: any): LibraryBook | null {
+  const item = deserializeRow(row);
+  if (item.type !== 'file') return null;
+  return { ...item, groupId: String(row.group_id) };
+}
+
+function bookWhere(scope: DiskScope, queryInput: BookQuery): { sql: string; params: unknown[] } {
+  const params: unknown[] = [diskScopeIds(scope)];
+  let sql = `group_id = ANY($1::text[]) AND type = 'file' AND deleted_at IS NULL AND ${SHARED_ONLY_SQL} AND ${BOOK_FILTER_SQL}`;
 
   if (queryInput.category && queryInput.category !== 'all') {
     params.push(queryInput.category);
@@ -1045,9 +1095,9 @@ function bookOrderBy(queryInput: BookQuery): string {
   return BOOK_SORT_SQL[field](direction);
 }
 
-export async function listBooks(groupId: string, queryInput: BookQuery = {}): Promise<DiskIndexFileItem[]> {
+export async function listBooks(scope: DiskScope, queryInput: BookQuery = {}): Promise<LibraryBook[]> {
   await ensureDiskDb();
-  const { sql, params } = bookWhere(groupId, queryInput);
+  const { sql, params } = bookWhere(scope, queryInput);
   const hasLimit = Boolean(queryInput.limit && queryInput.limit > 0);
   if (hasLimit) params.push(queryInput.limit);
   const limitClause = hasLimit ? `LIMIT $${params.length}` : 'LIMIT ALL';
@@ -1056,23 +1106,25 @@ export async function listBooks(groupId: string, queryInput: BookQuery = {}): Pr
   const rows = await query<any>(
     `SELECT * FROM items WHERE ${sql} ORDER BY ${bookOrderBy(queryInput)} ${limitClause} OFFSET $${params.length}`,
     params);
-  return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+  return rows.map(toLibraryBook).filter((item): item is LibraryBook => item !== null);
 }
 
 /** Specific books by id — lets a link carry one book, whatever page it is on. */
-export async function listBooksByIds(groupId: string, ids: number[]): Promise<DiskIndexFileItem[]> {
+export async function listBooksByIds(scope: DiskScope, ids: number[]): Promise<LibraryBook[]> {
   if (ids.length === 0) return [];
   await ensureDiskDb();
+  // Ids are unique per disk, not globally, so the same id can name a different
+  // book on each disk in scope. Both are returned; the caller labels them.
   const rows = await query<any>(
-    `SELECT * FROM items WHERE group_id = $1 AND id = ANY($2::bigint[])
+    `SELECT * FROM items WHERE group_id = ANY($1::text[]) AND id = ANY($2::bigint[])
        AND type = 'file' AND deleted_at IS NULL AND ${SHARED_ONLY_SQL}`,
-    [groupId, ids]);
-  return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+    [diskScopeIds(scope), ids]);
+  return rows.map(toLibraryBook).filter((item): item is LibraryBook => item !== null);
 }
 
-export async function countBooks(groupId: string, queryInput: BookQuery = {}): Promise<number> {
+export async function countBooks(scope: DiskScope, queryInput: BookQuery = {}): Promise<number> {
   await ensureDiskDb();
-  const { sql, params } = bookWhere(groupId, queryInput);
+  const { sql, params } = bookWhere(scope, queryInput);
   const rows = await query<{ count: number }>(`SELECT COUNT(*) AS count FROM items WHERE ${sql}`, params);
   return Number(rows[0]?.count ?? 0);
 }
@@ -1081,9 +1133,9 @@ export async function countBooks(groupId: string, queryInput: BookQuery = {}): P
  * Counters for the category sidebar and the header line. Deliberately over the
  * whole library rather than the current query.
  */
-export async function getBookFacets(groupId: string): Promise<BookFacets> {
+export async function getBookFacets(scope: DiskScope): Promise<BookFacets> {
   await ensureDiskDb();
-  const { sql, params } = bookWhere(groupId, {});
+  const { sql, params } = bookWhere(scope, {});
 
   const totals = await query<{ total: number; totalsize: number; authorcount: number }>(
     `

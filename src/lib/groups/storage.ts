@@ -50,6 +50,27 @@ export function saveGroups(config: GroupsConfig): void {
   transaction(config);
 }
 
+/**
+ * A disk id taken from a request, or the active disk when none was named.
+ *
+ * `null` means the id names no configured disk, and the caller must refuse
+ * rather than fall back: ids are message ids, unique per disk and not globally,
+ * so quietly substituting the active disk would apply the request to whatever
+ * different file happens to carry that id there. That is how an edit to a book
+ * on a secondary disk would rewrite an unrelated book on the primary one.
+ */
+export function resolveGroupId(requested: unknown): string | null {
+  if (typeof requested === 'string' && requested.trim()) {
+    const id = requested.trim();
+    return loadGroups().groups.some(group => group.id === id) ? id : null;
+  }
+  try {
+    return getActiveGroupId();
+  } catch {
+    return null;
+  }
+}
+
 export function getActiveGroupId(): string {
   const { groups } = loadGroups();
   const active = groups.find(g => g.role === 'active');

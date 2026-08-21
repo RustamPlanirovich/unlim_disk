@@ -39,6 +39,8 @@ interface CollectionPhase {
 
 interface Collection {
   id: string;
+  /** Диск, на котором лежит подборка и её книги. */
+  groupId?: string;
   title: string;
   topic: string;
   pitch?: string;
@@ -71,6 +73,8 @@ interface CollectionQuota {
 
 interface CollectionsResponse {
   collections?: Collection[];
+  /** Диски, по которым собран список; нужны для подписи, а не для фильтра. */
+  disks?: Array<{ id: string; name: string }>;
   /** Absent for admins: they generate collections on the analytics screen. */
   quota?: CollectionQuota | null;
   error?: string;
@@ -99,6 +103,7 @@ export default function BookCollectionsPage() {
   const { can: canSection } = useRequireSection("books");
 
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [disks, setDisks] = useState<Array<{ id: string; name: string }>>([]);
   const [quota, setQuota] = useState<CollectionQuota | null>(null);
   const [topic, setTopic] = useState("");
   const [bookCount, setBookCount] = useState(String(DEFAULT_COLLECTION_BOOK_COUNT));
@@ -127,6 +132,7 @@ export default function BookCollectionsPage() {
       const data = await res.json().catch(() => ({})) as CollectionsResponse;
       if (!res.ok) throw new Error(data.error ?? "Не удалось загрузить подборки");
       setCollections(Array.isArray(data.collections) ? data.collections : []);
+      setDisks(Array.isArray(data.disks) ? data.disks : []);
       setQuota(data.quota ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Не удалось загрузить подборки");
@@ -199,6 +205,10 @@ export default function BookCollectionsPage() {
         <p className={styles["compactText"]}>{previewText}</p>
         <div className={styles["compactStats"]}>
           <span>{collection.books.length} книг</span>
+          {/* Диск — только когда их несколько, как и на карточке книги. */}
+          {disks.length > 1 && collection.groupId && (
+            <span>{disks.find(disk => disk.id === collection.groupId)?.name ?? collection.groupId}</span>
+          )}
           {collection.own && <span>моя подборка</span>}
           {collection.studyPlan && <span>план изучения</span>}
         </div>

@@ -153,7 +153,7 @@ async function executeSearchBooks(input: BookSearchQuery): Promise<BookSearchRes
   let merged = mergeCandidates(effectiveQuery, keywordCandidates, semanticCandidates, weights);
 
   if (mergedFilters.excludeRead && groupId) {
-    const readSet = new Set(await listReadBookIds(groupId));
+    const readSet = new Set(listReadBookIds(groupId));
     merged = merged.filter(result => !readSet.has(result.id));
   }
 
@@ -383,7 +383,7 @@ async function loadSemanticCandidates(
 async function selectBooksByIds(ids: number[], groupId?: string, filters?: BookSearchFilters): Promise<any[]> {
   const wanted = ids.filter(Number.isInteger);
   if (wanted.length === 0) return [];
-  const readIds = filters?.excludeRead && groupId ? await listReadBookIds(groupId) : undefined;
+  const readIds = filters?.excludeRead && groupId ? listReadBookIds(groupId) : undefined;
   const filter = buildBookFilter(groupId, filters, 'b', 2, readIds);
   return query<any>(
     `
@@ -397,7 +397,7 @@ async function selectBooksByIds(ids: number[], groupId?: string, filters?: BookS
 }
 
 async function listFilteredBookIds(groupId: string | undefined, filters: BookSearchFilters | undefined, limit: number): Promise<number[]> {
-  const readIds = filters?.excludeRead && groupId ? await listReadBookIds(groupId) : undefined;
+  const readIds = filters?.excludeRead && groupId ? listReadBookIds(groupId) : undefined;
   const filter = buildBookFilter(groupId, filters, 'b', 1, readIds);
   const rows = await query<{ id: number }>(
     `SELECT b.id FROM book_documents b WHERE ${filter.sql} LIMIT $${filter.params.length + 1}`,
@@ -447,7 +447,7 @@ function trimQueryEmbeddingCache(now = Date.now()): void {
 }
 
 async function listQualityCandidates(input: Pick<BookSearchQuery, 'groupId' | 'candidateLimit' | 'filters'>): Promise<CandidateScore[]> {
-  const readIds = input.filters?.excludeRead && input.groupId ? await listReadBookIds(input.groupId) : undefined;
+  const readIds = input.filters?.excludeRead && input.groupId ? listReadBookIds(input.groupId) : undefined;
   const filter = buildBookFilter(input.groupId, input.filters, 'b', 1, readIds);
   const rows = await query<any>(
     `

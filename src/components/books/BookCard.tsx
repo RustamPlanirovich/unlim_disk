@@ -16,10 +16,17 @@ interface BookCardProps {
   /** Omitted when the session has no favourites section — then no star is drawn. */
   onToggleFavorite?: ((book: BookItem) => void) | undefined;
   isFavorite?: boolean | undefined;
+  /**
+   * Name of the disk this book is on, when the list spans more than one.
+   *
+   * Omitted for a single-disk library on purpose: a label that reads the same on
+   * every card is noise, and the whole point of it is telling two apart.
+   */
+  diskName?: string | undefined;
   cover: React.ReactNode;
 }
 
-export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onReader, onDownload, onDelete, onToggleFavorite, isFavorite, cover }: BookCardProps) {
+export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onReader, onDownload, onDelete, onToggleFavorite, isFavorite, diskName, cover }: BookCardProps) {
   const favorite = isFavorite === true;
   return (
     // The whole card is the tap target on touch screens; the cover keeps the
@@ -57,6 +64,7 @@ export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onR
         )}
         <div className={styles['bookMeta']}>
           <span className={styles['bookSize']}>{formatSize(book.size || 0)}</span>
+          {diskName ? <span className={styles['bookDisk']} title={`Диск: ${diskName}`}>{diskName}</span> : null}
           <span className={styles['bookDate']}>{formatDate(book.date)}</span>
         </div>
       </div>

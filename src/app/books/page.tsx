@@ -105,7 +105,12 @@ export default function LibraryPage() {
   const [aiError, setAiError] = useState('');
   const [aiFillState, setAiFillState] = useState<AiFillState>(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const [favoriteIds, setFavoriteIds] = useState<Set<number>>(new Set());
+  // Favourites are keyed "disk:id", not by id: ids are message ids, unique per
+  // disk only, so a flat set of numbers would star the wrong book as soon as a
+  // second disk is in the list.
+  const [favoriteKeys, setFavoriteKeys] = useState<Set<string>>(new Set());
+  const [disks, setDisks] = useState<Array<{ id: string; name: string }>>([]);
+  const [selectedDisk, setSelectedDisk] = useState('');
   // Categories the user added on top of the built-in list, kept server-side so
   // they survive a reload and show up for everyone.
   const [customCategories, setCustomCategories] = useState<BookCategory[]>([]);
@@ -184,7 +189,7 @@ export default function LibraryPage() {
     setChromeHidden(false);
     lastScrollTopRef.current = 0;
     contentRef.current?.scrollTo({ top: 0 });
-  }, [selectedCategory, debouncedSearch, currentPage, sortBy, sortOrder]);
+  }, [selectedCategory, debouncedSearch, currentPage, sortBy, sortOrder, selectedDisk]);
 
   // One request per view: fifty rows plus the counters, whatever the library's
   // size. The whole index used to be pulled into the browser on every load.
@@ -200,6 +205,7 @@ export default function LibraryPage() {
         limit: String(BOOKS_PER_PAGE),
         offset: String((currentPage - 1) * BOOKS_PER_PAGE),
       });
+      if (selectedDisk) params.set('groupId', selectedDisk);
       const res = await fetch(`/api/books/library?${params.toString()}`);
       if (res.status === 401) { router.push('/setup'); return; }
       const data = await res.json();
@@ -209,6 +215,7 @@ export default function LibraryPage() {
       setBooks(Array.isArray(data.items) ? data.items : []);
       setMatchedTotal(Number(data.total) || 0);
       if (data.facets) setFacets(data.facets as BookFacets);
+      if (Array.isArray(data.disks)) setDisks(data.disks as Array<{ id: string; name: string }>);
     } catch {}
     finally {
       if (requestId === requestIdRef.current) {
@@ -216,7 +223,7 @@ export default function LibraryPage() {
         setRefreshing(false);
       }
     }
-  }, [router, selectedCategory, debouncedSearch, sortBy, sortOrder, currentPage]);
+  }, [router, selectedCategory, debouncedSearch, sortBy, sortOrder, currentPage, selectedDisk]);
 
   useEffect(() => { void loadBooks(); }, [loadBooks]);
 
@@ -232,33 +239,45 @@ export default function LibraryPage() {
     let cancelled = false;
     fetch('/api/favorites')
       .then(r => r.json())
-      .then(d => { if (!cancelled) setFavoriteIds(new Set((d.ids || []) as number[])); })
+      .then((d: { idsByDisk?: Record<string, number[]> }) => {
+        if (cancelled) return;
+        const keys = new Set<string>();
+        for (const [disk, ids] of Object.entries(d.idsByDisk ?? {})) {
+          for (const id of ids) keys.add(`${disk}:${id}`);
+        }
+        setFavoriteKeys(keys);
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [canFavorite]);
 
   const toggleFavorite = useCallback(async (book: BookItem) => {
-    const wasFavorite = favoriteIds.has(book.id);
-    setFavoriteIds(prev => {
+    const key = `${book.groupId ?? ''}:${book.id}`;
+    const wasFavorite = favoriteKeys.has(key);
+    setFavoriteKeys(prev => {
       const next = new Set(prev);
-      if (wasFavorite) next.delete(book.id); else next.add(book.id);
+      if (wasFavorite) next.delete(key); else next.add(key);
       return next;
     });
     try {
       const res = await fetch('/api/favorites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: wasFavorite ? 'remove' : 'add', itemId: book.id }),
+        body: JSON.stringify({
+          action: wasFavorite ? 'remove' : 'add',
+          itemId: book.id,
+          ...(book.groupId ? { groupId: book.groupId } : {}),
+        }),
       });
       if (!res.ok) throw new Error('favorite request failed');
     } catch {
-      setFavoriteIds(prev => {
+      setFavoriteKeys(prev => {
         const next = new Set(prev);
-        if (wasFavorite) next.add(book.id); else next.delete(book.id);
+        if (wasFavorite) next.add(key); else next.delete(key);
         return next;
       });
     }
-  }, [favoriteIds]);
+  }, [favoriteKeys]);
 
   useEffect(() => {
     let cancelled = false;
@@ -354,7 +373,9 @@ export default function LibraryPage() {
   const assignCategory = async (bookId: number, category: string) => {
     const book = books.find(b => b.id === bookId);
     if (!book) return;
-    const metaPayload = { ids: [bookId], path: book.path, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '', tags: book.tags || [], isBroken: Boolean(book.isBroken) };
+    // The disk travels with every write: without it the server falls back to the
+    // default disk, where this id names a different book entirely.
+    const metaPayload = { ids: [bookId], ...(book.groupId ? { groupId: book.groupId } : {}), path: book.path, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '', tags: book.tags || [], isBroken: Boolean(book.isBroken) };
     try {
       await Promise.all([
         fetch('/api/metadata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metaPayload) }),
@@ -371,8 +392,12 @@ export default function LibraryPage() {
   const handleDelete = async (book: BookItem) => {
     if (!confirm('Вы уверены, что хотите удалить эту книгу?')) return;
     try {
-      await fetch('/api/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [book.id] }) });
-      setBooks(prev => prev.filter(b => b.id !== book.id));
+      await fetch('/api/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: [book.id], ...(book.groupId ? { groupId: book.groupId } : {}) }),
+      });
+      setBooks(prev => prev.filter(b => !(b.id === book.id && b.groupId === book.groupId)));
       void loadBooks();
     } catch {}
   };
@@ -380,7 +405,7 @@ export default function LibraryPage() {
   const saveMetadata = async () => {
     if (!bookDetail || metadataSaving) return;
     const tags = metaForm.tags.split(',').map(tag => tag.trim()).filter(Boolean);
-    const payload = { ids: [bookDetail.id], path: bookDetail.path, ...metaForm, tags };
+    const payload = { ids: [bookDetail.id], ...(bookDetail.groupId ? { groupId: bookDetail.groupId } : {}), path: bookDetail.path, ...metaForm, tags };
     const updatedBook = { ...bookDetail, ...metaForm, tags };
     setMetadataSaving(true);
     try {
@@ -394,7 +419,7 @@ export default function LibraryPage() {
         throw new Error(data.error || 'Не удалось сохранить сведения о книге');
       }
 
-      setBooks(prev => prev.map(b => b.id === bookDetail.id ? updatedBook : b));
+      setBooks(prev => prev.map(b => b.id === bookDetail.id && b.groupId === bookDetail.groupId ? updatedBook : b));
       setInitialMetaForm(metaForm);
       setShowUnsavedBookDialog(false);
       setBookDetail(null);
@@ -416,7 +441,7 @@ export default function LibraryPage() {
   const toggleBookBroken = async (book: BookItem) => {
     if (metadataSaving) return;
     const nextValue = !book.isBroken;
-    const payload = { ids: [book.id], path: book.path, isBroken: nextValue };
+    const payload = { ids: [book.id], ...(book.groupId ? { groupId: book.groupId } : {}), path: book.path, isBroken: nextValue };
     setMetadataSaving(true);
     try {
       const res = await fetch('/api/disk-index', {
@@ -428,7 +453,7 @@ export default function LibraryPage() {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || 'Не удалось обновить отметку');
       }
-      setBooks(prev => prev.map(b => b.id === book.id ? { ...b, isBroken: nextValue } : b));
+      setBooks(prev => prev.map(b => b.id === book.id && b.groupId === book.groupId ? { ...b, isBroken: nextValue } : b));
       setBookDetail(prev => prev?.id === book.id ? { ...prev, isBroken: nextValue } : prev);
 
       fetch('/api/metadata', {
@@ -549,8 +574,9 @@ export default function LibraryPage() {
 
   const getBookCover = (book: BookItem): React.ReactNode => {
     if (book.coverUrl) return <img src={book.coverUrl} className={styles['bookCover']} alt="Cover" />;
-    if (book.mimeType === 'application/epub+zip') return <EpubCover url={`/api/extract-cover?id=${book.id}`} className={styles['bookCover']} onError={() => {}} />;
-    if (book.mimeType === 'application/pdf') return <PdfCover url={`/api/extract-cover?id=${book.id}`} className={styles['bookCover']} onError={() => {}} />;
+    const diskParam = book.groupId ? `&groupId=${encodeURIComponent(book.groupId)}` : '';
+    if (book.mimeType === 'application/epub+zip') return <EpubCover url={`/api/extract-cover?id=${book.id}${diskParam}`} className={styles['bookCover']} onError={() => {}} />;
+    if (book.mimeType === 'application/pdf') return <PdfCover url={`/api/extract-cover?id=${book.id}${diskParam}`} className={styles['bookCover']} onError={() => {}} />;
     return <BookMarked size={48} />;
   };
 
@@ -638,6 +664,22 @@ export default function LibraryPage() {
                 <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')} title="Сетка" aria-label="Сетка"><LayoutGrid size={18} /></button>
                 <button className={`${styles['viewBtn']} ${viewMode === 'list' ? styles['active'] : ''}`} onClick={() => setViewMode('list')} title="Список" aria-label="Список"><List size={18} /></button>
               </div>
+              {/* Показывается только при нескольких дисках: с одним выбирать нечего. */}
+              {disks.length > 1 && (
+                <div className={styles['sortControls']}>
+                  <select
+                    value={selectedDisk}
+                    onChange={e => { setSelectedDisk(e.target.value); setCurrentPage(1); }}
+                    className={styles['sortSelect']}
+                    aria-label="Диск"
+                  >
+                    <option value="">Все диски</option>
+                    {disks.map(disk => (
+                      <option key={disk.id} value={disk.id}>{disk.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div className={styles['sortControls']}>
                 <select value={`${sortBy}-${sortOrder}`} onChange={e => { const [by, order] = e.target.value.split('-') as [typeof sortBy, typeof sortOrder]; setSortBy(by); setSortOrder(order); setCurrentPage(1); }} className={styles['sortSelect']} aria-label="Сортировка">
                   <option value="title-asc">Название А-Я</option>
@@ -693,7 +735,7 @@ export default function LibraryPage() {
               <div className={viewMode === 'grid' ? styles['bookGrid'] : styles['bookList']} data-size={coverSize}>
                 {books.map(book => (
                   <BookCard
-                    key={book.id}
+                    key={`${book.groupId ?? ''}:${book.id}`}
                     book={book}
                     viewMode={viewMode}
                     coverSizeClass={getCoverSizeClass()}
@@ -702,8 +744,11 @@ export default function LibraryPage() {
                     onDownload={handleDownload}
                     onDelete={handleDelete}
                     onToggleFavorite={canFavorite ? toggleFavorite : undefined}
-                    isFavorite={favoriteIds.has(book.id)}
+                    isFavorite={favoriteKeys.has(`${book.groupId ?? ''}:${book.id}`)}
                     cover={getBookCover(book)}
+                    {...(disks.length > 1 && book.groupId
+                      ? { diskName: disks.find(disk => disk.id === book.groupId)?.name ?? '' }
+                      : {})}
                   />
                 ))}
               </div>

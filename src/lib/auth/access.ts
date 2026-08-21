@@ -145,6 +145,39 @@ export function defaultGroupIdFor(profile: AccessProfile): string {
   return defaultGroupIdForGrant(profile.allowedGroups);
 }
 
+export interface BrowsableDisk {
+  id: string;
+  name: string;
+}
+
+/**
+ * The disks this caller may browse, in the order the configuration lists them.
+ *
+ * Backup groups are excluded by default, for an admin too, and that is the whole
+ * reason for the option. A backup holds a copy of another disk — it carries
+ * forty thousand `books` rows of its own — so a library that counted it in would
+ * show every book twice. A favourites list has the opposite problem: an admin
+ * can star something while inspecting a backup, and dropping that disk from the
+ * scope would quietly hide what they saved.
+ *
+ * A plain user never reaches a backup group either way; theirs are filtered by
+ * the grant, and the grant never names one.
+ */
+export function browsableDisksFor(
+  profile: AccessProfile,
+  options: { includeBackup?: boolean } = {},
+): BrowsableDisk[] {
+  const groups = loadGroups().groups
+    .filter(group => options.includeBackup === true || group.role !== 'backup');
+  const visible = profile.role === 'admin'
+    ? groups
+    : (() => {
+        const allowed = new Set(resolveAllowedGroupIds(profile.allowedGroups, activeGroupIdOrEmpty()));
+        return groups.filter(group => allowed.has(group.id));
+      })();
+  return visible.map(group => ({ id: group.id, name: group.name }));
+}
+
 /** Absolute path of an index item, including its own name. */
 export function itemFullPath(item: DiskIndexItem): string {
   const name = item.type === 'folder' ? item.name : item.filename;

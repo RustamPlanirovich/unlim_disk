@@ -13,6 +13,7 @@ import styles from "./favorites.module.css";
 
 export default function FavoritesPage() {
   const [items, setItems] = useState<DriveItem[]>([]);
+  const [disks, setDisks] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -26,6 +27,7 @@ export default function FavoritesPage() {
       const res = await fetch("/api/favorites");
       const data = await res.json();
       setItems(data.items || []);
+      setDisks(Array.isArray(data.disks) ? data.disks : []);
     } catch {
       pushNotice("Не удалось загрузить избранное", "error");
     }
@@ -39,9 +41,13 @@ export default function FavoritesPage() {
       await fetch("/api/favorites", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "remove", itemId: item.id }),
+        body: JSON.stringify({
+          action: "remove",
+          itemId: item.id,
+          ...(item.groupId ? { groupId: item.groupId } : {}),
+        }),
       });
-      setItems(prev => prev.filter(i => i.id !== item.id));
+      setItems(prev => prev.filter(i => !(i.id === item.id && i.groupId === item.groupId)));
       pushNotice(`"${item.type === "folder" ? item.name : item.filename}" убрано из избранного`, "success");
     } catch {
       pushNotice("Не удалось убрать из избранного", "error");
@@ -110,7 +116,7 @@ export default function FavoritesPage() {
                 const name = item.type === "folder" ? item.name! : item.filename!;
                 return (
                   <div
-                    key={item.id}
+                    key={`${item.groupId ?? ''}:${item.id}`}
                     className={styles['row']}
                     onClick={() => item.type === "folder" && handleItemClick(item)}
                     style={item.type === "folder" ? { cursor: "pointer" } : undefined}
@@ -123,6 +129,11 @@ export default function FavoritesPage() {
                     <div className={styles['info']}>
                       <div className={styles['name']}>{name}</div>
                       <div className={styles['meta']}>
+                        {/* Диск показываем только когда их несколько: иначе одна и
+                            та же метка на каждой строке ничего не сообщает. */}
+                        {disks.length > 1 && item.groupId
+                          ? `${disks.find(disk => disk.id === item.groupId)?.name ?? item.groupId} · `
+                          : ""}
                         {item.path}
                         {item.type === "file" && item.size ? ` · ${formatSize(item.size)}` : ""}
                         {item.date ? ` · ${formatDate(item.date)}` : ""}
