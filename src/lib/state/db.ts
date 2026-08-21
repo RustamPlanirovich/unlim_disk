@@ -181,6 +181,9 @@ function initDb(database: Database.Database): void {
   // Blank means "not configured" and resolves to DEFAULT_USER_SECTIONS, so
   // existing rows do not need backfilling.
   addColumnIfMissing(database, 'app_users', 'allowed_sections', "TEXT NOT NULL DEFAULT ''");
+  // Same convention: blank is "not configured" and resolves to the active disk
+  // alone, which is what every existing account could already reach.
+  addColumnIfMissing(database, 'app_users', 'allowed_groups', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(database, 'share_tokens', 'created_by', "TEXT NOT NULL DEFAULT 'admin'");
 }
 

@@ -122,15 +122,23 @@ export default function Dashboard() {
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
 
+  // `/api/groups` is the admin-only disk *configuration*; this is the far
+  // smaller "which disks may I open", so a plain user gets the ones the admin
+  // granted them and an admin still gets the full list with its usage figures.
   useEffect(() => {
-    fetch('/api/groups').then(r => r.json()).then(d => {
+    fetch('/api/my/disks').then(r => r.json()).then((d: { groups?: GroupConfig[]; activeGroupId?: string }) => {
       const g: GroupConfig[] = d.groups || [];
       setGroups(g);
       if (!selectedGroupId) {
-        const active = g.find(x => x.role === 'active');
-        if (active) setSelectedGroupId(active.id);
+        // The active disk when it is in the list, and otherwise the first disk
+        // that is — a user may have been granted only a secondary one, and the
+        // selector must not point at a disk they cannot read.
+        const preferred = g.find(x => x.id === d.activeGroupId)
+          ?? g.find(x => x.role === 'active')
+          ?? g[0];
+        if (preferred) setSelectedGroupId(preferred.id);
       }
-    });
+    }).catch(() => {});
   }, []);
 
   // Backup status

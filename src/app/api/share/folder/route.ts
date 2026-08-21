@@ -89,6 +89,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing groupId" }, { status: 500 });
     }
 
+    // The disk id comes out of the request body, and the path ACL above says
+    // nothing about which disk that path is on: without this a user could mint a
+    // public link to a folder on a disk they were never granted.
+    const { getAccessProfile, canUseGroup } = await import("@/lib/auth/access");
+    const shareProfile = await getAccessProfile(req);
+    if (shareProfile && !canUseGroup(shareProfile, groupId)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     const shareToken = createShareToken(validatedFolderPath, groupId, ttlMs, username);
     return NextResponse.json({ token: shareToken.token, expiresAt: shareToken.expiresAt });
   } catch (e) {

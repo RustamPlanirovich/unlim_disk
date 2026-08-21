@@ -74,11 +74,12 @@ export default function BackupPage() {
     finally { setLogLoading(false); }
   };
 
-  const rebuildIndex = async (full = false) => {
+  const rebuildIndex = async (full = false, groupId?: string) => {
     setRecoveryError(''); setRecoveryMessage('');
     try {
-      const result = await triggerRebuild(full);
-      setRecoveryMessage(`Index rebuilt successfully (${result.buckets ?? 0} buckets).`);
+      const result = await triggerRebuild(full, groupId);
+      const target = groupId ? ` «${groupName(groupId)}»` : '';
+      setRecoveryMessage(`Индекс диска${target} перестроен (${result.buckets ?? 0} папок).`);
       setRecoveryStep(3);
       await Promise.all([runnerHook.fetchStatus(), groupsHook.fetchGroups()]);
     } catch (e: any) {
@@ -140,6 +141,7 @@ export default function BackupPage() {
             message={recoveryMessage}
             error={recoveryError}
             rebuilding={rebuildingIndex}
+            groups={groupsHook.groups}
             onRebuild={rebuildIndex}
             onResetStep={() => setRecoveryStep(1)}
           />

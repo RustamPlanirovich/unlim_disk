@@ -3,6 +3,8 @@ import { getSessionData } from '@/lib/auth/session';
 import { hasLocalConfiguredTelegramSession } from '@/lib/auth/session';
 import { getAllUsers, getUserByUsername, updateUser, deleteUser } from '@/lib/auth/userDb';
 import { isSectionAllowed, serializeSections } from '@/lib/auth/sections';
+import { serializeGroupIds } from '@/lib/auth/groupAccess';
+import { loadGroups } from '@/lib/groups/storage';
 import {
   deleteUserSpace, getDefaultQuotaBytes, listUserSpaces, setUserQuotaLimit,
 } from '@/lib/userspace/quota';
@@ -57,7 +59,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       action, username, role, allowedPaths, canShare, restrictFiles, restrictFolders, allowedSections,
-      quotaBytes,
+      allowedGroups, quotaBytes,
     } = body;
 
     if (!username) {
@@ -94,6 +96,20 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // Only ids that name a configured disk are stored, so the column never
+      // holds a group that was never set up — and a request naming one is
+      // refused rather than half-applied, since silently dropping the id would
+      // look like a successful save that granted nothing.
+      let serializedGroups: string | undefined;
+      if (Array.isArray(allowedGroups)) {
+        const known = new Set(loadGroups().groups.map(group => group.id));
+        const unknown = allowedGroups.map(String).filter(id => !known.has(id));
+        if (unknown.length > 0) {
+          return NextResponse.json({ error: `Неизвестные диски: ${unknown.join(', ')}` }, { status: 400 });
+        }
+        serializedGroups = serializeGroupIds(allowedGroups.map(String));
+      }
+
       updateUser(
         username,
         role,
@@ -103,7 +119,9 @@ export async function POST(req: NextRequest) {
         restrictFolders === undefined ? 0 : (restrictFolders ? 1 : 0),
         // Omitted entirely → keep the "not configured" blank so the user
         // follows the defaults; an array → store exactly what was ticked.
-        Array.isArray(allowedSections) ? serializeSections(allowedSections) : ''
+        Array.isArray(allowedSections) ? serializeSections(allowedSections) : '',
+        // Omitted → left as stored, see updateUser.
+        serializedGroups,
       );
 
       if (wantsQuota) {

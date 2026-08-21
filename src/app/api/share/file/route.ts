@@ -66,9 +66,9 @@ export async function POST(req: NextRequest) {
     // `allowed_paths` — the default for a new account — mint a public link to
     // any file id, another user's personal file included. `canAccessItem` knows
     // about ownership, so it is used rather than copied.
-    const { getAccessProfile, canAccessItem } = await import("@/lib/auth/access");
+    const { getAccessProfile, canAccessItem, canUseGroup } = await import("@/lib/auth/access");
     const profile = await getAccessProfile(req);
-    if (!profile || !canAccessItem(profile, item)) {
+    if (!profile || !canUseGroup(profile, groupId) || !canAccessItem(profile, item)) {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
 

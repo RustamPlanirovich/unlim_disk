@@ -22,6 +22,7 @@ import {
 import styles from "./page.module.css";
 import Sidebar from "@/components/Sidebar";
 import { parseSections, serializeSections, USER_SECTIONS, type SectionId } from "@/lib/auth/sections";
+import { resolveAllowedGroupIds, serializeGroupIds } from "@/lib/auth/groupAccess";
 import { formatSize } from "@/lib/files/formatters";
 import QRCode from "qrcode";
 
@@ -62,6 +63,7 @@ interface ManageableUser {
   restrict_files?: number;
   restrict_folders?: number;
   allowed_sections?: string;
+  allowed_groups?: string;
   /** Null until the account has actually opened its personal section. */
   quota?: { limitBytes: number; usedBytes: number; trashBytes: number } | null;
 }
@@ -118,6 +120,7 @@ export default function SettingsPage() {
   const [editRole, setEditRole] = useState<'admin' | 'user'>('user');
   const [editAllowedPaths, setEditAllowedPaths] = useState('');
   const [editSections, setEditSections] = useState<SectionId[]>([]);
+  const [editGroups, setEditGroups] = useState<string[]>([]);
   const [editCanShare, setEditCanShare] = useState<boolean>(true);
   // Held as a GiB string so the field stays editable while being typed into.
   const [editQuotaGib, setEditQuotaGib] = useState('');
@@ -394,10 +397,23 @@ export default function SettingsPage() {
     } catch {}
   };
 
+  // The active disk is what an unconfigured grant resolves to, and backup
+  // groups are never grantable — they hold a copy of another disk.
+  const activeGroupId = groups.find(group => group.role === 'active')?.id ?? '';
+  const grantableGroups = groups.filter(group => group.role !== 'backup');
+
+  /** Human-readable summary of a user's disks for the collapsed row. */
+  const groupLabels = (raw: string | undefined): string => {
+    const ids = resolveAllowedGroupIds(raw, activeGroupId);
+    if (ids.length === 0) return '(нет)';
+    return ids.map(id => groups.find(group => group.id === id)?.name ?? id).join(', ');
+  };
+
   const startEdit = (user: ManageableUser) => {
     setEditingUser(user.username);
     setEditRole(user.role);
     setEditSections(parseSections(user.allowed_sections));
+    setEditGroups(resolveAllowedGroupIds(user.allowed_groups, activeGroupId));
     setEditAllowedPaths(user.allowed_paths);
     setEditCanShare(user.can_share !== 0);
     setEditRestrictFiles(user.restrict_files === 1);
@@ -436,6 +452,7 @@ export default function SettingsPage() {
           restrictFiles: editRestrictFiles,
           restrictFolders: editRestrictFolders,
           allowedSections: editSections,
+          allowedGroups: editGroups,
           ...(quotaBytesToSend() !== undefined ? { quotaBytes: quotaBytesToSend() } : {}),
         }),
       });
@@ -450,7 +467,8 @@ export default function SettingsPage() {
         can_share: editCanShare ? 1 : 0,
         restrict_files: editRestrictFiles ? 1 : 0,
         restrict_folders: editRestrictFolders ? 1 : 0,
-        allowed_sections: serializeSections(editSections)
+        allowed_sections: serializeSections(editSections),
+        allowed_groups: serializeGroupIds(editGroups)
       } : u));
       setEditingUser(null);
     } catch (e: unknown) {
@@ -937,6 +955,31 @@ export default function SettingsPage() {
                         </div>
 
                         <div className={styles['fieldGroup']}>
+                          <label className={styles['label']}>Доступные диски</label>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', marginTop: '4px' }}>
+                            {grantableGroups.map(group => (
+                              <label
+                                key={group.id}
+                                style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '0.85rem' }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={editGroups.includes(group.id)}
+                                  onChange={e => setEditGroups(prev => e.target.checked
+                                    ? [...prev, group.id]
+                                    : prev.filter(id => id !== group.id))}
+                                />
+                                <span>{group.name}{group.id === activeGroupId ? ' (основной)' : ''}</span>
+                              </label>
+                            ))}
+                          </div>
+                          <p className={styles['hint']}>
+                            Между какими дисками пользователь может переключаться в разделе «Мой диск». Разрешённые пути применяются внутри каждого из них.
+                            Резервные группы не выдаются — это копия другого диска.
+                          </p>
+                        </div>
+
+                        <div className={styles['fieldGroup']}>
                           <label className={styles['label']}>Разрешенные пути</label>
                           <input
                             className={styles['input']}
@@ -1030,6 +1073,7 @@ export default function SettingsPage() {
                     ) : (
                       <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '4px', display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
                         <span>Вкладки: <strong style={{ color: 'var(--text-main)' }}>{sectionLabels(user.allowed_sections)}</strong></span>
+                        <span>Диски: <strong style={{ color: 'var(--text-main)' }}>{groupLabels(user.allowed_groups)}</strong></span>
                         <span>Пути: <strong style={{ color: 'var(--text-main)' }}>{user.allowed_paths || '(все)'}</strong></span>
                         <span>Поделиться: <strong style={{ color: user.can_share !== 0 ? 'var(--md-sys-color-primary)' : 'var(--md-sys-color-error)' }}>{user.can_share !== 0 ? 'да' : 'нет'}</strong></span>
                         <span>Файлы: <strong style={{ color: user.restrict_files === 1 ? 'var(--md-sys-color-error)' : 'var(--md-sys-color-primary)' }}>{user.restrict_files === 1 ? 'скрыты' : 'ок'}</strong></span>

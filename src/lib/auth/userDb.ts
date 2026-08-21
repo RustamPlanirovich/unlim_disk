@@ -11,16 +11,18 @@ export interface UserRow {
   restrict_folders: number;
   /** Comma-separated section ids; blank means "not configured". See auth/sections. */
   allowed_sections: string;
+  /** Comma-separated group ids; blank means "not configured". See auth/groupAccess. */
+  allowed_groups: string;
 }
 
 export function getAllUsers(): Omit<UserRow, 'password_hash'>[] {
   const db = getStateDb();
-  return db.prepare('SELECT username, role, allowed_paths, can_share, restrict_files, restrict_folders, allowed_sections FROM app_users ORDER BY username').all() as any[];
+  return db.prepare('SELECT username, role, allowed_paths, can_share, restrict_files, restrict_folders, allowed_sections, allowed_groups FROM app_users ORDER BY username').all() as any[];
 }
 
 export function getUserByUsername(username: string): UserRow | null {
   const db = getStateDb();
-  return db.prepare('SELECT username, password_hash, role, allowed_paths, can_share, restrict_files, restrict_folders, allowed_sections FROM app_users WHERE username = ?').get(username) as any || null;
+  return db.prepare('SELECT username, password_hash, role, allowed_paths, can_share, restrict_files, restrict_folders, allowed_sections, allowed_groups FROM app_users WHERE username = ?').get(username) as any || null;
 }
 
 export function createUser(username: string, passwordPlain: string): void {
@@ -38,13 +40,31 @@ export function updateUserPassword(username: string, passwordPlain: string): voi
   db.prepare('UPDATE app_users SET password_hash = ? WHERE username = ?').run(hashPassword(passwordPlain), username);
 }
 
-export function updateUser(username: string, role: string, allowedPaths: string, canShare = 1, restrictFiles = 0, restrictFolders = 0, allowedSections = ''): void {
+/**
+ * `allowedGroups` is deliberately the one field that keeps its stored value when
+ * the caller leaves it out, rather than being reset like `allowedSections` is.
+ * A save that omits it — an older client bundle, a script that predates the
+ * column — would otherwise silently revoke every extra disk the admin had
+ * granted, and the account would look fine right up until someone opened the
+ * disk selector.
+ */
+export function updateUser(
+  username: string,
+  role: string,
+  allowedPaths: string,
+  canShare = 1,
+  restrictFiles = 0,
+  restrictFolders = 0,
+  allowedSections = '',
+  allowedGroups?: string,
+): void {
   const db = getStateDb();
+  const groups = allowedGroups ?? getUserByUsername(username)?.allowed_groups ?? '';
   db.prepare(`
     UPDATE app_users
-    SET role = ?, allowed_paths = ?, can_share = ?, restrict_files = ?, restrict_folders = ?, allowed_sections = ?
+    SET role = ?, allowed_paths = ?, can_share = ?, restrict_files = ?, restrict_folders = ?, allowed_sections = ?, allowed_groups = ?
     WHERE username = ?
-  `).run(role, allowedPaths, canShare, restrictFiles, restrictFolders, allowedSections, username);
+  `).run(role, allowedPaths, canShare, restrictFiles, restrictFolders, allowedSections, groups, username);
 }
 
 export function deleteUser(username: string): void {

@@ -3,18 +3,26 @@
 import { useState } from 'react';
 import { Loader2, RotateCcw, AlertCircle } from 'lucide-react';
 import styles from '@/app/backup/page.module.css';
+import type { GroupConfig } from '@/lib/groups/types';
 
 interface RecoveryWizardProps {
   step: 1 | 2 | 3;
   message: string;
   error: string;
   rebuilding: boolean;
-  onRebuild: (full?: boolean) => void;
+  groups: GroupConfig[];
+  onRebuild: (full?: boolean, groupId?: string) => void;
   onResetStep: () => void;
 }
 
-export default function RecoveryWizard({ step, message, error, rebuilding, onRebuild, onResetStep }: RecoveryWizardProps) {
+export default function RecoveryWizard({ step, message, error, rebuilding, groups, onRebuild, onResetStep }: RecoveryWizardProps) {
   const [fullRebuild, setFullRebuild] = useState(false);
+  const [groupId, setGroupId] = useState('');
+
+  // The list arrives after the first render, so the active disk is resolved on
+  // the fly rather than stored: an empty selection means "the active one", which
+  // is what the button did before it could target anything else.
+  const selectedGroupId = groupId || groups.find(group => group.role === 'active')?.id || '';
 
   return (
     <section className={styles['section']}>
@@ -23,7 +31,29 @@ export default function RecoveryWizard({ step, message, error, rebuilding, onReb
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
           <div style={{ display: 'flex', gap: 8 }}>
             <button className={styles['btnSecondary']} onClick={onResetStep}>Шаг {step} из 3</button>
-            <button className={styles['addBtn']} onClick={() => onRebuild(fullRebuild)} disabled={rebuilding}>
+            <select
+              value={selectedGroupId}
+              onChange={(e) => setGroupId(e.target.value)}
+              disabled={rebuilding || groups.length === 0}
+              title="Какой диск переиндексировать"
+              style={{
+                background: 'var(--neu-surface)',
+                border: '1px solid var(--neu-border)',
+                borderRadius: '6px',
+                padding: '4px 8px',
+                color: 'var(--md-sys-color-on-surface)',
+                fontSize: '0.85rem',
+              }}
+            >
+              {groups.map(group => (
+                <option key={group.id} value={group.id}>{group.name}</option>
+              ))}
+            </select>
+            <button
+              className={styles['addBtn']}
+              onClick={() => onRebuild(fullRebuild, selectedGroupId)}
+              disabled={rebuilding || !selectedGroupId}
+            >
               {rebuilding ? <Loader2 size={16} className={styles['spin']} /> : <RotateCcw size={16} />} Перестроить индекс
             </button>
           </div>

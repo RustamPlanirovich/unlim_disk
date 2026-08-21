@@ -8,10 +8,20 @@ import {
   listFolderItems,
   listGroupItems,
 } from "@/lib/diskIndex/db";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { getActiveGroupId, loadGroups } from "@/lib/groups/storage";
+import { isGroupAllowed } from "@/lib/auth/groupAccess";
+import { defaultGroupIdForGrant } from "@/lib/auth/access";
 import { validatePath, validateSearchQuery, ValidationError } from "@/lib/core/validation";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { matchesDiskIndexSearch } from "@/lib/search/search";
+
+function getActiveGroupIdOrEmpty(): string {
+  try {
+    return getActiveGroupId();
+  } catch {
+    return '';
+  }
+}
 
 // Enough to fill any first screen; the rest streams in as the user scrolls.
 const DEFAULT_PAGE_SIZE = 100;
@@ -39,6 +49,7 @@ export async function GET(req: NextRequest) {
     const sessionData = await getSessionData(session);
 
     let allowedPathsStr = '/';
+    let allowedGroupsStr = '';
     let restrictFiles = false;
     let restrictFolders = false;
     const { hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
@@ -55,10 +66,12 @@ export async function GET(req: NextRequest) {
           return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
         allowedPathsStr = user.allowed_paths;
+        allowedGroupsStr = user.allowed_groups;
         restrictFiles = user.restrict_files === 1;
         restrictFolders = user.restrict_folders === 1;
       } else {
         allowedPathsStr = '';
+        allowedGroupsStr = '-';
       }
     }
 
@@ -73,7 +86,27 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const groupId = searchParams.get('groupId') || getActiveGroupId();
+    // Without an explicit disk, a plain user gets the one they are meant to
+    // land on rather than the active one unconditionally — see
+    // defaultGroupIdForGrant.
+    const groupId = searchParams.get('groupId')
+      || (viewerUsername ? defaultGroupIdForGrant(allowedGroupsStr) : getActiveGroupId());
+    if (!groupId) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    // A disk id off the query used to be taken as given. It is its own
+    // namespace of paths and message ids, so neither the path ACL above nor the
+    // per-item checks below say anything about it: passing another group's id
+    // was enough to list that disk with this disk's ACL applied to it. And an
+    // id belonging to no configured group at all sent the indexer off to read
+    // an arbitrary Telegram chat.
+    if (!loadGroups().groups.some(group => group.id === groupId)) {
+      return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
+    }
+    if (viewerUsername && !isGroupAllowed(groupId, allowedGroupsStr, getActiveGroupIdOrEmpty())) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
 
     // Page size caps how much the first paint has to wait for. `limit=0` means
     // "everything", which keeps older callers working unchanged.

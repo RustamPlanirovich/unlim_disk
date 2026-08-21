@@ -1,6 +1,8 @@
 import { getSessionData, hasLocalConfiguredTelegramSession } from './session';
 import { getUserByUsername, isPathAllowed } from './userDb';
 import { isSectionAllowed, type SectionId } from './sections';
+import { isGroupAllowed, resolveAllowedGroupIds } from './groupAccess';
+import { getActiveGroupId, loadGroups } from '../groups/storage';
 import { getFileByAnyId, getItemById } from '../diskIndex/db';
 import type { DiskIndexItem } from '../diskIndex/types';
 
@@ -21,6 +23,8 @@ export interface AccessProfile {
   restrictFolders: boolean;
   /** Raw `allowed_sections` column; interpret through auth/sections. */
   allowedSections: string;
+  /** Raw `allowed_groups` column; interpret through auth/groupAccess. */
+  allowedGroups: string;
 }
 
 const ADMIN_PROFILE: AccessProfile = {
@@ -31,6 +35,7 @@ const ADMIN_PROFILE: AccessProfile = {
   restrictFiles: false,
   restrictFolders: false,
   allowedSections: '',
+  allowedGroups: '',
 };
 
 type RequestLike = { url: string; cookies: { get(name: string): { value: string } | undefined } };
@@ -62,6 +67,7 @@ export async function getAccessProfile(req: RequestLike): Promise<AccessProfile 
       restrictFiles: true,
       restrictFolders: true,
       allowedSections: '-',
+      allowedGroups: '-',
     };
   }
 
@@ -73,6 +79,7 @@ export async function getAccessProfile(req: RequestLike): Promise<AccessProfile 
     restrictFiles: user.restrict_files === 1,
     restrictFolders: user.restrict_folders === 1,
     allowedSections: user.allowed_sections,
+    allowedGroups: user.allowed_groups,
   };
 }
 
@@ -93,6 +100,49 @@ export async function isAdminRequest(req: RequestLike): Promise<boolean> {
 export function canUseSection(profile: AccessProfile, ...sections: SectionId[]): boolean {
   if (profile.role === 'admin') return true;
   return sections.some(section => isSectionAllowed(section, profile.allowedSections));
+}
+
+/**
+ * Disk gate for anything that reads or writes a specific group.
+ *
+ * Every group is its own namespace of paths and message ids, so `allowed_paths`
+ * says nothing about a disk the admin never granted: before this, passing a
+ * different `groupId` to a read endpoint was enough to list a second disk with
+ * the primary disk's ACL applied to it.
+ */
+export function canUseGroup(profile: AccessProfile, groupId: string): boolean {
+  if (profile.role === 'admin') return true;
+  return isGroupAllowed(groupId, profile.allowedGroups, activeGroupIdOrEmpty());
+}
+
+function activeGroupIdOrEmpty(): string {
+  try {
+    return getActiveGroupId();
+  } catch {
+    // No active group configured.
+    return '';
+  }
+}
+
+/**
+ * Which disk to read when the request does not name one.
+ *
+ * The active disk, for everyone who may open it. An account granted only a
+ * secondary disk would otherwise get a refusal on its own first page load, for
+ * a disk it never asked for — so it falls back to the first disk it does have.
+ * Backup groups are skipped: they hold a copy of another disk.
+ */
+export function defaultGroupIdForGrant(allowedGroupsRaw: string | null | undefined): string {
+  const activeGroupId = activeGroupIdOrEmpty();
+  const allowed = resolveAllowedGroupIds(allowedGroupsRaw, activeGroupId);
+  if (activeGroupId && allowed.includes(activeGroupId)) return activeGroupId;
+  const fallback = loadGroups().groups.find(group => group.role !== 'backup' && allowed.includes(group.id));
+  return fallback?.id ?? '';
+}
+
+export function defaultGroupIdFor(profile: AccessProfile): string {
+  if (profile.role === 'admin') return activeGroupIdOrEmpty();
+  return defaultGroupIdForGrant(profile.allowedGroups);
 }
 
 /** Absolute path of an index item, including its own name. */
@@ -139,6 +189,10 @@ export async function checkItemAccess(
 ): Promise<AccessCheck> {
   const profile = await getAccessProfile(req);
   if (!profile) return { ok: false, status: 401, error: 'Not authenticated' };
+
+  // Checked before the row is even looked up: the answer must not depend on
+  // whether the id exists on a disk the caller was never granted.
+  if (!canUseGroup(profile, groupId)) return { ok: false, status: 404, error: 'Not found' };
 
   const item = options.byAnyId ? await getFileByAnyId(groupId, id) : await getItemById(groupId, id);
   if (!item) return { ok: false, status: 404, error: 'Not found' };

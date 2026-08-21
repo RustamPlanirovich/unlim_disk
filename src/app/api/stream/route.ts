@@ -273,9 +273,13 @@ export async function GET(req: NextRequest) {
     // A null profile means the request carried no session at all and got here on
     // a share token, which `authorizeStreamAccess` already validated against
     // these exact targets — there is no user whose ACL could apply.
-    const { getAccessProfile, canAccessItem } = await import("@/lib/auth/access");
+    //
+    // The disk is checked here too: `groupId` comes off the query, and a signed
+    // in caller is judged by their own grants — a disk the admin never gave them
+    // is not readable just because they guessed an id on it.
+    const { getAccessProfile, canAccessItem, canUseGroup } = await import("@/lib/auth/access");
     const profile = await getAccessProfile(req);
-    if (profile && !canAccessItem(profile, item)) {
+    if (profile && (!canUseGroup(profile, groupId) || !canAccessItem(profile, item))) {
       // 404, not 403: a refusal that confirms the id exists is how someone maps
       // out what another user holds.
       return new Response('Not found', { status: 404 });

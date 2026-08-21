@@ -24,7 +24,7 @@ const nextConfig: NextConfig = {
   // it loads parts of `tl/` in ways the tracer cannot follow — and a partial copy
   // is worse than none.
   outputFileTracingIncludes: {
-    '*': ['node_modules/telegram/**'],
+    '*': ['node_modules/telegram/**', 'node_modules/big-integer/**'],
   },
 
   // gramjs must exist as exactly one module instance, so it is required at
@@ -42,7 +42,20 @@ const nextConfig: NextConfig = {
   // `telegram/client/uploads`, which would still be bundled and reintroduce the
   // split. Everything the app needs is therefore reached through the package
   // root, from lib/telegram/gramjs.ts — see the note there.
-  serverExternalPackages: ['telegram'],
+  //
+  // `big-integer` is externalised for the same reason, one level down. gramjs
+  // takes every TL `long` — a download offset, a file size — as a big-integer
+  // instance and type-checks it with `bigInt.isInstance`, which is an
+  // `instanceof` against that copy's own classes. With gramjs required from
+  // node_modules and our `import bigInt from 'big-integer'` bundled, the two
+  // sides held different copies and every single `upload.GetFile` logged
+  // `CastError: Found wrong type for offset. expected bigInt but received
+  // <n>` — misleading twice over, since the value was a big-integer all along
+  // (it just prints as its digits) and the check is a `console.error`, not a
+  // throw, so the bytes on the wire were always correct. It cost 97 MB of error
+  // log in a day. Unlike gramjs there is no subpath trap here: the package is a
+  // single file, so importing `big-integer` directly stays correct.
+  serverExternalPackages: ['telegram', 'big-integer'],
 
   experimental: {
     proxyClientMaxBodySize: '450mb',
