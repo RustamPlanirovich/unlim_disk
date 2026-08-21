@@ -37,11 +37,25 @@ class TelegramQueue {
   // accounts in the pool the ceilings can be raised via env.
   //   TELEGRAM_QUEUE_HIGH_CONCURRENCY — parallel interactive requests (UI)
   //   TELEGRAM_QUEUE_LOW_CONCURRENCY  — parallel background requests (upload, backup)
-  //   TELEGRAM_QUEUE_LOW_PACING_MS    — minimum gap between background requests
+  //   TELEGRAM_QUEUE_LOW_PACING_MS    — minimum gap between the *starts* of two
+  //                                     background requests, i.e. their rate
   private readonly maxHighConcurrency = Math.max(1, readPositiveInt('TELEGRAM_QUEUE_HIGH_CONCURRENCY', 4));
   private readonly maxLowConcurrency = Math.max(1, readPositiveInt('TELEGRAM_QUEUE_LOW_CONCURRENCY', 1));
   private readonly lowPriorityPacingMs = readPositiveInt('TELEGRAM_QUEUE_LOW_PACING_MS', 500);
-  private lastLowPriorityCompletedAt = 0;
+  /**
+   * When a background request was last *started*.
+   *
+   * It used to be when one last *finished*, which turned the pacing gap into a
+   * gap between requests rather than a rate: nothing could be dispatched until
+   * 120 ms after the previous one came back, so background throughput was one
+   * request per pacing interval *plus* one round trip, and
+   * TELEGRAM_QUEUE_LOW_CONCURRENCY above could never come into play — a second
+   * slot was free but the gate held it shut. Measured from the start, the gap
+   * is what it reads as: requests begin no more often than every
+   * `lowPriorityPacingMs`, and as many as the concurrency limit allows are in
+   * flight at once.
+   */
+  private lastLowPriorityStartedAt = 0;
 
   enqueue<T>(fn: () => Promise<T>, priority: 'high' | 'low'): Promise<T> {
     return new Promise<T>((resolve, reject) => {
@@ -86,9 +100,10 @@ class TelegramQueue {
     }
 
     // 2. Process Low-Priority Tasks
-    // Low priority yields entirely to any high-priority tasks, and runs one at a time with pacing
-    if (this.highPriorityQueue.length === 0 && this.lowPriorityQueue.length > 0 && this.activeCount < this.maxLowConcurrency) {
-      const timeSinceLastLow = now - this.lastLowPriorityCompletedAt;
+    // Low priority yields entirely to any high-priority task, and starts at most
+    // one request per pacing interval up to the concurrency limit.
+    while (this.highPriorityQueue.length === 0 && this.lowPriorityQueue.length > 0 && this.activeCount < this.maxLowConcurrency) {
+      const timeSinceLastLow = Date.now() - this.lastLowPriorityStartedAt;
       if (timeSinceLastLow < this.lowPriorityPacingMs) {
         const delay = this.lowPriorityPacingMs - timeSinceLastLow;
         if (!this.pauseTimer) {
@@ -101,6 +116,7 @@ class TelegramQueue {
       }
 
       const task = this.lowPriorityQueue.shift()!;
+      this.lastLowPriorityStartedAt = Date.now();
       this.runTask(task);
     }
   }
@@ -135,9 +151,6 @@ class TelegramQueue {
       task.reject(err);
     } finally {
       this.activeCount--;
-      if (task.priority === 'low') {
-        this.lastLowPriorityCompletedAt = Date.now();
-      }
       this.processQueue();
     }
   }

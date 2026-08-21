@@ -48,8 +48,31 @@ const TAIL_PROBE_BYTES = 66 * 1024;
 const LOCAL_HEADER_SLACK = 4 * 1024;
 /** A single chapter larger than this is pathological; skip rather than pay for it. */
 const MAX_ENTRY_COMPRESSED_BYTES = 4 * 1024 * 1024;
-/** Must divide 1 MiB and be a multiple of 4096 (Telegram's upload.getFile rule). */
-const REQUEST_SIZE = 128 * 1024;
+
+/**
+ * The sizes `upload.getFile` accepts for one request: a multiple of 4096 that
+ * also divides 1 MiB, which leaves exactly these.
+ */
+const REQUEST_SIZE_LADDER = [4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288] as const;
+const MAX_REQUEST_SIZE = 524288;
+
+/**
+ * The smallest allowed request size that still covers `want` in one go.
+ *
+ * This used to be a flat 128 KiB — a quarter of what Telegram allows, and
+ * therefore four times the round trips. The background queue paces *requests*
+ * rather than bytes (see telegram/queue), so for a chapter of a megabyte those
+ * round trips were the entire cost: ~10 s of pacing to move 1 MB. Sizing per
+ * read keeps the cheap reads cheap — the 200-byte head probe still asks for
+ * 4 KiB, not half a megabyte — while a chapter now comes back in two or three
+ * requests instead of nine.
+ */
+function requestSizeFor(want: number): number {
+  for (const size of REQUEST_SIZE_LADDER) {
+    if (size >= want) return size;
+  }
+  return MAX_REQUEST_SIZE;
+}
 
 export interface ZipEntry {
   name: string;
@@ -70,11 +93,83 @@ export interface RemoteFile {
 }
 
 /**
+ * Below this, a book is fetched once and read from memory instead of being
+ * range-read.
+ *
+ * Range reading exists for the 200 MB volumes, where downloading the whole file
+ * to quote a paragraph would be absurd. For an EPUB it inverts: the reader takes
+ * the tail, then the central directory, then a local header and its data per
+ * chapter — some forty reads of a few hundred kilobytes each, which together
+ * fetch several times the size of the book. One sequential download is fewer
+ * requests than that, and every read after it is free.
+ */
+const WHOLE_FILE_BYTES = 12 * 1024 * 1024;
+
+/** How much downloaded-in-full book the cache may hold, and for how long. */
+const BOOK_CACHE_BYTES = 32 * 1024 * 1024;
+const BOOK_CACHE_TTL_MS = 3 * 60_000;
+
+interface CachedBook {
+  buffer: Buffer;
+  storedAt: number;
+}
+
+/**
+ * Whole books held briefly after the first read.
+ *
+ * A book is opened twice per indexing pass — once for its cover, once for its
+ * text — and those are separate calls that each used to download everything
+ * again. Insertion order is the eviction order, which is a good enough LRU for
+ * a working set of one or two books.
+ */
+const bookCache = new Map<string, CachedBook>();
+let bookCacheBytes = 0;
+
+function pruneBookCache(now: number): void {
+  for (const [key, entry] of bookCache) {
+    if (now - entry.storedAt <= BOOK_CACHE_TTL_MS) break; // insertion order: the rest are newer
+    bookCache.delete(key);
+    bookCacheBytes -= entry.buffer.length;
+  }
+  while (bookCacheBytes > BOOK_CACHE_BYTES) {
+    const oldest = bookCache.keys().next();
+    if (oldest.done) break;
+    const entry = bookCache.get(oldest.value);
+    bookCache.delete(oldest.value);
+    if (entry) bookCacheBytes -= entry.buffer.length;
+  }
+}
+
+function readBookCache(key: string): Buffer | null {
+  const now = Date.now();
+  pruneBookCache(now);
+  const entry = bookCache.get(key);
+  if (!entry) return null;
+  // Re-inserting makes this the newest, so a book in active use is not evicted
+  // from under the pass that is reading it.
+  bookCache.delete(key);
+  bookCache.set(key, { buffer: entry.buffer, storedAt: now });
+  return entry.buffer;
+}
+
+function writeBookCache(key: string, buffer: Buffer): void {
+  if (buffer.length > BOOK_CACHE_BYTES) return;
+  bookCache.set(key, { buffer, storedAt: Date.now() });
+  bookCacheBytes += buffer.length;
+  pruneBookCache(Date.now());
+}
+
+/**
  * Opens a book as one contiguous file, joining the parts of a chunked upload.
  * Reading only the first part yields a truncated archive whose index is missing.
  */
 export async function openRemoteBook(groupId: string, messageIds: number[]): Promise<RemoteFile | null> {
   if (messageIds.length === 0) return null;
+
+  const cacheKey = `${groupId}:${messageIds.join(',')}`;
+  const cached = readBookCache(cacheKey);
+  if (cached) return bufferFile(cached);
+
   const client = await getTelegramClient();
   const messages = await timed('getMessages', { count: messageIds.length }, () => client.getMessages(groupId, { ids: messageIds }));
   const byId = new Map<number, Api.Message>();
@@ -89,7 +184,29 @@ export async function openRemoteBook(groupId: string, messageIds: number[]): Pro
     parts.push(telegramFile(message.media, size, () => refreshMessageMedia(groupId, messageId)));
   }
   if (parts.length === 0) return null;
-  return parts.length === 1 ? parts[0]! : multiPartFile(parts);
+  const file = parts.length === 1 ? parts[0]! : multiPartFile(parts);
+
+  if (file.size <= WHOLE_FILE_BYTES) {
+    try {
+      const whole = await timed('readWhole', { size: file.size }, () => file.read(0, file.size));
+      // A short read means the archive would be truncated; fall back to reading
+      // it in ranges rather than handing the parser a broken file.
+      if (whole.length === file.size) {
+        writeBookCache(cacheKey, whole);
+        return bufferFile(whole);
+      }
+      logger.info('Whole-book read came back short, falling back to ranges', {
+        groupId, size: file.size, got: whole.length,
+      });
+    } catch (error) {
+      logger.info('Whole-book read failed, falling back to ranges', {
+        groupId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return file;
 }
 
 /** Asks Telegram for the message again, to renew an expired file reference. */
@@ -135,11 +252,12 @@ async function downloadRange(media: Api.TypeMessageMedia, start: number, want: n
   const client = await getTelegramClient();
   const chunks: Buffer[] = [];
   let total = 0;
+  const requestSize = requestSizeFor(want);
   const iterator = client.iterDownload({
     file: media,
     offset: bigInt(start),
-    requestSize: REQUEST_SIZE,
-    limit: Math.ceil(want / REQUEST_SIZE) + 1,
+    requestSize,
+    limit: Math.ceil(want / requestSize) + 1,
   });
   for await (const chunk of iterator) {
     chunks.push(Buffer.from(chunk));
