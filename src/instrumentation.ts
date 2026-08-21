@@ -12,6 +12,8 @@ export async function register(): Promise<void> {
   ]);
   const logger = createLogger('instrumentation');
 
+  installCrashLogging(logger);
+
   try {
     const result = autostartBookIndexWorker();
     logger.info('Book index worker autostart checked', {
@@ -24,4 +26,43 @@ export async function register(): Promise<void> {
       message: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+let crashLoggingInstalled = false;
+
+/**
+ * Records what killed a request, with a stack, into the application log.
+ *
+ * Next prints an unhandled rejection to stderr as one line — `⨯
+ * unhandledRejection: unwind` — and that is all we had after the server spent
+ * nine minutes listening on a dead event loop: no stack, no module, nothing to
+ * tell a WASM abort in an image decoder from one in a PDF parser. The reason of
+ * such a rejection is often a bare string rather than an Error, so it is
+ * inspected rather than assumed to carry a stack, and a stack is captured here
+ * as well — it names the module that was awaiting, which is the part worth
+ * having.
+ *
+ * Both handlers only observe. Turning an unhandled rejection into an exit is a
+ * separate decision with its own risks, and the watchdog in scripts/ covers the
+ * outcome we actually care about.
+ */
+function installCrashLogging(logger: { error: (message: string, meta?: Record<string, unknown>) => void }): void {
+  if (crashLoggingInstalled) return;
+  crashLoggingInstalled = true;
+
+  const describe = (value: unknown): Record<string, unknown> => ({
+    type: typeof value,
+    constructor: value?.constructor?.name ?? null,
+    message: value instanceof Error ? value.message : String(value),
+    stack: value instanceof Error ? value.stack : null,
+    observedAt: new Error('observed here').stack,
+  });
+
+  process.on('unhandledRejection', reason => {
+    logger.error('Unhandled rejection', describe(reason));
+  });
+
+  process.on('uncaughtException', error => {
+    logger.error('Uncaught exception', describe(error));
+  });
 }
