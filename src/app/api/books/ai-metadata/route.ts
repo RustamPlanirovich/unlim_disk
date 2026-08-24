@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getActiveGroupId } from '@/lib/groups/storage';
+import { resolveGroupId } from '@/lib/groups/storage';
 import { getItemById } from '@/lib/diskIndex/db';
 import { createLogger } from '@/lib/logger';
 import { loadPromptSettings } from '@/lib/books/promptSettings';
@@ -55,7 +55,7 @@ function cleanTags(value: unknown): string[] {
 
 export async function POST(req: Request) {
   try {
-    const { id } = await req.json() as { id?: number };
+    const { id, groupId: requestedGroupId } = await req.json() as { id?: number; groupId?: string };
     if (!Number.isInteger(id)) {
       return NextResponse.json({ error: 'id required' }, { status: 400 });
     }
@@ -65,7 +65,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: MISSING_LLM_KEY_MESSAGE }, { status: 400 });
     }
 
-    const groupId = getActiveGroupId();
+    // Book ids are Telegram message ids: unique per disk only, so the disk has
+    // to travel with the id. Without one this stays on the active disk.
+    const groupId = resolveGroupId(requestedGroupId);
+    if (!groupId) {
+      return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
+    }
     const itemId = Number(id);
     const item = await getItemById(groupId, itemId);
     if (!item || item.type !== 'file') {

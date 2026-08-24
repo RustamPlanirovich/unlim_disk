@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getActiveGroupId } from '@/lib/groups/storage';
+import { resolveGroupId } from '@/lib/groups/storage';
 import { cancelPendingJobsByType, enqueueAiMetadataJobs, enqueueCaptionSyncJobs, enqueueCategorizeJobs, enqueueMissingCoverJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, requeueStuckBookIndexJobs, retryFailedIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
 import { getBookIndexWorker } from '@/lib/books/indexWorker';
 import { getEmbeddingProviderConfig } from '@/lib/books/embeddingProvider';
@@ -14,10 +14,19 @@ export const dynamic = 'force-dynamic';
 
 const logger = createLogger('books-search-index');
 
+/** A ?groupId naming a disk that is not in the config is a bad request. */
+function unknownGroupResponse() {
+  return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
+}
+
 export async function GET(req: Request) {
   try {
-    const groupId = getActiveGroupId();
     const { searchParams } = new URL(req.url);
+    // Without ?groupId this stays what it was: the active disk. With it the
+    // analytics screen can read the stats and queues of any configured disk,
+    // instead of being pinned to whichever one happens to be active.
+    const groupId = resolveGroupId(searchParams.get('groupId'));
+    if (!groupId) return unknownGroupResponse();
 
     // The failure list is asked for by name rather than folded into the stats:
     // the analytics page polls this endpoint every three seconds, and hundreds
@@ -47,7 +56,8 @@ export async function POST(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const action = searchParams.get('action');
-    const groupId = getActiveGroupId();
+    const groupId = resolveGroupId(searchParams.get('groupId'));
+    if (!groupId) return unknownGroupResponse();
     const startedAt = Date.now();
 
     // A crashed worker leaves jobs in 'running', and enqueueing skips book ids that

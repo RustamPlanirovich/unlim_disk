@@ -8,8 +8,7 @@ import {
   BookOpen, Upload, Search, LayoutGrid, List, X, ChevronLeft, ChevronRight,
   BookMarked, HardDrive, FolderOpen, Library, Menu, Plus, User,
 } from "lucide-react";
-import PdfCover from "@/components/viewers/PdfCover";
-import EpubCover from "@/components/viewers/EpubCover";
+import BookCoverImage from "@/components/viewers/BookCoverImage";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import Sidebar from "@/components/Sidebar";
 import { BookItem, type BookCategory, type BookFacets, CATEGORIES } from "@/lib/books/types";
@@ -519,7 +518,9 @@ export default function LibraryPage() {
       const res = await fetch('/api/books/ai-metadata', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: bookDetail.id }),
+        // The id alone is a message id: it only means something together with
+        // the disk the book was listed from.
+        body: JSON.stringify({ id: bookDetail.id, ...(bookDetail.groupId ? { groupId: bookDetail.groupId } : {}) }),
       });
       const data = await res.json().catch(() => ({})) as AiMetadataResponse;
       if (!res.ok) {
@@ -575,8 +576,13 @@ export default function LibraryPage() {
   const getBookCover = (book: BookItem): React.ReactNode => {
     if (book.coverUrl) return <img src={book.coverUrl} className={styles['bookCover']} alt="Cover" />;
     const diskParam = book.groupId ? `&groupId=${encodeURIComponent(book.groupId)}` : '';
-    if (book.mimeType === 'application/epub+zip') return <EpubCover url={`/api/extract-cover?id=${book.id}${diskParam}`} className={styles['bookCover']} onError={() => {}} />;
-    if (book.mimeType === 'application/pdf') return <PdfCover url={`/api/extract-cover?id=${book.id}${diskParam}`} className={styles['bookCover']} onError={() => {}} />;
+    // One image endpoint for every format now. PDF used to be downloaded whole
+    // and rendered by pdfjs in the browser — on a disk of scans that is a
+    // book-sized transfer per card, repeated on every scroll back.
+    const extension = (book.filename || '').split('.').pop()?.toLowerCase() ?? '';
+    if (['epub', 'pdf', 'djvu', 'djv'].includes(extension)) {
+      return <BookCoverImage url={`/api/extract-cover?id=${book.id}${diskParam}`} className={styles['bookCover']} onError={() => {}} />;
+    }
     return <BookMarked size={48} />;
   };
 

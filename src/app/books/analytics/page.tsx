@@ -367,6 +367,15 @@ export default function BookAnalyticsPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [promptSettingsOpen, setPromptSettingsOpen] = useState(false);
+  // Индекс, очереди, веса и подборки живут отдельно на каждом диске, поэтому
+  // экран работает с одним выбранным диском, а не со всеми сразу: по умолчанию
+  // это активный диск, как было до появления выбора.
+  const [disks, setDisks] = useState<Array<{ id: string; name: string }>>([]);
+  const [selectedDisk, setSelectedDisk] = useState("");
+  // Загрузка данных ждёт список дисков: иначе первый запрос ушёл бы за
+  // активный диск, а сразу за ним второй — за выбранный, и полный индекс
+  // качался бы дважды.
+  const [disksReady, setDisksReady] = useState(false);
   const weightsSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const weightsAbortRef = useRef<AbortController | null>(null);
 
@@ -375,6 +384,46 @@ export default function BookAnalyticsPage() {
     () => recommendations.find(recommendation => recommendation.id === selectedRecommendationId) || null,
     [recommendations, selectedRecommendationId]
   );
+
+  /** Каждый запрос этого экрана адресован конкретному диску. */
+  const withDisk = useCallback((url: string) => {
+    if (!selectedDisk) return url;
+    return `${url}${url.includes("?") ? "&" : "?"}groupId=${encodeURIComponent(selectedDisk)}`;
+  }, [selectedDisk]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/my/disks")
+      .then(res => res.json())
+      .then((data: { groups?: Array<{ id: string; name: string; role?: string }>; activeGroupId?: string }) => {
+        if (cancelled) return;
+        // Диск-бэкап — копия другого диска; индексировать его отдельно смысла нет.
+        const list = (data.groups ?? []).filter(group => group.role !== "backup").map(group => ({ id: group.id, name: group.name }));
+        setDisks(list);
+        const preferred = list.find(disk => disk.id === data.activeGroupId) ?? list[0];
+        if (preferred) setSelectedDisk(preferred.id);
+        setDisksReady(true);
+      })
+      // Список дисков не пришёл — экран работает по активному диску, как раньше.
+      .catch(() => { if (!cancelled) setDisksReady(true); });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Другой диск — другая библиотека, очередь и подборки: то, что уже на экране,
+  // относится к прежнему диску, поэтому убирается до прихода новых данных.
+  useEffect(() => {
+    setSelectedRecommendationId(null);
+    setPickerFor(null);
+    setDiagnosticResults([]);
+    setUserStatesById({});
+    setFailedJobs(null);
+    setFailedOpen(false);
+    setEvalResult(null);
+    setRecommendationRatings({});
+    setRecommendationRatingsSummary(null);
+    setIndexStats(null);
+    setTaxonomy(null);
+  }, [selectedDisk]);
 
   const childrenByPath = useMemo(() => {
     const map = new Map<string, DiskItem[]>();
@@ -395,12 +444,13 @@ export default function BookAnalyticsPage() {
   }, [diskItems]);
 
   const fetchData = useCallback(async () => {
+    if (!disksReady) return;
     setLoading(true);
     setError("");
     try {
       const [indexRes, recommendationsRes] = await Promise.all([
-        fetch("/api/disk-index"),
-        fetch("/api/books/recommendations"),
+        fetch(withDisk("/api/disk-index")),
+        fetch(withDisk("/api/books/recommendations")),
       ]);
       if (!indexRes.ok || !recommendationsRes.ok) throw new Error("Не удалось загрузить данные");
       const index = await indexRes.json();
@@ -415,7 +465,7 @@ export default function BookAnalyticsPage() {
       const ids = normalized.map(item => item.id);
       if (ids.length > 0) {
         try {
-          const res = await fetch(`/api/books/recommendation-ratings?ids=${encodeURIComponent(ids.join(","))}`);
+          const res = await fetch(withDisk(`/api/books/recommendation-ratings?ids=${encodeURIComponent(ids.join(","))}`));
           const data = await res.json().catch(() => ({}));
           if (res.ok) {
             if (Array.isArray(data.ratings)) {
@@ -434,7 +484,7 @@ export default function BookAnalyticsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [disksReady, withDisk]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -483,7 +533,7 @@ export default function BookAnalyticsPage() {
 
   const refreshIndexStats = async () => {
     try {
-      const res = await fetch("/api/books/search-index");
+      const res = await fetch(withDisk("/api/books/search-index"));
       const data = await res.json().catch(() => ({})) as SearchIndexResponse;
       if (res.ok) {
         applyIndexResponse(data);
@@ -498,7 +548,7 @@ export default function BookAnalyticsPage() {
   const loadFailedJobs = useCallback(async () => {
     setFailedLoading(true);
     try {
-      const res = await fetch("/api/books/search-index?failed=1");
+      const res = await fetch(withDisk("/api/books/search-index?failed=1"));
       const data = await res.json().catch(() => ({})) as { failed?: FailedIndexJobList; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Не удалось загрузить список битых файлов");
       setFailedJobs(data.failed ?? { items: [], total: 0 });
@@ -507,7 +557,7 @@ export default function BookAnalyticsPage() {
     } finally {
       setFailedLoading(false);
     }
-  }, []);
+  }, [withDisk]);
 
   const toggleFailedPanel = () => setFailedOpen(open => !open);
 
@@ -518,12 +568,12 @@ export default function BookAnalyticsPage() {
     setError("");
     try {
       const params = bookId ? `&bookId=${bookId}` : "";
-      const res = await fetch(`/api/books/search-index?action=retry-failed${params}`, { method: "POST" });
+      const res = await fetch(withDisk(`/api/books/search-index?action=retry-failed${params}`), { method: "POST" });
       const data = await res.json().catch(() => ({})) as SearchIndexResponse;
       if (!res.ok) throw new Error(data.error ?? "Не удалось повторить обработку");
       applyIndexResponse(data);
       if (data.worker?.running !== true) {
-        const startRes = await fetch(`/api/books/search-index?action=start-worker`, { method: "POST" });
+        const startRes = await fetch(withDisk(`/api/books/search-index?action=start-worker`), { method: "POST" });
         const startData = await startRes.json().catch(() => ({})) as SearchIndexResponse;
         if (startRes.ok) applyIndexResponse(startData);
       }
@@ -547,7 +597,7 @@ export default function BookAnalyticsPage() {
     const controller = new AbortController();
     weightsAbortRef.current = controller;
     try {
-      const res = await fetch("/api/books/search-index?action=set-weights", {
+      const res = await fetch(withDisk("/api/books/search-index?action=set-weights"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(next),
@@ -560,7 +610,7 @@ export default function BookAnalyticsPage() {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setError(err instanceof Error ? err.message : "Не удалось сохранить веса поиска");
     }
-  }, [applyIndexResponse]);
+  }, [applyIndexResponse, withDisk]);
 
   const updateWeights = (next: SearchWeights) => {
     setWeights(next);
@@ -576,7 +626,7 @@ export default function BookAnalyticsPage() {
     setWeights(defaultWeights);
     setError("");
     try {
-      const res = await fetch("/api/books/search-index?action=reset-weights", { method: "POST" });
+      const res = await fetch(withDisk("/api/books/search-index?action=reset-weights"), { method: "POST" });
       const data = await res.json().catch(() => ({})) as SearchIndexResponse;
       if (!res.ok) throw new Error(data.error ?? "Не удалось сбросить веса поиска");
       applyIndexResponse(data);
@@ -587,7 +637,7 @@ export default function BookAnalyticsPage() {
 
   const updateUserState = async (bookId: number, patch: Partial<Pick<BookUserState, "status" | "rating" | "notes">>) => {
     try {
-      const res = await fetch("/api/books/user-state", {
+      const res = await fetch(withDisk("/api/books/user-state"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ bookId, ...patch }),
@@ -603,7 +653,7 @@ export default function BookAnalyticsPage() {
     const existing = recommendationRatings[recommendation.id];
     const verdict = patch.verdict ?? existing?.verdict ?? "partial";
     try {
-      const res = await fetch("/api/books/recommendation-ratings", {
+      const res = await fetch(withDisk("/api/books/recommendation-ratings"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -627,7 +677,7 @@ export default function BookAnalyticsPage() {
     const ids = results.map(item => item.id).filter(id => !(id in userStatesById));
     if (ids.length === 0) return;
     try {
-      const res = await fetch(`/api/books/user-state?ids=${ids.join(",")}`);
+      const res = await fetch(withDisk(`/api/books/user-state?ids=${ids.join(",")}`));
       const data = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(data.states)) {
         setUserStatesById(prev => {
@@ -637,7 +687,7 @@ export default function BookAnalyticsPage() {
         });
       }
     } catch {}
-  }, [userStatesById]);
+  }, [userStatesById, withDisk]);
 
   const runIndexAction = async (action: string, params = "") => {
     if (indexBusy || indexAction) return;
@@ -645,7 +695,7 @@ export default function BookAnalyticsPage() {
     setIndexAction(action);
     setError("");
     try {
-      const res = await fetch(`/api/books/search-index?action=${action}${params}`, { method: "POST" });
+      const res = await fetch(withDisk(`/api/books/search-index?action=${action}${params}`), { method: "POST" });
       const data = await res.json().catch(() => ({})) as SearchIndexResponse;
       if (!res.ok) throw new Error(data.error ?? "Не удалось выполнить действие с индексом");
       applyIndexResponse(data);
@@ -653,7 +703,7 @@ export default function BookAnalyticsPage() {
       if (action.startsWith("enqueue-")) {
         const queued = (data.queuedExtractTextJobs ?? 0) + (data.queuedEmbeddingJobs ?? 0) + (data.queuedMetadataJobs ?? 0) + (data.queuedAiMetadataJobs ?? 0) + (data.queuedCoverJobs ?? 0) + (data.queuedCaptionJobs ?? 0) + (data.queuedCategorizeJobs ?? 0);
         if (queued > 0 && data.worker?.running !== true) {
-          const startRes = await fetch(`/api/books/search-index?action=start-worker`, { method: "POST" });
+          const startRes = await fetch(withDisk(`/api/books/search-index?action=start-worker`), { method: "POST" });
           const startData = await startRes.json().catch(() => ({})) as SearchIndexResponse;
           if (!startRes.ok) throw new Error(startData.error ?? "Очередь создана, но worker не запустился");
           applyIndexResponse(startData);
@@ -674,7 +724,7 @@ export default function BookAnalyticsPage() {
     setEvalBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/books/search-index?action=save-eval-query", {
+      const res = await fetch(withDisk("/api/books/search-index?action=save-eval-query"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ query, expectedBookIds }),
@@ -695,7 +745,7 @@ export default function BookAnalyticsPage() {
     setEvalBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/books/search-index?action=run-eval", { method: "POST" });
+      const res = await fetch(withDisk("/api/books/search-index?action=run-eval"), { method: "POST" });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Не удалось посчитать качество");
       setEvalResult(data.evalResult || null);
@@ -717,7 +767,7 @@ export default function BookAnalyticsPage() {
       const params = new URLSearchParams({ q: query, limit: "10" });
       if (excludeRead) params.set("excludeRead", "1");
       if (collapseEditions) params.set("collapseEditions", "1");
-      const res = await fetch(`/api/books/search?${params.toString()}`);
+      const res = await fetch(withDisk(`/api/books/search?${params.toString()}`));
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Не удалось выполнить поиск");
       const results = Array.isArray(data.results) ? data.results : [];
@@ -741,7 +791,7 @@ export default function BookAnalyticsPage() {
     setGeneratingId(existing?.id || "new");
     setError("");
     try {
-      const res = await fetch("/api/books/recommendations", {
+      const res = await fetch(withDisk("/api/books/recommendations"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: existing?.id, topic: nextTopic, bookCount: nextBookCount }),
@@ -762,7 +812,7 @@ export default function BookAnalyticsPage() {
     setPlanningId(recommendation.id);
     setError("");
     try {
-      const res = await fetch("/api/books/recommendations", {
+      const res = await fetch(withDisk("/api/books/recommendations"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "study-plan", id: recommendation.id }),
@@ -799,7 +849,7 @@ export default function BookAnalyticsPage() {
     });
 
     try {
-      const res = await fetch("/api/books/recommendations", {
+      const res = await fetch(withDisk("/api/books/recommendations"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "review-book", id: recommendation.id, bookId: book.id }),
@@ -839,7 +889,7 @@ export default function BookAnalyticsPage() {
   }> = [
     { type: "embedding", label: "Embeddings", enqueueAction: "enqueue-embeddings", cancelAction: "cancel-embeddings", icon: <Database size={16} />, title: "Посчитать векторы для смыслового поиска у книг, где их ещё нет. Без них вес semantic по книге не работает" },
     { type: "extract-text", label: "Extract", enqueueAction: "enqueue-extract-text", cancelAction: "cancel-extract-text", icon: <FileText size={16} />, title: "Вытащить оглавление и первые страницы из файлов. Нужен для AI metadata и для веса content" },
-    { type: "cover", label: "Covers", enqueueAction: "enqueue-cover", cancelAction: "cancel-cover", icon: <ImageIcon size={16} />, title: "Заранее достать обложки, чтобы страница книг открывалась из кеша" },
+    { type: "cover", label: "Covers", enqueueAction: "enqueue-cover", cancelAction: "cancel-cover", icon: <ImageIcon size={16} />, title: "Заранее достать обложки, чтобы страница книг открывалась из кеша. epub — обложка из самого файла, pdf и djvu — первая страница, отрисованная на сервере" },
     { type: "extract-metadata", label: "Metadata", enqueueAction: "enqueue-metadata", cancelAction: "cancel-metadata", icon: <FilePlus2 size={16} />, title: "Прочитать метаданные из самих файлов (epub, pdf, fb2): автор, год, описание. Заполняет только пустые поля, уже введённые данные не трогает. Если файл назван источником (156686.epub), именем становится название книги из метаданных. Бесплатно, LLM не участвует" },
     { type: "caption-sync", label: "Captions", enqueueAction: "enqueue-captions", cancelAction: "cancel-captions", icon: <FileText size={16} />, title: "Записать найденные автора, год и описание обратно в подписи файлов в Telegram. Оттуда их читает Rebuild, поэтому без этого извлечённые данные живут только в локальной базе. Идёт медленно (20 файлов в минуту) — это записи в Telegram, а не чтения" },
     { type: "categorize", label: "Categories", enqueueAction: "enqueue-categorize", cancelAction: "cancel-categorize", icon: <FolderTree size={16} />, title: "Разложить книги по рубрикатору: LLM выбирает для каждой книги одну категорию из собранного списка и ничего не придумывает сама. Берёт книги без категории и книги с категорией, которой в рубрикаторе нет. Платные запросы к OpenRouter, книги уходят пачками по 20. Сначала нужен «Рубрикатор»" },
@@ -1443,6 +1493,22 @@ export default function BookAnalyticsPage() {
         <header className={styles["header"]}>
           <button className={styles["hamburger"]} onClick={() => setMobileMenuOpen(true)} aria-label="Открыть меню"><Menu size={24} /></button>
           <div className={styles["title"]}><Sparkles size={20} /><span>AI-аналитика и рекомендации</span></div>
+          {/* Показывается только при нескольких дисках: с одним выбирать нечего. */}
+          {disks.length > 1 && (
+            <label className={styles["diskPicker"]}>
+              <HardDrive size={16} />
+              <select
+                className={styles["diskSelect"]}
+                value={selectedDisk}
+                onChange={e => setSelectedDisk(e.target.value)}
+                aria-label="Диск"
+              >
+                {disks.map(disk => (
+                  <option key={disk.id} value={disk.id}>{disk.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </header>
 
         <div className={styles["content"]}>

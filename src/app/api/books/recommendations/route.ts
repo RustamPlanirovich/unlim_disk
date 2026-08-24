@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getActiveGroupId } from '@/lib/groups/storage';
+import { resolveGroupId } from '@/lib/groups/storage';
 import {
   loadBookRecommendations,
   saveBookRecommendation,
@@ -35,9 +35,12 @@ function errorResponse(error: unknown, context: string) {
   return NextResponse.json({ error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const groupId = getActiveGroupId();
+    // Collections are stored per disk, so the caller says which disk it is
+    // looking at; no ?groupId still means the active one.
+    const groupId = resolveGroupId(new URL(req.url).searchParams.get('groupId'));
+    if (!groupId) return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
     return NextResponse.json({ recommendations: loadBookRecommendations(groupId) });
   } catch (error) {
     return errorResponse(error, 'Recommendation list error');
@@ -47,7 +50,8 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json() as { topic?: string; id?: string; action?: string; bookId?: number; bookCount?: number };
-    const groupId = getActiveGroupId();
+    const groupId = resolveGroupId(new URL(req.url).searchParams.get('groupId'));
+    if (!groupId) return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
 
     if (body.action === 'study-plan') {
       if (!body.id) return NextResponse.json({ error: 'id required' }, { status: 400 });

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getActiveGroupId } from '@/lib/groups/storage';
+import { resolveGroupId } from '@/lib/groups/storage';
 import {
   deleteRecommendationRating,
   getRecommendationRating,
@@ -18,8 +18,9 @@ const VALID_VERDICTS: ReadonlyArray<RecommendationRating['verdict']> = ['helpful
 
 export async function GET(req: Request) {
   try {
-    const groupId = getActiveGroupId();
     const { searchParams } = new URL(req.url);
+    const groupId = resolveGroupId(searchParams.get('groupId'));
+    if (!groupId) return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
     const idsParam = searchParams.get('ids');
     if (idsParam) {
       const ids = idsParam.split(',').map(value => value.trim()).filter(Boolean);
@@ -39,7 +40,8 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const groupId = getActiveGroupId();
+    const groupId = resolveGroupId(new URL(req.url).searchParams.get('groupId'));
+    if (!groupId) return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
     const body = await req.json().catch(() => ({})) as {
       recommendationId?: unknown;
       topic?: unknown;
@@ -74,8 +76,9 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    const groupId = getActiveGroupId();
     const { searchParams } = new URL(req.url);
+    const groupId = resolveGroupId(searchParams.get('groupId'));
+    if (!groupId) return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
     const id = searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 });
     const removed = deleteRecommendationRating(id);

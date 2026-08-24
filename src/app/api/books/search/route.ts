@@ -1,5 +1,6 @@
-import { NextResponse } from 'next/server';
-import { getActiveGroupId } from '@/lib/groups/storage';
+import { NextResponse, type NextRequest } from 'next/server';
+import { browsableDisksFor, getAccessProfile } from '@/lib/auth/access';
+import { resolveGroupId } from '@/lib/groups/storage';
 import { searchBooks, type BookSearchFilters } from '@/lib/books/searchService';
 import { createLogger } from '@/lib/logger';
 
@@ -7,21 +8,23 @@ export const dynamic = 'force-dynamic';
 
 const logger = createLogger('books-search');
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const input: SearchHandlerInput = {
     query: url.searchParams.get('q') || '',
     filters: parseFilters(url),
   };
+  const requestedGroupId = url.searchParams.get('groupId');
+  if (requestedGroupId) input.groupId = requestedGroupId;
   const limit = parseNumberParam(url.searchParams.get('limit'));
   const candidateLimit = parseNumberParam(url.searchParams.get('candidateLimit'));
   if (limit !== undefined) input.limit = limit;
   if (candidateLimit !== undefined) input.candidateLimit = candidateLimit;
   if (url.searchParams.get('sync') === '1') input.sync = true;
-  return handleSearch(input);
+  return handleSearch(req, input);
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
     const body = await req.json() as {
       query?: string;
@@ -29,15 +32,18 @@ export async function POST(req: Request) {
       candidateLimit?: number;
       filters?: BookSearchFilters;
       sync?: boolean;
+      groupId?: string;
     };
     const input: SearchHandlerInput = {
       query: body.query || '',
     };
+    const requestedGroupId = new URL(req.url).searchParams.get('groupId') || body.groupId;
+    if (requestedGroupId) input.groupId = requestedGroupId;
     if (body.limit !== undefined) input.limit = body.limit;
     if (body.candidateLimit !== undefined) input.candidateLimit = body.candidateLimit;
     if (body.filters !== undefined) input.filters = body.filters;
     if (body.sync === true) input.sync = true;
-    return handleSearch(input);
+    return handleSearch(req, input);
   } catch (error) {
     logger.error('Books search payload error', { message: error instanceof Error ? error.message : String(error) });
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
@@ -46,15 +52,30 @@ export async function POST(req: Request) {
 
 interface SearchHandlerInput {
   query: string;
+  groupId?: string;
   limit?: number;
   candidateLimit?: number;
   filters?: BookSearchFilters;
   sync?: boolean;
 }
 
-async function handleSearch(input: SearchHandlerInput) {
+async function handleSearch(req: NextRequest, input: SearchHandlerInput) {
   try {
-    const groupId = getActiveGroupId();
+    // Searching a named disk is allowed only for a caller that may browse it:
+    // this endpoint is open to any signed-in user, so the disk grant has to be
+    // checked here and not only in the analytics screen that asks for it.
+    let groupId: string | null;
+    if (input.groupId) {
+      const profile = await getAccessProfile(req);
+      if (!profile) return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+      if (!browsableDisksFor(profile).some(disk => disk.id === input.groupId)) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      groupId = input.groupId;
+    } else {
+      groupId = resolveGroupId(null);
+    }
+    if (!groupId) return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
     const query = {
       query: input.query,
       groupId,
