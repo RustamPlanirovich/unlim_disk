@@ -52,6 +52,75 @@ function isAlreadyApplied(error: unknown): boolean {
 /** Metadata as stored in a message caption. Unknown keys are preserved. */
 export type MessageMetadata = Record<string, unknown>;
 
+// Telegram rejects a media caption longer than this with
+// MEDIA_CAPTION_TOO_LONG, counted in UTF-16 code units. A folder is a plain
+// text message and gets 4096, but nothing writes a folder caption near either
+// limit, so the tighter number is applied everywhere.
+const MAX_CAPTION_LENGTH = 1024;
+
+// Caption fields an item can live without, in the order they are given up. A
+// rebuild reads filename/path/owner and the chunk fields back to reconstruct
+// the drive, so those are never dropped.
+const EXPENDABLE_CAPTION_FIELDS = ['coverUrl', 'tags', 'category'] as const;
+
+/**
+ * Serialize metadata into a caption Telegram will accept.
+ *
+ * A description is the one field long enough to blow the limit on its own, and
+ * it is never what the file was uploaded with: it arrives later, from metadata
+ * enrichment or from someone typing it in. Every writer here — the book caption
+ * sync, the metadata/rename/move routes, the backup copier — was handing
+ * Telegram whatever the local database held, and a long synopsis turned into
+ * MEDIA_CAPTION_TOO_LONG: a failed caption edit for a book that already exists,
+ * and a file that never got copied at all for the backup, run after run.
+ *
+ * Trimming the synopsis costs a caption the local database still holds in full.
+ * Not trimming costs the write.
+ */
+export function stringifyMetadataCaption(value: MessageMetadata): string {
+  const meta: MessageMetadata = Object.fromEntries(
+    Object.entries(value).filter(([, entry]) => entry !== undefined),
+  );
+  let caption = JSON.stringify(meta);
+  if (caption.length <= MAX_CAPTION_LENGTH) return caption;
+
+  const description = meta['description'];
+  if (typeof description === 'string' && description.length > 0) {
+    // Longest prefix that still fits. JSON escaping means a character dropped
+    // from the description is not always a character off the caption, so each
+    // candidate has to be measured rather than computed.
+    let low = 0;
+    let high = description.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      const probe = JSON.stringify({ ...meta, description: `${description.slice(0, mid)}\u2026` });
+      if (probe.length <= MAX_CAPTION_LENGTH) low = mid;
+      else high = mid - 1;
+    }
+    if (low > 0) meta['description'] = `${description.slice(0, low)}\u2026`;
+    else delete meta['description'];
+    caption = JSON.stringify(meta);
+    if (caption.length <= MAX_CAPTION_LENGTH) return caption;
+  }
+
+  for (const field of EXPENDABLE_CAPTION_FIELDS) {
+    if (!(field in meta)) continue;
+    delete meta[field];
+    caption = JSON.stringify(meta);
+    if (caption.length <= MAX_CAPTION_LENGTH) return caption;
+  }
+
+  // Only structural fields are left and it still does not fit: nothing here can
+  // be given up without corrupting the item, so let Telegram refuse it and say
+  // in the log why this one is beyond saving.
+  logger.warn('Caption over the limit with nothing expendable left to drop', {
+    filename: meta['filename'],
+    path: meta['path'],
+    length: caption.length,
+  });
+  return caption;
+}
+
 /**
  * Edits one caption with whichever pooled account is able to.
  *
@@ -105,7 +174,7 @@ export async function rewriteMessageMetadata(
     }
 
     mutate(parsed);
-    const caption = JSON.stringify(parsed);
+    const caption = stringifyMetadataCaption(parsed);
     try {
       await runAcrossSessions(
         async sender => {

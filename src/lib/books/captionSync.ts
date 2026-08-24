@@ -1,4 +1,4 @@
-import { editCaptionWithAnyAccount } from '@/lib/drive/messageMetadata';
+import { editCaptionWithAnyAccount, stringifyMetadataCaption } from '@/lib/drive/messageMetadata';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { updateCachedMessages } from '@/lib/telegram/messageCache';
 import { createLogger } from '@/lib/logger';
@@ -90,7 +90,7 @@ export async function syncBookCaption(groupId: string, messageIds: number[], fie
     }
     if (!changed) continue;
 
-    const next = JSON.stringify(caption);
+    const next = stringifyMetadataCaption(caption);
     try {
       // Whichever account authored the message has to be the one editing it.
       await editCaptionWithAnyAccount(groupId, message.id, next);
