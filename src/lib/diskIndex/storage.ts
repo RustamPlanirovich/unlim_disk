@@ -594,7 +594,9 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
             category: metadata.category,
             tags: metadata.tags,
             owner: metadata.owner,
-            isBroken: Boolean(metadata.isBroken)
+            isBroken: Boolean(metadata.isBroken),
+            sourceGroupId: metadata.sourceGroupId,
+            sourceMessageId: metadata.sourceMessageId
           });
         } else {
           itemsToInsert.push({
@@ -610,6 +612,10 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
             tags: metadata.tags,
             owner: metadata.owner,
             isBroken: Boolean(metadata.isBroken),
+            // The backup link, when the caption carries one. Copies written
+            // before it was added have none, and those rows stay linkless.
+            ...(typeof metadata.sourceGroupId === 'string' ? { sourceGroupId: metadata.sourceGroupId } : {}),
+            ...(typeof metadata.sourceMessageId === 'number' ? { sourceMessageId: metadata.sourceMessageId } : {}),
             size,
             date: msg.date,
             mimeType
@@ -721,7 +727,9 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
               category: metadata.category,
               tags: metadata.tags,
               owner: metadata.owner,
-              isBroken: Boolean(metadata.isBroken)
+              isBroken: Boolean(metadata.isBroken),
+              sourceGroupId: metadata.sourceGroupId,
+              sourceMessageId: metadata.sourceMessageId
             });
           } else {
             itemsToInsert.push({
@@ -737,6 +745,8 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
               tags: metadata.tags,
               owner: metadata.owner,
               isBroken: Boolean(metadata.isBroken),
+              ...(typeof metadata.sourceGroupId === 'string' ? { sourceGroupId: metadata.sourceGroupId } : {}),
+              ...(typeof metadata.sourceMessageId === 'number' ? { sourceMessageId: metadata.sourceMessageId } : {}),
               size,
               date: msg.date,
               mimeType

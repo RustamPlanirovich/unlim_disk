@@ -1359,27 +1359,31 @@ export async function insertRebuildChunk(groupId: string, chunk: {
   tags?: string[];
   isBroken?: boolean;
   owner?: string;
+  sourceGroupId?: string;
+  sourceMessageId?: number;
 }): Promise<void> {
   await ensureDiskDb();
   await query(
     `
       INSERT INTO rebuild_chunks (
         group_id, upload_id, chunk_index, msg_id, filename, path, size, mime_type, date,
-        description, author, year, cover_url, category, tags, is_broken, owner_username
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+        description, author, year, cover_url, category, tags, is_broken, owner_username,
+        source_group_id, source_message_id
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
       ON CONFLICT (group_id, upload_id, chunk_index) DO UPDATE SET
         msg_id = EXCLUDED.msg_id, filename = EXCLUDED.filename, path = EXCLUDED.path,
         size = EXCLUDED.size, mime_type = EXCLUDED.mime_type, date = EXCLUDED.date,
         description = EXCLUDED.description, author = EXCLUDED.author, year = EXCLUDED.year,
         cover_url = EXCLUDED.cover_url, category = EXCLUDED.category, tags = EXCLUDED.tags,
-        is_broken = EXCLUDED.is_broken, owner_username = EXCLUDED.owner_username
+        is_broken = EXCLUDED.is_broken, owner_username = EXCLUDED.owner_username,
+        source_group_id = EXCLUDED.source_group_id, source_message_id = EXCLUDED.source_message_id
     `,
     [
       groupId, chunk.uploadId, chunk.chunkIndex, chunk.msgId, chunk.filename, chunk.path,
       chunk.size, chunk.mimeType, chunk.date, chunk.description ?? null, chunk.author ?? null,
       chunk.year ?? null, chunk.coverUrl ?? null, chunk.category ?? null,
       chunk.tags ? JSON.stringify(chunk.tags) : null, chunk.isBroken ? 1 : 0,
-      chunk.owner ?? null,
+      chunk.owner ?? null, chunk.sourceGroupId ?? null, chunk.sourceMessageId ?? null,
     ]);
 }
 
@@ -1398,7 +1402,7 @@ export async function processRebuildChunks(groupId: string): Promise<void> {
           first.msg_id, $1, 'file', first.filename, first.path, first.size, first.mime_type, first.date,
           first.description, first.author, first.year, first.cover_url, first.category, 1,
           to_jsonb(parts.chunk_ids)::text,
-          NULL, NULL, first.tags, first.is_broken, first.owner_username
+          first.source_group_id, first.source_message_id, first.tags, first.is_broken, first.owner_username
         FROM (
           SELECT upload_id, array_agg(msg_id ORDER BY chunk_index) AS chunk_ids
           FROM rebuild_chunks WHERE group_id = $1 GROUP BY upload_id
@@ -1414,7 +1418,8 @@ export async function processRebuildChunks(groupId: string): Promise<void> {
           author = EXCLUDED.author, year = EXCLUDED.year, cover_url = EXCLUDED.cover_url,
           category = EXCLUDED.category, is_chunked = EXCLUDED.is_chunked,
           chunk_ids = EXCLUDED.chunk_ids, tags = EXCLUDED.tags, is_broken = EXCLUDED.is_broken,
-          owner_username = EXCLUDED.owner_username
+          owner_username = EXCLUDED.owner_username,
+          source_group_id = EXCLUDED.source_group_id, source_message_id = EXCLUDED.source_message_id
       `,
       [groupId]);
     await client.query('DELETE FROM rebuild_chunks WHERE group_id = $1', [groupId]);

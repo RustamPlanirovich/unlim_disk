@@ -87,6 +87,14 @@ function buildSingleFileMetadata(file: DiskIndexFileItem): string {
   return stringifyMetadataCaption(cleanMetadataObject({
     filename: file.filename,
     path: file.path,
+    // Which source file this is a copy of. It used to live only in the target's
+    // index row, so a rebuild of the target — which reads these captions and
+    // nothing else — erased it. Without the link a renamed source file matches
+    // no copy by path and name, the run calls it missing and copies it again,
+    // and the old-named copy stays in the group forever. That is where 2093 of
+    // the 2752 stale rows in one backup group came from.
+    sourceGroupId: file.sourceGroupId,
+    sourceMessageId: file.sourceMessageId,
     // Ownership travels with the copy. Without it a personal file lands in the
     // backup group as shared content: the rows there are rebuilt from these
     // captions, so promoting or restoring that group would hand every user's
@@ -113,6 +121,9 @@ function buildChunkMetadataObj(file: DiskIndexFileItem, uploadId: string, chunkI
     originalFilename: file.filename,
     path: file.path,
     owner: file.owner,
+    // Same link as a single file's caption carries, for the same reason.
+    sourceGroupId: file.sourceGroupId,
+    sourceMessageId: file.sourceMessageId,
     uploadId,
     chunkIndex,
     totalChunks,
@@ -214,6 +225,17 @@ function applyMetadataToExistingCaption(parsed: any, source: DiskIndexFileItem, 
   return cleanMetadataObject(next);
 }
 
+/**
+ * The copy this index row points at is not in the target group.
+ *
+ * Its own class rather than a string in an error message: the previous version
+ * of this decision was `message.includes('MESSAGE_ID_INVALID')` on a failed
+ * caption edit, which is also what Telegram says when the account attempting
+ * the edit simply cannot address someone else's message — and acting on it
+ * deleted 37157 rows whose files were sitting in the group all along.
+ */
+class MissingCopyError extends Error {}
+
 async function syncMetadataToTarget(
   client: any,
   source: DiskIndexFileItem,
@@ -224,6 +246,20 @@ async function syncMetadataToTarget(
   const ids = target.isChunked && target.chunkIds?.length ? target.chunkIds : [target.id];
   const totalChunks = ids.length;
   const messages = await client.getMessages(targetGroupId, { ids });
+
+  // The one honest proof that a copy is gone: asked for its messages, got
+  // nothing back. This is the check that used to be a silent `continue`, while
+  // the deletion hung off a failed edit instead. For a chunked file any missing
+  // chunk makes the copy unusable, so the whole row goes.
+  if (ids.some((_, index) => !messages[index]?.id)) {
+    logger.warn('Copy is missing from the target group, dropping its index row', {
+      targetGroupId,
+      filename: source.filename,
+      path: source.path,
+    });
+    removeItems(targetGroupId, [target.id]);
+    throw new MissingCopyError(`Copy of ${source.filename} is not in ${targetGroupId}`);
+  }
 
   // Telegram refuses caption edits on messages older than 48h. The copy sitting
   // in the target is still the right file, so that is no reason to re-send it:
@@ -252,13 +288,12 @@ async function syncMetadataToTarget(
       await editCaptionWithAnyAccount(targetGroupId, msg.id, nextCaption);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      // The row points at a message that no longer exists — the index is stale,
-      // so drop it and let the caller re-upload the file for real.
-      if (message.includes('MESSAGE_ID_INVALID')) {
-        removeItems(targetGroupId, [target.id]);
-        throw error;
-      }
-      if (message.includes('MESSAGE_EDIT_TIME_EXPIRED')) {
+      // Nothing here means the file is gone — getMessages just handed it over.
+      // MESSAGE_ID_INVALID survived the whole pool, so no account can edit this
+      // one; MESSAGE_EDIT_TIME_EXPIRED is Telegram's 48-hour window. Either way
+      // the bytes in the target are the right bytes and the caption is simply
+      // frozen: sync the index and leave the message alone.
+      if (message.includes('MESSAGE_ID_INVALID') || message.includes('MESSAGE_EDIT_TIME_EXPIRED')) {
         captionLocked = true;
         break;
       }
@@ -269,7 +304,7 @@ async function syncMetadataToTarget(
   addItem(targetGroupId, withSyncedMetadata(target, source, sourceGroupId), { skipBookSync: true });
 
   if (captionLocked) {
-    logger.info('Caption too old to edit, metadata synced in the index only', {
+    logger.info('Caption not editable, metadata synced in the index only', {
       targetGroupId,
       filename: source.filename,
       path: source.path,
@@ -375,8 +410,7 @@ export async function syncBackupMetadata(
     await syncMetadataToTarget(client, source, sourceGroupId, targetGroupId, target);
     return true;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('MESSAGE_ID_INVALID')) return false;
+    if (error instanceof MissingCopyError) return false;
     throw error;
   }
 }
@@ -400,15 +434,11 @@ export async function uploadFileToTarget(
       for (const key of getTargetBackupKeys({ ...file, sourceGroupId, sourceMessageId: file.id })) targetKeys.add(key);
       return 'metadataUpdated';
     } catch (syncErr) {
-      const syncMsg = syncErr instanceof Error ? syncErr.message : String(syncErr);
       // Only a message that is genuinely gone justifies uploading the file
       // again; syncMetadataToTarget has already dropped the stale index row.
       // An un-editable caption no longer lands here — it is not a missing file.
-      if (syncMsg.includes('MESSAGE_ID_INVALID')) {
-        // stale index entry cleared, fall through to re-upload
-      } else {
-        throw syncErr;
-      }
+      if (!(syncErr instanceof MissingCopyError)) throw syncErr;
+      // stale index entry cleared, fall through to re-upload
     }
   }
 

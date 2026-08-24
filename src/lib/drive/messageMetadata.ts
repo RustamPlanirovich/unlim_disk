@@ -21,10 +21,21 @@ function rpcErrorMessage(error: unknown): string {
  * `getDialogs` on connect precisely so this does not happen; it stays listed
  * here for the case where priming failed, since an account that cannot resolve
  * the group genuinely cannot perform the edit.
+ *
+ * MESSAGE_ID_INVALID: Telegram's answer for "this account cannot address that
+ * message", which for a message another pooled account posted is the same
+ * situation as MESSAGE_AUTHOR_REQUIRED. Giving up on the first account instead
+ * of asking the rest is what made caption edits fail wholesale — and the caller
+ * that read the failure as "the copy is gone" then deleted 37157 valid index
+ * rows, sending the next backup off to re-copy files that were already there.
+ * When the message really is absent every account says so and the error still
+ * surfaces, just after the pool has been asked.
  */
 export function isWrongAccount(error: unknown): boolean {
   const message = rpcErrorMessage(error);
-  return message.includes('MESSAGE_AUTHOR_REQUIRED') || message.includes('CHANNEL_INVALID');
+  return message.includes('MESSAGE_AUTHOR_REQUIRED')
+    || message.includes('CHANNEL_INVALID')
+    || message.includes('MESSAGE_ID_INVALID');
 }
 
 /**
