@@ -15,8 +15,12 @@ import { loadGroups } from "@/lib/groups/storage";
  * Copies now carry the link in their caption, so a rebuild keeps it — but every
  * copy made before that has none, and its caption cannot be edited once
  * Telegram's 48-hour window has closed. The link is still recoverable from the
- * index alone: a folder cannot hold two files with one name, so a match on
- * path, name, size and mime type identifies exactly one source file.
+ * index: a match on path, name, size and mime type picks out the source file a
+ * copy was made from. A folder here can hold several files under one name — the
+ * book indexer renames files to the title it reads out of them, and different
+ * books arrive at the same one — so where those also share a size and a mime
+ * type the match is ambiguous, and either of them is an equally true answer:
+ * they are interchangeable for every test the backup makes.
  *
  * Index only — nothing is sent to Telegram and nothing is deleted. Dry run is
  * the default.
