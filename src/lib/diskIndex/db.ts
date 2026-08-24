@@ -1172,6 +1172,34 @@ export async function getBookFacets(scope: DiskScope): Promise<BookFacets> {
  * `getBackupMetadataDriftItems`' business, and treating it as "missing" here
  * used to re-upload the same file on every run, forever.
  */
+/**
+ * A source file with no copy in any target: nothing pointing back at it, and
+ * nothing matching it by path, name, size and type. `$1` is the source group,
+ * `$2` the target group ids.
+ *
+ * Shared by its two callers deliberately. One is what a run copies, the other
+ * is what the drive reports as outstanding, and the two drifting apart is the
+ * bug this predicate was extracted to end: the banner used to replay the last
+ * run's own counters, so a run that believed 37449 files were already copied
+ * reported nothing outstanding — while the index it had just corrected said
+ * 37966 were missing.
+ */
+const BACKUP_MISSING_PREDICATE = `
+  s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM items t
+    WHERE t.group_id = ANY($2::text[]) AND t.type = 'file' AND t.deleted_at IS NULL
+      AND t.source_group_id = $1 AND t.source_message_id = s.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM items t
+    WHERE t.group_id = ANY($2::text[]) AND t.type = 'file' AND t.deleted_at IS NULL
+      AND t.path = s.path AND t.name = s.name
+      AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
+      AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
+  )
+`;
+
 export async function getBackupCandidateItems(
   sourceGroupId: string,
   targetGroupIds: string[],
@@ -1183,24 +1211,37 @@ export async function getBackupCandidateItems(
     `
       SELECT s.*
       FROM items s
-      WHERE s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM items t
-          WHERE t.group_id = ANY($2::text[]) AND t.type = 'file' AND t.deleted_at IS NULL
-            AND t.source_group_id = $1 AND t.source_message_id = s.id
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM items t
-          WHERE t.group_id = ANY($2::text[]) AND t.type = 'file' AND t.deleted_at IS NULL
-            AND t.path = s.path AND t.name = s.name
-            AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
-            AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
-        )
+      WHERE ${BACKUP_MISSING_PREDICATE}
       ORDER BY s.path ASC, s.date ASC, s.id ASC
     `,
     [sourceGroupId, targetGroupIds]);
 
   return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+}
+
+/**
+ * How much of a source is not in its targets, without reading the rows.
+ *
+ * The full candidate list is tens of thousands of rows and every one of them
+ * gets deserialized; a screen that only needs the number must not pay for that.
+ */
+export async function countBackupCandidates(
+  sourceGroupId: string,
+  targetGroupIds: string[],
+): Promise<{ files: number; bytes: number }> {
+  if (targetGroupIds.length === 0) return { files: 0, bytes: 0 };
+  await ensureDiskDb();
+
+  const rows = await query<{ files: number; bytes: number }>(
+    `
+      SELECT COUNT(*) AS files, COALESCE(SUM(COALESCE(s.size, 0)), 0) AS bytes
+      FROM items s
+      WHERE ${BACKUP_MISSING_PREDICATE}
+    `,
+    [sourceGroupId, targetGroupIds]);
+
+  const row = rows[0];
+  return { files: Number(row?.files ?? 0), bytes: Number(row?.bytes ?? 0) };
 }
 
 /** One source file whose copy exists but carries stale metadata. */

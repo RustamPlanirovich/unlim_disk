@@ -16,6 +16,7 @@ import {
 import type { GroupConfig } from "@/lib/groups/types";
 import Sidebar from "@/components/Sidebar";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
+import { useBackupPending } from "@/hooks/useBackupPending";
 import { useRequireSection } from "@/hooks/useSectionAccess";
 import EpubViewer from "@/components/viewers/EpubViewer";
 import ThemeToggle from "@/components/theme/ThemeToggle";
@@ -71,12 +72,6 @@ function getPositiveIntegerEnv(name: string, defaultValue: number): number {
   const parsed = rawValue ? Number(rawValue) : defaultValue;
   if (!Number.isFinite(parsed) || parsed <= 0) return defaultValue;
   return Math.floor(parsed);
-}
-
-function normalizeBackupGroupId(groupId?: string): string {
-  if (!groupId) return '';
-  const numericId = groupId.replace(/^-100/, '');
-  return /^\d+$/.test(numericId) ? `-100${numericId}` : groupId;
 }
 
 export default function Dashboard() {
@@ -141,27 +136,32 @@ export default function Dashboard() {
     }).catch(() => {});
   }, []);
 
+  // Bounces a user without the drive section to whichever tab they do have.
+  const { isAdmin, can: canSection } = useRequireSection('drive');
+
   // Backup status
   const backupStatus = useBackupStatus(5000);
   const backupRunning = backupStatus.status === 'running';
   const selectedGroup = groups.find(g => g.id === selectedGroupId);
-  // What actually reached the backup disk: files copied this run plus the ones
-  // already there. Files that errored out stay uncounted, so they keep showing
-  // up as "not backed up" — but a handful of failures no longer voids credit
-  // for the tens of thousands of files that did land, which used to leave the
-  // banner claiming no backup ever happened and uploads blocked forever.
-  const lastBackupFileCount = backupStatus.status === 'completed' &&
-    normalizeBackupGroupId(backupStatus.sourceGroupId) === normalizeBackupGroupId(selectedGroupId)
-      ? (backupStatus.copied ?? 0) + (backupStatus.skipped ?? 0)
-      : 0;
-  const filesSinceLastBackup = Math.max(0, totalFileCount - lastBackupFileCount);
-  const backupForced = filesSinceLastBackup >= BACKUP_FORCE_FILE_COUNT;
-  const backupWarning = !backupForced && filesSinceLastBackup >= BACKUP_WARN_FILE_COUNT;
+  // Files with no copy on the backup disk, counted in the index rather than
+  // taken from the last run's report of itself. A run only knows what it
+  // believed: the one that skipped 37449 files because the index claimed they
+  // were already there went on to drop 37157 of those rows as pointing at
+  // messages that do not exist, and still reported almost nothing outstanding.
+  //
+  // Unknown (the request failed, or a plain user cannot ask) means no banner:
+  // a warning that blocks uploads must never appear because a fetch did not
+  // come back.
+  const backupPending = useBackupPending(selectedGroupId, backupStatus.status, isAdmin);
+  const pendingBackupFiles = backupPending?.files ?? 0;
+  const pendingBackupBytes = backupPending?.bytes ?? 0;
+  const backupForced = pendingBackupFiles >= BACKUP_FORCE_FILE_COUNT;
+  const backupWarning = !backupForced && pendingBackupFiles >= BACKUP_WARN_FILE_COUNT;
   const uploadDisabled = backupRunning || backupForced;
   const backupLimitTitle = backupRunning
     ? 'Идёт резервное копирование — загрузка недоступна'
     : backupForced
-      ? 'Сначала сделайте резервную копию — файлов уже слишком много'
+      ? 'Сначала сделайте резервную копию — незабекопанных файлов уже слишком много'
       : undefined;
 
   // Share modal
@@ -180,8 +180,6 @@ export default function Dashboard() {
   // Metadata form
   const [metaForm, setMetaForm] = useState({ description: '', author: '', year: '', coverUrl: '', filename: '', tags: '' });
 
-  // Bounces a user without the drive section to whichever tab they do have.
-  const { isAdmin, can: canSection } = useRequireSection('drive');
   const [canShare, setCanShare] = useState<boolean>(false);
 
   useEffect(() => {
@@ -514,15 +512,15 @@ export default function Dashboard() {
       return true;
     }
     if (backupForced) {
-      pushNotice(`Сначала сделайте резервную копию: после прошлого бекапа добавлено ${filesSinceLastBackup} файлов`, 'error');
+      pushNotice(`Сначала сделайте резервную копию: не забекопано ${pendingBackupFiles} файлов`, 'error');
       router.push('/backup');
       return true;
     }
     if (backupWarning) {
-      pushNotice(`Пора сделать резервную копию: после прошлого бекапа добавлено ${filesSinceLastBackup} файлов`, 'info');
+      pushNotice(`Пора сделать резервную копию: не забекопано ${pendingBackupFiles} файлов`, 'info');
     }
     return false;
-  }, [backupForced, backupRunning, backupWarning, filesSinceLastBackup, pushNotice, router, totalFileCount]);
+  }, [backupForced, backupRunning, backupWarning, pendingBackupFiles, pushNotice, router]);
 
   const onDroppedFiles = useCallback((files: File[]) => {
     if (blockUploadForBackupIfNeeded()) return;
@@ -1220,8 +1218,8 @@ export default function Dashboard() {
               <AlertTriangle size={16} />
               <span>
                 {backupForced
-                  ? `После прошлого бекапа добавлено ${filesSinceLastBackup} файлов. Новые загрузки заблокированы, пока не сделаете резервную копию.`
-                  : `После прошлого бекапа добавлено ${filesSinceLastBackup} файлов. Сделайте резервную копию до ${BACKUP_FORCE_FILE_COUNT}, чтобы загрузки не остановились.`}
+                  ? `Не забекопано ${pendingBackupFiles} файлов (${formatSize(pendingBackupBytes)}). Новые загрузки заблокированы, пока не сделаете резервную копию.`
+                  : `Не забекопано ${pendingBackupFiles} файлов (${formatSize(pendingBackupBytes)}). Сделайте резервную копию до ${BACKUP_FORCE_FILE_COUNT}, чтобы загрузки не остановились.`}
               </span>
               <Link href="/backup" className={styles['backupBannerAction']}>Открыть бекап</Link>
             </div>
