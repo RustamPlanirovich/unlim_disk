@@ -17,6 +17,14 @@ function isFloodWaitText(text: string): boolean {
   return getFloodWaitSeconds({ message: text }) !== null;
 }
 
+// Failures worth re-queueing when a paused backup resumes: the file was fine,
+// the call was not. A flood-wait is pure rate limiting, and an expired file
+// reference only means the handle went stale mid-transfer — the next attempt
+// fetches the message again and gets a fresh one.
+function isRetryableFailureText(text: string): boolean {
+  return isFloodWaitText(text) || text.includes('FILE_REFERENCE_EXPIRED');
+}
+
 export function normalizeGroupId(id: string): string {
   const n = id.replace(/^-100/, '');
   if (/^\d+$/.test(n) && !id.startsWith('-')) return `-100${n}`;
@@ -114,7 +122,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     let effectiveResumeFrom = resumeFrom;
 
     if (isResume && state.failedFiles.length > 0) {
-      const retryableFailures = state.failedFiles.filter(file => isFloodWaitText(file.reason));
+      const retryableFailures = state.failedFiles.filter(file => isRetryableFailureText(file.reason));
       if (retryableFailures.length > 0) {
         const retryKeys = new Set(retryableFailures.map(file => `${file.path}\0${file.filename}`));
         const retryIndexes = backupCandidates
@@ -126,8 +134,8 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
           state.lastProcessedIndex = effectiveResumeFrom;
         }
 
-        state.failedFiles = state.failedFiles.filter(file => !isFloodWaitText(file.reason));
-        state.errors = state.errors.filter(error => !isFloodWaitText(error));
+        state.failedFiles = state.failedFiles.filter(file => !isRetryableFailureText(file.reason));
+        state.errors = state.errors.filter(error => !isRetryableFailureText(error));
         state.failed = Math.max(0, state.failed - retryableFailures.length);
         state.targets = state.targets.map(target => ({
           ...target,

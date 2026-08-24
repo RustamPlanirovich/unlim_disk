@@ -83,8 +83,69 @@ function cleanMetadataObject(value: Record<string, unknown>): Record<string, unk
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined));
 }
 
+// Telegram rejects a media caption longer than this with
+// MEDIA_CAPTION_TOO_LONG, counted in UTF-16 code units.
+const MAX_CAPTION_LENGTH = 1024;
+
+// Caption fields a copy can live without, in the order they are given up. A
+// rebuild reads filename/path/owner and the chunk fields back to reconstruct
+// the drive, so those are never dropped.
+const EXPENDABLE_CAPTION_FIELDS = ['coverUrl', 'tags', 'category'] as const;
+
+/**
+ * Serialize item metadata into a caption Telegram will accept.
+ *
+ * A source message's own caption is always short: a book's description arrives
+ * later, from metadata enrichment, and lives only in the index. Copying the
+ * enriched item therefore built captions the source never had, and every book
+ * with a long synopsis failed to copy with MEDIA_CAPTION_TOO_LONG on every
+ * run. Trimming the synopsis — and then giving up the other expendable fields —
+ * costs a caption that disk.db already duplicates; not trimming costs the file.
+ */
+function stringifyMetadataCaption(value: Record<string, unknown>): string {
+  const meta = cleanMetadataObject(value);
+  let caption = JSON.stringify(meta);
+  if (caption.length <= MAX_CAPTION_LENGTH) return caption;
+
+  const description = meta['description'];
+  if (typeof description === 'string' && description.length > 0) {
+    // Longest prefix that still fits. JSON escaping means a character dropped
+    // from the description is not always a character off the caption, so each
+    // candidate has to be measured rather than computed.
+    let low = 0;
+    let high = description.length;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      const probe = JSON.stringify({ ...meta, description: `${description.slice(0, mid)}\u2026` });
+      if (probe.length <= MAX_CAPTION_LENGTH) low = mid;
+      else high = mid - 1;
+    }
+    if (low > 0) meta['description'] = `${description.slice(0, low)}\u2026`;
+    else delete meta['description'];
+    caption = JSON.stringify(meta);
+    if (caption.length <= MAX_CAPTION_LENGTH) return caption;
+  }
+
+  for (const field of EXPENDABLE_CAPTION_FIELDS) {
+    if (!(field in meta)) continue;
+    delete meta[field];
+    caption = JSON.stringify(meta);
+    if (caption.length <= MAX_CAPTION_LENGTH) return caption;
+  }
+
+  // Only structural fields are left and it still does not fit: nothing here can
+  // be given up without corrupting the copy, so let Telegram refuse it and say
+  // in the log why this one file is beyond saving.
+  logger.warn('Caption over the limit with nothing expendable left to drop', {
+    filename: meta['filename'],
+    path: meta['path'],
+    length: caption.length,
+  });
+  return caption;
+}
+
 function buildSingleFileMetadata(file: DiskIndexFileItem): string {
-  return JSON.stringify(cleanMetadataObject({
+  return stringifyMetadataCaption(cleanMetadataObject({
     filename: file.filename,
     path: file.path,
     // Ownership travels with the copy. Without it a personal file lands in the
@@ -104,7 +165,7 @@ function buildSingleFileMetadata(file: DiskIndexFileItem): string {
 }
 
 function buildChunkMetadata(file: DiskIndexFileItem, uploadId: string, chunkIndex: number, totalChunks: number): string {
-  return JSON.stringify(buildChunkMetadataObj(file, uploadId, chunkIndex, totalChunks));
+  return stringifyMetadataCaption(buildChunkMetadataObj(file, uploadId, chunkIndex, totalChunks));
 }
 
 function buildChunkMetadataObj(file: DiskIndexFileItem, uploadId: string, chunkIndex: number, totalChunks: number): Record<string, unknown> {
@@ -243,7 +304,7 @@ async function syncMetadataToTarget(
       if (msg.message) parsed = JSON.parse(msg.message);
     } catch {}
 
-    const nextCaption = JSON.stringify(applyMetadataToExistingCaption(parsed, source, index, totalChunks));
+    const nextCaption = stringifyMetadataCaption(applyMetadataToExistingCaption(parsed, source, index, totalChunks));
     if (msg.message === nextCaption) continue;
 
     try {

@@ -70,8 +70,23 @@ export function readState(): BackupState | null {
   return state;
 }
 
+// The three report lists below are display-only — the copied/skipped/failed
+// counters carry the real totals — and writeState runs on every heartbeat, i.e.
+// once per ten files. Uncapped, one large run grew failedFiles to 38k entries,
+// so each heartbeat re-serialized a 9 MB JSON blob into SQLite and the
+// file-list modal tried to render all of it. Keep the most recent entries and
+// trim the caller's arrays too, so the run's memory stays bounded as well.
+const MAX_REPORTED_ENTRIES = 500;
+
+function capReport<T>(entries: T[]): T[] {
+  return entries.length > MAX_REPORTED_ENTRIES ? entries.slice(-MAX_REPORTED_ENTRIES) : entries;
+}
+
 export function writeState(state: BackupState) {
   invalidatePausedCache();
+  state.errors = capReport(state.errors);
+  state.skippedFiles = capReport(state.skippedFiles);
+  state.failedFiles = capReport(state.failedFiles);
   getStateDb().prepare(`
     INSERT INTO backup_state (
       id, status, source_group_id, target_group_ids, started_at, total, copied, skipped, failed,

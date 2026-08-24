@@ -145,10 +145,14 @@ export default function Dashboard() {
   const backupStatus = useBackupStatus(5000);
   const backupRunning = backupStatus.status === 'running';
   const selectedGroup = groups.find(g => g.id === selectedGroupId);
+  // What actually reached the backup disk: files copied this run plus the ones
+  // already there. Files that errored out stay uncounted, so they keep showing
+  // up as "not backed up" — but a handful of failures no longer voids credit
+  // for the tens of thousands of files that did land, which used to leave the
+  // banner claiming no backup ever happened and uploads blocked forever.
   const lastBackupFileCount = backupStatus.status === 'completed' &&
-    normalizeBackupGroupId(backupStatus.sourceGroupId) === normalizeBackupGroupId(selectedGroupId) &&
-    backupStatus.failed === 0
-      ? backupStatus.total ?? 0
+    normalizeBackupGroupId(backupStatus.sourceGroupId) === normalizeBackupGroupId(selectedGroupId)
+      ? (backupStatus.copied ?? 0) + (backupStatus.skipped ?? 0)
       : 0;
   const filesSinceLastBackup = Math.max(0, totalFileCount - lastBackupFileCount);
   const backupForced = filesSinceLastBackup >= BACKUP_FORCE_FILE_COUNT;
