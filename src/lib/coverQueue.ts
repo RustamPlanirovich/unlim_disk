@@ -52,36 +52,3 @@ export function fetchCover(url: string, signal?: AbortSignal): Promise<string | 
   return promise;
 }
 
-// Max 2 concurrent pdf renders (pdfjs is heavy)
-const pdfQueue = makeQueue(2);
-const pdfCache = new Map<string, Promise<HTMLCanvasElement | null>>();
-
-export function renderPdfCover(url: string, signal?: AbortSignal): Promise<HTMLCanvasElement | null> {
-  if (pdfCache.has(url)) return pdfCache.get(url)!;
-
-  const promise = pdfQueue.enqueue(async () => {
-    try {
-      if (signal?.aborted) return null;
-      const pdfjsLib = await import('pdfjs-dist');
-      pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
-      const loadingTask = pdfjsLib.getDocument({ url, withCredentials: true });
-      signal?.addEventListener('abort', () => loadingTask.destroy());
-      const pdf = await loadingTask.promise;
-      if (signal?.aborted) return null;
-      const page = await pdf.getPage(1);
-      const viewport = page.getViewport({ scale: 1.5 });
-      const canvas = document.createElement('canvas');
-      canvas.height = viewport.height;
-      canvas.width = viewport.width;
-      const ctx = canvas.getContext('2d')!;
-      await page.render({ canvas: canvas, canvasContext: ctx, viewport }).promise;
-      return canvas;
-    } catch (e) {
-      if (signal?.aborted) pdfCache.delete(url);
-      return null;
-    }
-  });
-
-  pdfCache.set(url, promise);
-  return promise;
-}

@@ -16,6 +16,22 @@ bun dev
 
 Open [http://localhost:4010](http://localhost:4010) with your browser to see the result.
 
+## Системные зависимости
+
+Обложки книг снимаются на сервере, и для двух форматов это делают внешние
+декодеры. Без них обложка просто не появится (в лог уйдёт предупреждение с
+именем пакета), остальное приложение работает как обычно:
+
+```bash
+apt-get install -y poppler-utils djvulibre-bin
+```
+
+`pdftoppm` из poppler-utils рисует первую страницу PDF, `ddjvu` из
+djvulibre-bin — первую страницу DjVu. Оба вызываются отдельным процессом
+намеренно: декодер JPEG 2000 в pdf.js падает по SIGSEGV на сканах, из которых
+состоит половина библиотеки, и уносил бы с собой весь сервер. См.
+`src/lib/books/pageRaster.ts`.
+
 ## Структура проекта
 
 Карта папок и модулей — см. [docs/STRUCTURE.md](docs/STRUCTURE.md).

@@ -22,7 +22,7 @@ import { buildEmbeddingContent, contentHash, createEmbeddingProvider, getEmbeddi
 import { extractBookText, getBookExtension } from './textExtractor';
 import { coverCacheKey, hasCachedCover, withCoverCache } from './coverCache';
 import { PERMANENT_PREFIX } from './zipRange';
-import { loadEpubCover } from './coverService';
+import { canHaveCover, loadBookCover } from './coverService';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES } from './types';
 import {
   applyPartialBookMetadata,
@@ -168,12 +168,20 @@ export async function enqueueMissingExtractTextJobs(groupId: string, limit = 200
  * the first time someone scrolls past it.
  */
 export async function enqueueMissingCoverJobs(groupId: string, limit = 500): Promise<number> {
+  // EPUB, PDF and DjVu: the first two carry or can be made to carry a cover,
+  // the third is rendered by ddjvu. A disk of scans used to queue nothing here,
+  // because the filter named EPUB alone.
   const ids = await listBookIds(`
     SELECT id
     FROM book_documents
     WHERE group_id = $1
       AND deleted_at IS NULL
-      AND lower(filename) LIKE '%.epub'
+      AND (
+        lower(filename) LIKE '%.epub'
+        OR lower(filename) LIKE '%.pdf'
+        OR lower(filename) LIKE '%.djvu'
+        OR lower(filename) LIKE '%.djv'
+      )
     ORDER BY metadata_score DESC, updated_at DESC
   `, [groupId]);
 
@@ -768,6 +776,9 @@ async function processCoverJob(groupId: string, bookId: number): Promise<void> {
   const row = await getBook(groupId, bookId);
   if (!row) return;
 
+  const extension = getBookExtension(row.filename ?? '');
+  if (!canHaveCover(extension)) return;
+
   // Keyed by the book id the page links to, so the route reads exactly what
   // this writes.
   const key = coverCacheKey(row.group_id, row.id);
@@ -775,7 +786,7 @@ async function processCoverJob(groupId: string, bookId: number): Promise<void> {
 
   const chunkIds = parseNumberArray(row.chunk_ids_json);
   const targetIds = row.is_chunked === 1 && chunkIds.length > 0 ? chunkIds : [row.id];
-  await withCoverCache(key, () => loadEpubCover(row.group_id, targetIds));
+  await withCoverCache(key, () => loadBookCover(row.group_id, targetIds, extension, row.size));
 }
 
 async function processExtractMetadataJob(groupId: string, bookId: number): Promise<void> {

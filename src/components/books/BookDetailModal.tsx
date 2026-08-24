@@ -3,8 +3,6 @@
 import { useState } from 'react';
 import { X, BookOpen, Download, Edit2, BookMarked, User, Calendar, Tag, Sparkles, AlertTriangle, Plus } from 'lucide-react';
 import type { BookCategory, BookItem } from '@/lib/books/types';
-import PdfCover from '@/components/viewers/PdfCover';
-import EpubCover from '@/components/viewers/EpubCover';
 import styles from '@/app/books/page.module.css';
 
 interface MetaForm {
