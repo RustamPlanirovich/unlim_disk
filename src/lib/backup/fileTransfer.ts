@@ -236,6 +236,36 @@ function applyMetadataToExistingCaption(parsed: any, source: DiskIndexFileItem, 
  */
 class MissingCopyError extends Error {}
 
+/**
+ * How many caption edits in a row must come back MESSAGE_ID_INVALID before a
+ * group is written off as un-editable for the rest of the run.
+ *
+ * That error means "this account cannot address that message", and every
+ * account in the pool answering it means none of them posted the copy. Whoever
+ * did is not signed in any more, and nothing about that changes between one
+ * message and the next — so the remaining tens of thousands of attempts are
+ * known-doomed round trips. One run spent 17269 of them, two per file, to learn
+ * the same thing 17269 times.
+ *
+ * A count rather than a single failure, because the pool may hold the author of
+ * *some* of the copies: a group where edits do work says so within the first few
+ * files, and any success clears the tally. Fifty is far more than that costs and
+ * far less than the pointless hour.
+ */
+const CAPTION_EDIT_FAILURE_LIMIT = 50;
+
+const captionEditFailures = new Map<string, number>();
+const captionEditBlocked = new Set<string>();
+
+/**
+ * Forgets what the previous run learned. The pool's accounts can change between
+ * runs, so the verdict must not outlive the run that reached it.
+ */
+export function resetCaptionEditBreaker(): void {
+  captionEditFailures.clear();
+  captionEditBlocked.clear();
+}
+
 async function syncMetadataToTarget(
   client: any,
   source: DiskIndexFileItem,
@@ -282,10 +312,21 @@ async function syncMetadataToTarget(
     const nextCaption = stringifyMetadataCaption(applyMetadataToExistingCaption(parsed, source, index, totalChunks));
     if (msg.message === nextCaption) continue;
 
+    // Already established this run that no signed-in account can edit anything
+    // here. The caption stays as it is either way; skipping straight to the
+    // local sync just stops paying Telegram to say so again.
+    if (captionEditBlocked.has(targetGroupId)) {
+      captionLocked = true;
+      break;
+    }
+
     try {
       // Whichever account authored the copy has to be the one editing it, and
       // the peer needs that account's own access hash.
       await editCaptionWithAnyAccount(targetGroupId, msg.id, nextCaption);
+      // An edit that lands proves the pool can edit here, so the tally starts
+      // over: a later failure is about that message, not about the group.
+      captionEditFailures.delete(targetGroupId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // Nothing here means the file is gone — getMessages just handed it over.
@@ -294,6 +335,21 @@ async function syncMetadataToTarget(
       // the bytes in the target are the right bytes and the caption is simply
       // frozen: sync the index and leave the message alone.
       if (message.includes('MESSAGE_ID_INVALID') || message.includes('MESSAGE_EDIT_TIME_EXPIRED')) {
+        // Only MESSAGE_ID_INVALID counts towards writing the group off: it is
+        // about which accounts are signed in, which is the same for every
+        // message. MESSAGE_EDIT_TIME_EXPIRED is about this message's age, and a
+        // younger one next to it may still be editable.
+        if (message.includes('MESSAGE_ID_INVALID')) {
+          const failures = (captionEditFailures.get(targetGroupId) ?? 0) + 1;
+          captionEditFailures.set(targetGroupId, failures);
+          if (failures >= CAPTION_EDIT_FAILURE_LIMIT) {
+            captionEditBlocked.add(targetGroupId);
+            logger.warn('No signed-in account can edit captions in this group; syncing metadata in the index only for the rest of the run', {
+              targetGroupId,
+              consecutiveFailures: failures,
+            });
+          }
+        }
         captionLocked = true;
         break;
       }

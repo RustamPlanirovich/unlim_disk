@@ -8,7 +8,7 @@ import { countLiveFiles, getBackupCandidateItems, getBackupMetadataDriftItems } 
 import { createLogger } from '@/lib/logger';
 import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
 import { readState, writeState, isPaused, type TargetProgress } from './state';
-import { getTargetBackupKeys, syncBackupMetadata, uploadFileToTarget, withTimeout } from './fileTransfer';
+import { getTargetBackupKeys, resetCaptionEditBreaker, syncBackupMetadata, uploadFileToTarget, withTimeout } from './fileTransfer';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
 
 const logger = createLogger('backup');
@@ -40,6 +40,9 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     const isResume = resumeFrom > 0;
 
   const state = readState()!;
+  // Whether captions turned out to be editable is a fact about the accounts
+  // signed in at the time, so each run works it out for itself.
+  resetCaptionEditBreaker();
   const lifecycleEventId = randomUUID();
   const lifecycleEventType = isResume ? 'backup_resumed' : 'backup_started';
   const lifecyclePayload = {
