@@ -1797,63 +1797,115 @@ export async function getBookFacets(scope: DiskScope): Promise<BookFacets> {
 // ---------------------------------------------------------------------------
 
 /**
- * Source files that no target group holds yet.
+ * Which target lacks which source file. `$1` is the source group, `$2` the
+ * target group ids; the CTE leaves `missing(id, gid)`, one row per source file
+ * and target that holds no copy of it.
  *
- * Written as two EXISTS branches rather than a join with an OR: the OR form
- * leaves the planner unable to use either index, and matching forty thousand
- * files then takes minutes. Deliberately says nothing about metadata — drift is
- * `getBackupMetadataDriftItems`' business, and treating it as "missing" here
- * used to re-upload the same file on every run, forever.
- */
-/**
- * A source file with no copy in any target: nothing pointing back at it, and
- * nothing matching it by path, name, size and type. `$1` is the source group,
- * `$2` the target group ids.
+ * A copy is identified by its backup link, `source_group_id` and
+ * `source_message_id`. Path, name, size and type used to be an identity as
+ * well, and they are not one: two different files of one size under one name —
+ * the book indexer names files after the title it reads, and four textbooks
+ * become `Бухгалтерский учет.epub` — shared a single copy between them, so the
+ * second was never backed up. Matching by name is kept only for legacy copies
+ * that carry no link at all, and even then a copy answers for one source file:
+ * the n-th unlinked source file of a name, size and type is covered only if the
+ * target holds at least n linkless copies of them.
  *
- * Shared by its two callers deliberately. One is what a run copies, the other
- * is what the drive reports as outstanding, and the two drifting apart is the
- * bug this predicate was extracted to end: the banner used to replay the last
- * run's own counters, so a run that believed 37449 files were already copied
- * reported nothing outstanding — while the index it had just corrected said
- * 37966 were missing.
+ * Per target, not across them. `t.group_id = ANY(targets)` inside one NOT
+ * EXISTS made a file present in any target count as present in all, so a second
+ * target added to an existing backup was never filled.
+ *
+ * Shared by the copy run and the drive's "not backed up yet" count on purpose:
+ * the two drifting apart is the bug this predicate was extracted to end — the
+ * banner used to replay the last run's own counters, so a run that believed
+ * 37449 files were already copied reported nothing outstanding, while the index
+ * it had just corrected said 37966 were missing. Nothing here is about metadata
+ * either: drift is getBackupMetadataDriftItems' business, and counting it as
+ * "missing" once re-uploaded the same file on every run.
+ *
+ * Anti-joins and window functions rather than one join with an OR: the OR form
+ * leaves the planner unable to use an index, and matching forty thousand files
+ * then takes minutes.
  */
-const BACKUP_MISSING_PREDICATE = `
-  s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
-  AND NOT EXISTS (
-    SELECT 1 FROM items t
-    WHERE t.group_id = ANY($2::text[]) AND t.type = 'file' AND t.deleted_at IS NULL
-      AND t.source_group_id = $1 AND t.source_message_id = s.id
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM items t
-    WHERE t.group_id = ANY($2::text[]) AND t.type = 'file' AND t.deleted_at IS NULL
-      AND t.path = s.path AND t.name = s.name
-      AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
-      AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
+const BACKUP_MISSING_CTE = `
+  targets AS (
+    SELECT DISTINCT unnest($2::text[]) AS gid
+  ),
+  unlinked AS (
+    SELECT s.id, s.path, s.name, COALESCE(s.size, 0) AS size, COALESCE(s.mime_type, '') AS mime, tg.gid
+    FROM items s
+    CROSS JOIN targets tg
+    WHERE s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM items t
+        WHERE t.group_id = tg.gid AND t.type = 'file' AND t.deleted_at IS NULL
+          AND t.source_group_id = $1 AND t.source_message_id = s.id
+      )
+  ),
+  ranked AS (
+    SELECT u.id, u.gid, u.path, u.name, u.size, u.mime,
+           row_number() OVER (PARTITION BY u.gid, u.path, u.name, u.size, u.mime ORDER BY u.id) AS rn
+    FROM unlinked u
+  ),
+  legacy AS (
+    SELECT t.group_id AS gid, t.path, t.name, COALESCE(t.size, 0) AS size, COALESCE(t.mime_type, '') AS mime,
+           COUNT(*) AS copies
+    FROM items t
+    WHERE t.group_id IN (SELECT gid FROM targets) AND t.type = 'file' AND t.deleted_at IS NULL
+      AND (t.source_group_id IS NULL OR t.source_message_id IS NULL)
+    GROUP BY t.group_id, t.path, t.name, COALESCE(t.size, 0), COALESCE(t.mime_type, '')
+  ),
+  missing AS (
+    SELECT r.id, r.gid
+    FROM ranked r
+    LEFT JOIN legacy l
+      ON l.gid = r.gid AND l.path = r.path AND l.name = r.name AND l.size = r.size AND l.mime = r.mime
+    WHERE r.rn > COALESCE(l.copies, 0)
   )
 `;
+
+/** A source file and the targets that hold no copy of it. */
+export interface BackupCandidate {
+  item: DiskIndexFileItem;
+  missingTargets: string[];
+}
 
 export async function getBackupCandidateItems(
   sourceGroupId: string,
   targetGroupIds: string[],
-): Promise<DiskIndexFileItem[]> {
+): Promise<BackupCandidate[]> {
   if (targetGroupIds.length === 0) return [];
   await ensureDiskDb();
 
   const rows = await query<any>(
     `
-      SELECT s.*
+      WITH ${BACKUP_MISSING_CTE}
+      SELECT s.*, m.missing_targets
       FROM items s
-      WHERE ${BACKUP_MISSING_PREDICATE}
+      JOIN (
+        SELECT id, array_agg(gid ORDER BY gid) AS missing_targets FROM missing GROUP BY id
+      ) m ON m.id = s.id
+      WHERE s.group_id = $1
       ORDER BY s.path ASC, s.date ASC, s.id ASC
     `,
     [sourceGroupId, targetGroupIds]);
 
-  return rows.map(deserializeRow).filter((item): item is DiskIndexFileItem => item.type === 'file');
+  const candidates: BackupCandidate[] = [];
+  for (const row of rows) {
+    const item = deserializeRow(row);
+    if (item.type !== 'file') continue;
+    const missingTargets = (row as { missing_targets?: unknown }).missing_targets;
+    candidates.push({
+      item,
+      missingTargets: Array.isArray(missingTargets) ? missingTargets.map(String) : [],
+    });
+  }
+  return candidates;
 }
 
 /**
- * How much of a source is not in its targets, without reading the rows.
+ * How much of a source is missing from at least one of its targets, without
+ * reading the rows.
  *
  * The full candidate list is tens of thousands of rows and every one of them
  * gets deserialized; a screen that only needs the number must not pay for that.
@@ -1867,9 +1919,10 @@ export async function countBackupCandidates(
 
   const rows = await query<{ files: number; bytes: number }>(
     `
+      WITH ${BACKUP_MISSING_CTE}
       SELECT COUNT(*) AS files, COALESCE(SUM(COALESCE(s.size, 0)), 0) AS bytes
       FROM items s
-      WHERE ${BACKUP_MISSING_PREDICATE}
+      WHERE s.group_id = $1 AND s.id IN (SELECT id FROM missing)
     `,
     [sourceGroupId, targetGroupIds]);
 
@@ -1901,6 +1954,13 @@ const DRIFT_PREDICATE = `
  * Copies already present in a target whose descriptive fields have drifted from
  * the source. These need a metadata sync, never a re-upload — the bytes in
  * Telegram are already correct.
+ *
+ * Copies are paired with their source exactly as BACKUP_MISSING_CTE pairs them:
+ * by the backup link, or — for a linkless legacy copy — as the n-th copy of a
+ * name, size and type to the n-th unlinked source file of them. Matching every
+ * same-named copy to every same-named source, as before, reported one copy
+ * against two sources; the sync wrote the link of whichever came last, and the
+ * next run, finding the other source uncovered, moved it back.
  */
 export async function getBackupMetadataDriftItems(
   sourceGroupId: string,
@@ -1911,26 +1971,44 @@ export async function getBackupMetadataDriftItems(
   const drift: BackupMetadataDrift[] = [];
 
   for (const targetGroupId of targetGroupIds) {
-    // The identity branch cannot report a name or path drift — matching on
-    // those and then requiring them to differ is a contradiction — so a renamed
-    // copy is only ever found through the backup link, which is correct.
     const rows = await query<any>(
       `
-        SELECT DISTINCT ON (s.id, t.id)
-               to_jsonb(s) AS source, to_jsonb(t) AS target
-        FROM items s
-        JOIN items t
-          ON t.group_id = $2 AND t.type = 'file' AND t.deleted_at IS NULL
-         AND (
-           (t.source_group_id = $1 AND t.source_message_id = s.id)
-           OR (
-             t.path = s.path AND t.name = s.name
-             AND COALESCE(t.size, 0) = COALESCE(s.size, 0)
-             AND COALESCE(t.mime_type, '') = COALESCE(s.mime_type, '')
-           )
-         )
-        WHERE s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
-          AND (${DRIFT_PREDICATE})
+        WITH linked AS (
+          SELECT s.id AS sid, t.id AS tid
+          FROM items s
+          JOIN items t
+            ON t.group_id = $2 AND t.type = 'file' AND t.deleted_at IS NULL
+           AND t.source_group_id = $1 AND t.source_message_id = s.id
+          WHERE s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
+        ),
+        src AS (
+          SELECT s.id, s.path, s.name, COALESCE(s.size, 0) AS size, COALESCE(s.mime_type, '') AS mime,
+                 row_number() OVER (
+                   PARTITION BY s.path, s.name, COALESCE(s.size, 0), COALESCE(s.mime_type, '') ORDER BY s.id
+                 ) AS rn
+          FROM items s
+          WHERE s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM linked l WHERE l.sid = s.id)
+        ),
+        tgt AS (
+          SELECT t.id, t.path, t.name, COALESCE(t.size, 0) AS size, COALESCE(t.mime_type, '') AS mime,
+                 row_number() OVER (
+                   PARTITION BY t.path, t.name, COALESCE(t.size, 0), COALESCE(t.mime_type, '') ORDER BY t.id
+                 ) AS rn
+          FROM items t
+          WHERE t.group_id = $2 AND t.type = 'file' AND t.deleted_at IS NULL
+            AND (t.source_group_id IS NULL OR t.source_message_id IS NULL)
+        ),
+        pairs AS (
+          SELECT sid, tid FROM linked
+          UNION
+          SELECT src.id, tgt.id FROM src JOIN tgt USING (path, name, size, mime, rn)
+        )
+        SELECT to_jsonb(s) AS source, to_jsonb(t) AS target
+        FROM pairs p
+        JOIN items s ON s.group_id = $1 AND s.id = p.sid
+        JOIN items t ON t.group_id = $2 AND t.id = p.tid
+        WHERE (${DRIFT_PREDICATE})
       `,
       [sourceGroupId, targetGroupId]);
 
@@ -1945,29 +2023,56 @@ export async function getBackupMetadataDriftItems(
   return drift;
 }
 
+/**
+ * The copy of one source file in one target, or null.
+ *
+ * The backup link first. Without one, a linkless legacy copy of the same path,
+ * name, size and type — but paired the way BACKUP_MISSING_CTE pairs them, so a
+ * copy that already answers for another source file is not handed out twice.
+ */
 export async function findBackupTargetItem(
   sourceGroupId: string,
   targetGroupId: string,
   source: Pick<DiskIndexFileItem, 'id' | 'filename' | 'path' | 'size' | 'mimeType'>,
 ): Promise<DiskIndexFileItem | null> {
   await ensureDiskDb();
-  const rows = await query<any>(
+  const linked = await query<Record<string, unknown>>(
     `
       SELECT * FROM items
-      WHERE group_id = $2
-        AND type = 'file'
-        AND deleted_at IS NULL
-        AND (
-          (source_group_id = $1 AND source_message_id = $3)
-          OR (path = $4 AND name = $5 AND COALESCE(size, 0) = $6 AND COALESCE(mime_type, '') = $7)
-        )
-      ORDER BY CASE WHEN source_group_id = $1 AND source_message_id = $3 THEN 0 ELSE 1 END
+      WHERE group_id = $2 AND type = 'file' AND deleted_at IS NULL
+        AND source_group_id = $1 AND source_message_id = $3
+      ORDER BY id
       LIMIT 1
+    `,
+    [sourceGroupId, targetGroupId, source.id]);
+
+  const legacy = linked[0] !== undefined ? [] : await query<Record<string, unknown>>(
+    `
+      WITH src AS (
+        SELECT s.id, row_number() OVER (ORDER BY s.id) AS rn
+        FROM items s
+        WHERE s.group_id = $1 AND s.type = 'file' AND s.deleted_at IS NULL
+          AND s.path = $4 AND s.name = $5 AND COALESCE(s.size, 0) = $6 AND COALESCE(s.mime_type, '') = $7
+          AND NOT EXISTS (
+            SELECT 1 FROM items t
+            WHERE t.group_id = $2 AND t.type = 'file' AND t.deleted_at IS NULL
+              AND t.source_group_id = $1 AND t.source_message_id = s.id
+          )
+      ),
+      tgt AS (
+        SELECT t.*, row_number() OVER (ORDER BY t.id) AS rn
+        FROM items t
+        WHERE t.group_id = $2 AND t.type = 'file' AND t.deleted_at IS NULL
+          AND t.path = $4 AND t.name = $5 AND COALESCE(t.size, 0) = $6 AND COALESCE(t.mime_type, '') = $7
+          AND (t.source_group_id IS NULL OR t.source_message_id IS NULL)
+      )
+      SELECT tgt.* FROM tgt JOIN src ON src.rn = tgt.rn WHERE src.id = $3
     `,
     [sourceGroupId, targetGroupId, source.id, source.path, source.filename, source.size ?? 0, source.mimeType ?? '']);
 
-  if (!rows[0]) return null;
-  const item = deserializeRow(rows[0]);
+  const row = linked[0] ?? legacy[0];
+  if (row === undefined) return null;
+  const item = deserializeRow(row);
   return item.type === 'file' ? item : null;
 }
 

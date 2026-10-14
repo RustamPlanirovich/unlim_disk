@@ -2,7 +2,7 @@
 
 import { Loader2, Play, Pause, RotateCcw, AlertCircle, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
 import type { GroupConfig } from '@/lib/groups/types';
-import type { BackupState } from '@/hooks/useBackupRunner';
+import { backupProgress, type BackupState } from '@/hooks/useBackupRunner';
 import styles from '@/app/backup/page.module.css';
 
 interface BackupRunnerProps {
@@ -39,6 +39,7 @@ export default function BackupRunner({
   starting, pausing, error, isResumable, canStart, progress, rateLimitWaitSec,
   onToggleTarget, onStart, onPause, onReset, roleLabel, roleBadgeClass, groupName,
 }: BackupRunnerProps) {
+  const { processedFiles, targetCount } = backupProgress(backupState);
   return (
     <section className={styles['section']}>
       <h2 className={styles['sectionTitle']}>Запуск резервного копирования</h2>
@@ -46,7 +47,7 @@ export default function BackupRunner({
         Выберите исходную группу (откуда копировать) и одну или несколько целевых групп (куда копировать).
         Бот перебирает все файлы из источника и пересылает те, которых ещё нет в цели.
         Уже скопированные файлы пропускаются — повторный запуск безопасен.
-        Если копирование прервалось, кнопка «Продолжить» возобновит его с последнего обработанного файла.
+        Если копирование прервалось, кнопка «Продолжить» возобновит его: список недостающих файлов пересчитывается заново, уже скопированное повторно не копируется.
         При превышении лимита запросов Telegram бот автоматически делает паузу и показывает обратный отсчёт.
       </p>
       <div className={styles['backupForm']}>
@@ -117,7 +118,7 @@ export default function BackupRunner({
         <div className={styles['progressBox']}>
           <div className={styles['progressHeader']}>
             {backupState.status === 'running' && <><Loader2 size={16} className={styles['spin']} /> Резервное копирование выполняется</>}
-            {backupState.status === 'paused' && <><Pause size={16} /> Приостановлено — обработано {backupState.copied + backupState.skipped + backupState.failed} из {backupState.total}</>}
+            {backupState.status === 'paused' && <><Pause size={16} /> Приостановлено — обработано {processedFiles} из {backupState.total}</>}
             {backupState.status === 'interrupted' && <><AlertCircle size={16} className={styles['iconError']} /> Прервано — нажмите «Продолжить»</>}
             {backupState.status === 'completed' && <><CheckCircle2 size={16} className={styles['iconSuccess']} /> Резервное копирование завершено</>}
             {backupState.status === 'failed' && <><XCircle size={16} className={styles['iconError']} /> Резервное копирование не удалось</>}
@@ -133,7 +134,10 @@ export default function BackupRunner({
             <div className={styles['progressBarFill']} style={{ width: `${progress}%` }} />
           </div>
           <div className={styles['progressStats']}>
-            <span>Всего: {backupState.total}</span>
+            <span>
+              Всего: {backupState.total}
+              {targetCount > 1 && ` (на каждую из ${targetCount} целевых групп)`}
+            </span>
             <span className={styles['statCopied']}>Скопировано: {backupState.copied}</span>
             <span className={styles['statSkipped']}>Пропущено: {backupState.skipped}</span>
             {backupState.failed > 0 && <span className={styles['statFailed']}>Ошибок: {backupState.failed}</span>}

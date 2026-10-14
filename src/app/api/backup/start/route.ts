@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createLogger } from '@/lib/logger';
-import { getStateDb } from '@/lib/state/db';
-import { readState, claimBackupSlot } from '@/lib/backup/state';
+import { readState, claimBackupSlot, resumeBackupSlot } from '@/lib/backup/state';
 import { normalizeGroupId, runBackup } from '@/lib/backup/runner';
 import { handleApiError } from '@/lib/api-error';
 import { requireAdmin } from '@/lib/auth/access';
@@ -30,25 +29,26 @@ export async function POST(req: NextRequest) {
     if (existing && (existing.status === 'paused' || existing.status === 'interrupted')) {
       if (existing.sourceGroupId === normSource &&
           JSON.stringify([...existing.targetGroupIds].sort()) === JSON.stringify([...normTargets].sort())) {
-        const resumed = getStateDb().transaction(() => {
-          const row = getStateDb().prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
-          if (!row || (row.status !== 'paused' && row.status !== 'interrupted')) return false;
-          getStateDb().prepare(`UPDATE backup_state SET status = 'running', next_allowed_at = NULL, updated_at = ? WHERE id = 1`).run(Date.now());
-          return true;
-        })();
-        if (!resumed) {
+        // A fresh run id, so the runner that was paused — possibly still inside
+        // its last Telegram call — finds the row taken and leaves; the new one
+        // waits for that before it starts (see runBackup).
+        const runId = resumeBackupSlot();
+        if (runId === null) {
           return NextResponse.json({ error: 'Backup already in progress' }, { status: 409 });
         }
-        runBackup(normSource, normTargets, true).catch(err => logger.error('runBackup failed', { message: err?.message }));
+        runBackup(normSource, normTargets, runId, true).catch((err: unknown) =>
+          logger.error('runBackup failed', { message: err instanceof Error ? err.message : String(err) }));
         return NextResponse.json({ ok: true, resumed: true });
       }
     }
 
-    if (!claimBackupSlot(normSource, normTargets)) {
+    const runId = claimBackupSlot(normSource, normTargets);
+    if (runId === null) {
       return NextResponse.json({ error: 'Backup already in progress' }, { status: 409 });
     }
 
-    runBackup(normSource, normTargets, false).catch(err => logger.error('runBackup failed', { message: err?.message }));
+    runBackup(normSource, normTargets, runId, false).catch((err: unknown) =>
+      logger.error('runBackup failed', { message: err instanceof Error ? err.message : String(err) }));
     return NextResponse.json({ ok: true });
   } catch (e) {
     return handleApiError(e, 'backup/start POST');
