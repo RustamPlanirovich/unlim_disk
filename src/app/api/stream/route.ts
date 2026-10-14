@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import bigInt from "big-integer";
 import { getTelegramClient } from "@/lib/telegram/client";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { resolveGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
 import { hasLocalConfiguredTelegramSession, verifyAppSessionCookie } from "@/lib/auth/session";
 import { loadDiskIndex } from "@/lib/diskIndex/storage";
@@ -187,10 +187,19 @@ function buildMessageSegments(messages: any[]): MessageSegment[] {
     .filter(segment => segment.size > 0);
 }
 
-async function authorizeStreamAccess(req: NextRequest, groupId: string, targetIds: number[]): Promise<boolean> {
-  const session = req.cookies.get('ud_session')?.value;
+/**
+ * Access that does not depend on the disk or the file asked for: a signed-in
+ * session, the local admin bypass, or the WebDAV secret. A share token is the
+ * other way in, and it is judged against a specific disk and file, so it is
+ * not this.
+ */
+async function hasCallerAccess(req: NextRequest): Promise<boolean> {
+  if (hasLocalConfiguredTelegramSession(req.url) || hasWebDAVSecret(req.headers)) return true;
+  return verifyAppSessionCookie(req.cookies.get('ud_session')?.value);
+}
 
-  if (hasLocalConfiguredTelegramSession(req.url) || hasWebDAVSecret(req.headers) || (await verifyAppSessionCookie(session))) {
+async function authorizeStreamAccess(req: NextRequest, groupId: string, targetIds: number[]): Promise<boolean> {
+  if (await hasCallerAccess(req)) {
     return true;
   }
 
@@ -223,10 +232,24 @@ export async function GET(req: NextRequest) {
     const isDownload = searchParams.get('download') === 'true';
     const filename = searchParams.get('filename') || 'file';
     const groupIdParam = searchParams.get('groupId');
-    const groupId = groupIdParam || getActiveGroupId();
 
-    if ((!id && !idsParam && !fileIdParam) || !groupId) {
+    if (![id, idsParam, fileIdParam].some(value => value !== null && value !== '')) {
       return new Response('Missing params', { status: 400 });
+    }
+
+    // The disk has to be known before a share token can be checked against it,
+    // so it is resolved ahead of authorization — and that is why it must not
+    // throw. `getActiveGroupId()` did, when no disk was active, and every request
+    // without `groupId`, signed in or not, got a 500 out of it. A disk that
+    // cannot be resolved is still answered by who is asking: a stranger gets the
+    // same 401 as on a disk that exists, so the answer does not tell them which
+    // disk ids this server has.
+    const groupId = resolveGroupId(groupIdParam);
+    if (groupId === null) {
+      if (!await hasCallerAccess(req)) return new Response('Not authenticated', { status: 401 });
+      return (groupIdParam ?? '').trim() !== ''
+        ? new Response('Not found', { status: 404 })
+        : new Response('Missing params', { status: 400 });
     }
 
     // fileId mode: resolve chunk IDs from disk index (scales to 500+ chunks)
