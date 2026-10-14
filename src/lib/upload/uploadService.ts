@@ -1,13 +1,10 @@
 import { NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
 import { randomUUID } from "crypto";
 import { getTelegramClient, withTelegramSession } from "@/lib/telegram/client";
 import { CustomFile } from "@/lib/telegram/gramjs";
 import { Api } from "telegram";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
 import { addItem } from "@/lib/diskIndex/operations";
-import { dataPath } from '@/lib/paths';
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { assertGroupCanAcceptUpload } from "@/lib/groups/limits";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
@@ -31,6 +28,7 @@ import { streamToTempFile, MAX_UPLOAD_BYTES } from "@/lib/upload/streamToTempFil
 import { isInsidePath } from "@/lib/userspace/paths";
 import { QuotaError, releaseQuota, reserveQuota } from "@/lib/userspace/quota";
 import { handleApiError } from "@/lib/api-error";
+import { readState } from "@/lib/backup/state";
 import {
   findLatestResumableSession,
   getAllSessionChunkIds,
@@ -81,7 +79,6 @@ function quotaExceededResponse(error: QuotaError) {
   }, { status: 409 });
 }
 
-const STATE_FILE = dataPath("backup-state.json");
 const MAX_RETRIES = 4;
 const RETRY_DELAYS_MS = [3000, 10000, 30000, 60000];
 const UPLOAD_ATTEMPT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -210,22 +207,64 @@ async function deleteUploadedMessage(client: Awaited<ReturnType<typeof getTelegr
   }
 }
 
+/**
+ * True while a backup run holds the slot.
+ *
+ * Read from the `backup_state` row, which is where the runner has kept its
+ * state for a long time now. The guard used to read data/backup-state.json, a
+ * file nothing writes any more, so it never fired and uploads went through in
+ * the middle of every backup that the drive page was meanwhile refusing them
+ * for. An unreadable state database lets the upload through, as the old
+ * `catch {}` did: the guard protects the backup's view of the group, and an
+ * outage of the state database should not take uploads down with it.
+ */
+function isBackupRunning(): boolean {
+  try {
+    return readState()?.status === 'running';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refused while a backup runs, for both callers.
+ *
+ * The drive page blocks uploads for the length of a run because the run copies
+ * the group from its index as it stands, and personal files live in that same
+ * group and are copied by that same run (ADR 0002), on the same account pool.
+ * So the personal drive is refused too, even though its page has no backup
+ * banner (the backup status is admin-only): the upload UI shows this message
+ * as is. 503 because it is temporary — the WebDAV bridge relays exactly that
+ * to its client as "retry later".
+ *
+ * The "too many files without a backup" limit is not enforced here. It is a
+ * nudge to the admin, computed on the page from a per-disk index count; a plain
+ * user could not act on it, and counting on every chunk would cost a query the
+ * size of the disk.
+ */
+function backupRunningResponse() {
+  return NextResponse.json(
+    { error: "Идёт резервное копирование — загрузка недоступна до его завершения", code: 'BACKUP_RUNNING' },
+    { status: 503 },
+  );
+}
+
 export async function runUpload(req: Request, scope: UploadScope = {}): Promise<Response> {
   try {
+    // Before the body is parsed: a refused request should not cost a read of
+    // its whole multipart payload first.
+    if (isBackupRunning()) {
+      logUploadEvent('warn', 'Upload blocked because backup is running', {
+        groupId: scope.groupId ?? null,
+        owner: scope.owner ?? null,
+      });
+      return backupRunningResponse();
+    }
+
     const formData = await req.formData();
     const file = formData.get('file') as File;
     const uploadPath = validatePath((formData.get('path') as string) || scope.confineToPath || '/');
     const groupId = scope.groupId ?? ((formData.get('groupId') as string) || getActiveGroupId());
-
-    if (fs.existsSync(STATE_FILE)) {
-      try {
-        const state = JSON.parse(fs.readFileSync(STATE_FILE, "utf-8"));
-        if (state.status === "running") {
-          logUploadEvent('warn', 'Upload blocked because backup is running', { path: uploadPath, groupId });
-          return NextResponse.json({ error: "Backup in progress — uploads are disabled" }, { status: 503 });
-        }
-      } catch {}
-    }
 
     if (!file || !groupId) {
       logUploadEvent('error', 'Missing file or group ID for upload', { hasFile: Boolean(file), hasGroupId: Boolean(groupId), path: uploadPath });
