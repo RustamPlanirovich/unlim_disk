@@ -4,6 +4,7 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { query, withTransaction } from '@/lib/pg/client';
 import { createLogger } from '@/lib/logger';
 import {
+  CHUNK_IDS_JSONB_SQL,
   ensureDiskIndexSchema,
   SYNC_VIRTUAL_FOLDER_SEQUENCE_SQL,
   VIRTUAL_FOLDER_ID_SEQUENCE,
@@ -25,7 +26,8 @@ const logger = createLogger('disk-index-db');
  *   - `COLLATE NOCASE` becomes `lower(...)` in ORDER BY. Postgres collations
  *     are locale objects, not per-column flags, and lower() is Unicode-aware,
  *     which is also why the hand-written `lower_u` function is gone.
- *   - `json_each(chunk_ids)` becomes `jsonb_array_elements_text`.
+ *   - `json_each(chunk_ids)` becomes a jsonb containment test (`@>`), which
+ *     idx_items_chunk_ids can answer; see chunkIdsContain.
  *   - SQLite's `LIMIT -1` (meaning "no limit") becomes `LIMIT ALL`.
  */
 
@@ -558,10 +560,7 @@ export async function deleteItems(groupId: string, ids: number[]): Promise<void>
         WHERE group_id = $1
           AND is_chunked = 1
           AND deleted_at IS NULL
-          AND EXISTS (
-            SELECT 1 FROM jsonb_array_elements_text(COALESCE(chunk_ids, '[]')::jsonb) AS chunk(value)
-            WHERE chunk.value::bigint = ANY($2::bigint[])
-          )
+          AND ${chunkIdsContainAny('$2')}
       `,
       [groupId, ids],
     );
@@ -1039,14 +1038,45 @@ const METADATA_COLUMNS: Record<string, string> = {
   isBroken: 'is_broken',
 };
 
+/**
+ * Rows whose `chunk_ids` holds the message id in the bigint parameter
+ * `idParam`.
+ *
+ * Written as containment so idx_items_chunk_ids can answer it; unpacking the
+ * array with `jsonb_array_elements_text` instead meant parsing `chunk_ids` of
+ * every row in the group on every call. `chunk_ids IS NOT NULL` adds nothing to
+ * the result — the expression is NULL then anyway — but it is the index's
+ * predicate, and the planner only uses a partial index for a query that
+ * visibly stays inside it.
+ *
+ * The same rows as before for every value a writer produces: `@>` compares the
+ * ids as JSON numbers and the old form compared them as bigints, and only
+ * integer arrays get past CHUNK_IDS_JSONB_SQL. A value outside that shape
+ * matches nothing here, where the old form raised an error for the whole query.
+ */
+function chunkIdsContain(idParam: string): string {
+  return `(chunk_ids IS NOT NULL AND ${CHUNK_IDS_JSONB_SQL} @> jsonb_build_array(${idParam}::bigint))`;
+}
+
+/**
+ * chunkIdsContain for any of the ids in the bigint[] parameter `idsParam`.
+ *
+ * `@> ANY(array of one-element arrays)` rather than a single `@>`: containment
+ * of `[a, b]` means both, and this has to mean either. GIN cannot take an array
+ * of keys in one plain index scan, but a bitmap scan can, and the array comes
+ * from an uncorrelated sub-select that is computed once before the scan.
+ */
+function chunkIdsContainAny(idsParam: string): string {
+  return `(chunk_ids IS NOT NULL AND ${CHUNK_IDS_JSONB_SQL} @> ANY(ARRAY(
+    SELECT jsonb_build_array(chunk_id) FROM unnest(${idsParam}::bigint[]) AS chunk_id
+  )))`;
+}
+
 /** Matches the given ids, and any chunked file that owns one of them. */
 function idOrChunkMatch(idsParam: string): string {
   return `(
     id = ANY(${idsParam}::bigint[])
-    OR EXISTS (
-      SELECT 1 FROM jsonb_array_elements_text(COALESCE(chunk_ids, '[]')::jsonb) AS chunk(value)
-      WHERE chunk.value::bigint = ANY(${idsParam}::bigint[])
-    )
+    OR ${chunkIdsContainAny(idsParam)}
   )`;
 }
 
@@ -1619,10 +1649,7 @@ export async function getFileByAnyId(groupId: string, id: number): Promise<DiskI
       SELECT * FROM items
       WHERE group_id = $1 AND deleted_at IS NULL AND (
         id = $2
-        OR EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(COALESCE(chunk_ids, '[]')::jsonb) AS chunk(value)
-          WHERE chunk.value::bigint = $2
-        )
+        OR ${chunkIdsContain('$2')}
       )
       LIMIT 1
     `,

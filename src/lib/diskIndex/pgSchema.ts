@@ -31,6 +31,50 @@ const VIRTUAL_FOLDER_ID_MIN = -9007199254740991;
 export const FOLDER_UNIQUE_INDEX = 'idx_items_folder_unique';
 
 /**
+ * Accepts exactly the `chunk_ids` text that is a JSON array of integers.
+ *
+ * Every writer stores either `JSON.stringify(number[])` (serializeItem) or
+ * `to_jsonb(bigint[])::text` (processRebuildChunks), and both match. But
+ * restoreGroupSnapshot writes the column verbatim from a snapshot read back out
+ * of Telegram, and a bare `chunk_ids::jsonb` over a value that is not JSON
+ * throws — in an index expression that means the CREATE INDEX at startup fails
+ * and takes the schema down with it, and later the INSERT of such a row fails
+ * instead of being stored. Anything this pattern refuses is treated as having
+ * no chunks, which is also all the old per-row `jsonb_array_elements_text`
+ * lookup could have done with it, short of raising an error.
+ *
+ * Leading zeros are refused because JSON refuses them (`[01]` does not parse).
+ * The brackets are written as bracket expressions (`[[]`, `[]]`) rather than
+ * `\[` so the literal means the same whatever `standard_conforming_strings` says,
+ * and `[0-9]` is a code-point range in Postgres regexes, not a locale class
+ * that could admit digits JSON does not accept.
+ */
+const CHUNK_IDS_PATTERN = '^ *[[] *(-?(0|[1-9][0-9]*) *(, *-?(0|[1-9][0-9]*) *)*)?[]] *$';
+
+/**
+ * A row's chunk ids as jsonb, or NULL when there are none (see CHUNK_IDS_PATTERN).
+ *
+ * This exact text is the expression of CHUNK_IDS_INDEX, and the planner only
+ * uses an expression index for a query that repeats the expression, so the
+ * queries take it from here rather than spelling it out again.
+ */
+export const CHUNK_IDS_JSONB_SQL = `(CASE WHEN chunk_ids ~ '${CHUNK_IDS_PATTERN}' THEN chunk_ids::jsonb END)`;
+
+/**
+ * Which chunked file owns a given message id.
+ *
+ * Asked on every stream request (getFileByAnyId) and every delete. It used to
+ * be answered by unpacking `chunk_ids` of every row in the group, one
+ * `jsonb_array_elements_text` call per row, on each request. `jsonb_path_ops`
+ * because containment (`@>`) is the only operator the lookups use, and it keeps
+ * the index a fraction of the size of the default opclass. Partial on
+ * `chunk_ids IS NOT NULL`, so the rows that have no chunks — almost all of
+ * them — are not in it; queries say `chunk_ids IS NOT NULL` explicitly so the
+ * planner can prove they fall inside it.
+ */
+export const CHUNK_IDS_INDEX = 'idx_items_chunk_ids';
+
+/**
  * Moves the sequence below every id it could have handed out before.
  *
  * The sequence lives in this database and the rows can arrive from elsewhere: a
@@ -122,6 +166,24 @@ async function ensureFolderUniqueIndex(): Promise<void> {
 }
 
 /**
+ * Creates an index that only makes queries faster, and never throws.
+ *
+ * A thrown migration leaves the schema unready, and then every read of the disk
+ * index fails until the next attempt — too high a price for an index whose
+ * absence changes no result. The next start tries again.
+ */
+async function ensureOptionalIndex(name: string, sql: string): Promise<void> {
+  try {
+    await query(sql);
+  } catch (error) {
+    logger.warn('Optional index could not be created', {
+      index: name,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
  * The library index: one row per file or folder the group holds.
  *
  * Kept alongside `books` in the same database on purpose. The two describe the
@@ -177,6 +239,35 @@ async function migrate(): Promise<void> {
   await query(`
     CREATE INDEX IF NOT EXISTS idx_items_owner ON items (owner_username, path)
     WHERE deleted_at IS NULL AND owner_username IS NOT NULL
+  `);
+  // Performance only: each of these can be missing without any query giving a
+  // different answer, so a failure to build one is logged and startup goes on.
+  //
+  // A backup copy is found by the link back to its source. The missing-files
+  // and drift passes ask that once per source file and target, and without an
+  // index each ask was a walk over the target group's files. Only copies carry
+  // a link, so the index holds only them.
+  await ensureOptionalIndex('idx_items_source_link', `
+    CREATE INDEX IF NOT EXISTS idx_items_source_link ON items (group_id, source_group_id, source_message_id)
+    WHERE source_group_id IS NOT NULL AND source_message_id IS NOT NULL
+  `);
+  await ensureOptionalIndex(CHUNK_IDS_INDEX, `
+    CREATE INDEX IF NOT EXISTS ${CHUNK_IDS_INDEX} ON items USING gin (${CHUNK_IDS_JSONB_SQL} jsonb_path_ops)
+    WHERE chunk_ids IS NOT NULL
+  `);
+  // Subtree matches use `starts_with(path, prefix)` (see listOwnedSubtree for
+  // why not LIKE or a range). Under this database's en_US.UTF-8 collation
+  // idx_items_group_path cannot serve a prefix — the planner (Postgres 15 and
+  // later) turns starts_with into a range only on an index that compares
+  // bytes, and only when the prefix is known at plan time, which it is for the
+  // unnamed statements node-postgres sends — so every folder delete, move and
+  // child count walked the whole group. `text_pattern_ops`
+  // compares bytes, and it serves plain `path =` as well. Partial like
+  // idx_items_group_path, so it holds exactly the rows that index already
+  // holds and cannot refuse a value that one accepts.
+  await ensureOptionalIndex('idx_items_group_path_prefix', `
+    CREATE INDEX IF NOT EXISTS idx_items_group_path_prefix ON items (group_id, path text_pattern_ops)
+    WHERE deleted_at IS NULL
   `);
 
   await query(`
