@@ -1,6 +1,6 @@
 import { createLogger } from '@/lib/logger';
 import { loadPromptSettings } from './promptSettings';
-import { getLlmProviderConfig, isLlmProviderEnabled, requestChatCompletion } from './llmProvider';
+import { extractChatCompletionContent, getLlmProviderConfig, isLlmProviderEnabled, parseLlmJsonObject, requestChatCompletion } from './llmProvider';
 
 const logger = createLogger('ai-metadata-provider');
 
@@ -45,10 +45,9 @@ export async function enrichBookMetadata(input: BookEnrichmentInput): Promise<Bo
     throw new Error(`${config.label} error ${response.status}: ${text.slice(0, 200)}`);
   }
 
-  const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-  const content = data.choices?.[0]?.message?.content;
+  const content = extractChatCompletionContent(await response.json());
   if (!content) return null;
-  const parsed = parseJsonObject(content);
+  const parsed = parseLlmJsonObject(content, config.label);
 
   const result: BookEnrichmentResult = {};
   if (typeof parsed['description'] === 'string') {
@@ -92,17 +91,4 @@ function buildPrompt(input: BookEnrichmentInput): string {
 
   const userTemplate = loadPromptSettings().aiMetadata.user;
   return `${userTemplate}\n\n${sections}`;
-}
-
-function parseJsonObject(value: string): Record<string, unknown> {
-  const trimmed = value.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  const candidate = fenced?.[1]?.trim() || trimmed;
-  try {
-    return JSON.parse(candidate);
-  } catch {}
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) throw new Error('LLM returned no JSON');
-  return JSON.parse(candidate.slice(start, end + 1));
 }

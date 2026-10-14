@@ -1,4 +1,9 @@
 import crypto from 'crypto';
+import { createLogger } from '@/lib/logger';
+import { listLlmProviderCredentials, originOf } from './llmProvider';
+import { fetchWithDeadline, readTimeoutMs } from './providerFetch';
+
+const logger = createLogger('embedding-provider');
 
 export interface EmbeddingRequest {
   id: number;
@@ -34,6 +39,8 @@ export interface EmbeddingProviderConfig {
 
 const HASH_EMBEDDING_DIMENSIONS = 384;
 const HASH_EMBEDDING_MODEL = 'local-hash-v1';
+/** One embeddings request, headers and body together; a batch is one request. */
+const DEFAULT_EMBEDDING_TIMEOUT_MS = 60_000;
 
 export function buildEmbeddingContent(input: EmbeddingRequest, maxLength = 6000): string {
   const parts = [
@@ -112,27 +119,28 @@ export function createEmbeddingProvider(): EmbeddingProvider {
   if (config.mode === 'remote') {
     const apiUrl = process.env['BOOK_EMBEDDINGS_API_URL'] || '';
     const batchSize = parsePositiveInt(process.env['BOOK_EMBEDDINGS_BATCH_SIZE'], 64);
+    const timeoutMs = readTimeoutMs(process.env['BOOK_EMBEDDINGS_TIMEOUT_MS'], DEFAULT_EMBEDDING_TIMEOUT_MS);
     const callApi = async (contents: string[]): Promise<Float32Array[]> => {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 60_000);
-      let response: Response;
-      try {
-        response = await fetch(apiUrl, {
-          method: 'POST',
-          headers: buildEmbeddingHeaders(),
-          body: JSON.stringify({
-            model: config.model,
-            input: contents,
-            ...(config.dimensions ? { dimensions: config.dimensions } : {}),
-          }),
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeout);
-      }
+      const apiKey = resolveEmbeddingApiKey(apiUrl);
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (apiKey !== null) headers['Authorization'] = `Bearer ${apiKey}`;
+      // The old timer was cleared once the headers arrived, so a body that
+      // stalled mid-stream hung the index worker; the deadline covers both.
+      const response = await fetchWithDeadline(apiUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: config.model,
+          input: contents,
+          ...(config.dimensions !== null ? { dimensions: config.dimensions } : {}),
+        }),
+      }, { label: 'Embedding API', timeoutMs });
       if (!response.ok) {
         const details = await response.text().catch(() => '');
-        throw new Error(`Embedding request failed: ${response.status} ${details.slice(0, 240)}`);
+        const hint = apiKey === null && (response.status === 401 || response.status === 403)
+          ? ` (BOOK_EMBEDDINGS_API_KEY is not set, and OpenRouter/DeepSeek keys are not sent to ${originOf(apiUrl) ?? apiUrl})`
+          : '';
+        throw new Error(`Embedding request failed: ${response.status}${hint} ${details.slice(0, 240)}`);
       }
       const data = await response.json();
       return parseEmbeddingVectors(data, contents.length);
@@ -215,13 +223,37 @@ export function isEmbeddingProviderEnabled(): boolean {
   return getEmbeddingProviderConfig().enabled;
 }
 
-function buildEmbeddingHeaders(): Record<string, string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const apiKey = process.env['BOOK_EMBEDDINGS_API_KEY']
-    || process.env['OPENROUTER_API_KEY']
-    || process.env['DEEPSEEK_API_KEY'];
-  if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-  return headers;
+let warnedAboutWithheldKey = false;
+
+/**
+ * The bearer token for BOOK_EMBEDDINGS_API_URL, or null to send none.
+ *
+ * A dedicated BOOK_EMBEDDINGS_API_KEY always wins. Without one, the chat
+ * provider's key used to go to whatever host the embeddings URL named — point
+ * it at a self-hosted model or a different vendor and the OpenRouter key went
+ * along to a third party. A provider key is now reused only when the URL is on
+ * that provider's own origin (scheme, host and port, so not over plain http
+ * either). Anywhere else no key is sent: a keyless local embedding server keeps
+ * working, and one that wants a key answers 401, which the caller turns into
+ * an error naming the missing variable.
+ */
+export function resolveEmbeddingApiKey(apiUrl: string): string | null {
+  const dedicated = process.env['BOOK_EMBEDDINGS_API_KEY'];
+  if (dedicated !== undefined && dedicated !== '') return dedicated;
+
+  const origin = originOf(apiUrl);
+  const credentials = listLlmProviderCredentials();
+  const match = origin !== null ? credentials.find(credential => credential.origin === origin) : undefined;
+  if (match !== undefined) return match.apiKey;
+
+  if (credentials.length > 0 && !warnedAboutWithheldKey) {
+    warnedAboutWithheldKey = true;
+    logger.warn('Embedding API is not on a chat provider origin; provider keys are not sent there', {
+      embeddingOrigin: origin,
+      providers: credentials.map(credential => credential.label),
+    });
+  }
+  return null;
 }
 
 function parseEmbeddingVector(data: any): Float32Array {

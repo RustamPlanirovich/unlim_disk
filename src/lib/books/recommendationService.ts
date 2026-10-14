@@ -2,7 +2,10 @@ import { getItemById } from '@/lib/diskIndex/db';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES } from '@/lib/books/types';
 import { findRecommendationCandidates } from '@/lib/books/searchService';
 import { loadPromptSettings } from '@/lib/books/promptSettings';
-import { getLlmProviderConfig, MISSING_LLM_KEY_MESSAGE, requestChatCompletion } from '@/lib/books/llmProvider';
+import {
+  extractChatCompletionContent, getLlmProviderConfig, MISSING_LLM_KEY_MESSAGE, parseLlmJsonObject, requestChatCompletion,
+} from '@/lib/books/llmProvider';
+import { ProviderTimeoutError } from '@/lib/books/providerFetch';
 import {
   loadBookRecommendations,
   saveBookRecommendation,
@@ -66,19 +69,6 @@ function isBook(item: any): boolean {
   if (item.mimeType && BOOK_MIME_TYPES.includes(item.mimeType)) return true;
   const ext = String(item.filename || '').split('.').pop()?.toLowerCase();
   return Boolean(ext && BOOK_EXTENSIONS.includes(ext));
-}
-
-function parseJsonObject(value: string): Record<string, any> {
-  const trimmed = value.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  const candidate = fenced?.[1]?.trim() || trimmed;
-  try {
-    return JSON.parse(candidate);
-  } catch {}
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) throw new RecommendationError('LLM returned no JSON', 502);
-  return JSON.parse(candidate.slice(start, end + 1));
 }
 
 export function cleanString(value: unknown, maxLength = 4000): string {
@@ -174,28 +164,39 @@ async function loadBooksForAiByIds(groupId: string, bookIds: Iterable<number>): 
 async function callLlm(
   messages: Array<{ role: 'system' | 'user'; content: string }>,
   temperature = 0.25
-): Promise<Record<string, any>> {
+): Promise<Record<string, unknown>> {
   const config = getLlmProviderConfig();
   if (!config) throw new RecommendationError(MISSING_LLM_KEY_MESSAGE, 400);
 
-  const response = await requestChatCompletion({
-    messages,
-    temperature,
-    responseFormat: { type: 'json_object' },
-  }, config);
+  let response: Response;
+  try {
+    response = await requestChatCompletion({
+      messages,
+      temperature,
+      responseFormat: { type: 'json_object' },
+    }, config);
+  } catch (error) {
+    // A route answers RecommendationError with its own status; anything else
+    // would surface as a bare 500 with no hint that the model was just slow.
+    if (error instanceof ProviderTimeoutError) throw new RecommendationError(error.message, 504);
+    throw error;
+  }
 
   if (!response.ok) {
     const body = await response.text().catch(() => '');
     throw new RecommendationError(`${config.label} request failed: ${response.status}`, 502, body.slice(0, 500));
   }
 
-  const data = await response.json();
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== 'string') {
+  const content = extractChatCompletionContent(await response.json().catch(() => null));
+  if (content === null) {
     throw new RecommendationError(`${config.label} returned an empty response`, 502);
   }
 
-  return parseJsonObject(content);
+  try {
+    return parseLlmJsonObject(content, config.label);
+  } catch (error) {
+    throw new RecommendationError(error instanceof Error ? error.message : `${config.label} returned no JSON`, 502);
+  }
 }
 
 function normalizeRecommendedBooks(value: unknown, knownIds: Set<number>, bookCount: number): SavedRecommendedBook[] {

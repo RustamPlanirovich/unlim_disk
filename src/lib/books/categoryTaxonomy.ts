@@ -207,8 +207,8 @@ async function askForCategories(system: string, user: string): Promise<ProposedC
   const config = getLlmProviderConfig();
   if (!config) throw new Error(MISSING_LLM_KEY_MESSAGE);
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
+  // A deadline rather than a timer cleared on the headers: it also covers the
+  // body, which is read below.
   const response = await requestChatCompletion({
     messages: [
       { role: 'system', content: system },
@@ -216,8 +216,8 @@ async function askForCategories(system: string, user: string): Promise<ProposedC
     ],
     temperature: 0.2,
     responseFormat: { type: 'json_object' },
-    signal: controller.signal,
-  }, config).finally(() => clearTimeout(timeout));
+    timeoutMs: LLM_TIMEOUT_MS,
+  }, config);
 
   if (!response.ok) {
     const text = await response.text().catch(() => '');
@@ -226,7 +226,7 @@ async function askForCategories(system: string, user: string): Promise<ProposedC
 
   const content = extractChatCompletionContent(await response.json());
   if (!content) return [];
-  const parsed = parseLlmJsonObject(content);
+  const parsed = parseLlmJsonObject(content, config.label);
   const raw = parsed['categories'];
   if (!Array.isArray(raw)) return [];
 
