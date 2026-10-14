@@ -1,4 +1,5 @@
-import { getItemById } from '@/lib/diskIndex/db';
+import { getItemById, listBooksByIds } from '@/lib/diskIndex/db';
+import type { DiskIndexItem } from '@/lib/diskIndex/types';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES } from '@/lib/books/types';
 import { findRecommendationCandidates } from '@/lib/books/searchService';
 import { loadPromptSettings } from '@/lib/books/promptSettings';
@@ -29,6 +30,12 @@ import {
 /** Base shortlist size; a bigger collection needs a proportionally bigger pool. */
 const MIN_RECOMMENDATION_CANDIDATES = 80;
 const CANDIDATES_PER_REQUESTED_BOOK = 6;
+/**
+ * How much wider to search when the reader's ACL is applied afterwards and will
+ * throw part of the results away. Capped by what one search returns at most.
+ */
+const RESTRICTED_READER_OVERFETCH = 2;
+const MAX_SEARCH_RESULTS = 200;
 
 /** Carries the HTTP status a route should answer with, so routes stay thin. */
 export class RecommendationError extends Error {
@@ -62,6 +69,21 @@ export interface GenerateRecommendationOptions {
   bookCount?: number;
   createdBy?: string;
   visibility?: 'shared' | 'private';
+  /**
+   * Restricts the shortlist to books this predicate accepts — the caller's
+   * file ACL. Applied *before* the model sees anything: the model writes
+   * free text (pitch, reasons, the answer) around whatever it was shown, so a
+   * restricted title in the prompt could come back in a sentence no later
+   * per-book filter would catch.
+   */
+  canRead?: (item: DiskIndexItem) => boolean;
+  /**
+   * Runs once there is a shortlist to send, right before the paid call;
+   * throwing cancels the generation. A metered caller reserves its quota slot
+   * here, so a request that never reaches the model costs nothing and one that
+   * does is counted however it ends.
+   */
+  beforeLlmCall?: () => void;
 }
 
 function isBook(item: any): boolean {
@@ -110,16 +132,23 @@ interface BooksForAiShortlist {
   diagnostics: SavedRetrievalDiagnostics;
 }
 
-async function loadBooksForAi(groupId: string, topic: string, bookCount: number): Promise<BooksForAiShortlist> {
+async function loadBooksForAi(
+  groupId: string,
+  topic: string,
+  bookCount: number,
+  canRead?: (item: DiskIndexItem) => boolean,
+): Promise<BooksForAiShortlist> {
   const limit = Math.max(MIN_RECOMMENDATION_CANDIDATES, bookCount * CANDIDATES_PER_REQUESTED_BOOK);
+  const searchLimit = canRead ? Math.min(MAX_SEARCH_RESULTS, limit * RESTRICTED_READER_OVERFETCH) : limit;
   const result = await findRecommendationCandidates(topic, {
     groupId,
-    limit,
-    candidateLimit: Math.max(500, limit * 4),
+    limit: searchLimit,
+    candidateLimit: Math.max(500, searchLimit * 4),
   });
-  const books = result.results
+  const found = result.results
     .map(toBookForAi)
     .filter(book => Number.isFinite(book.id) && book.filename);
+  const books = canRead ? (await keepReadableBooks(groupId, found, canRead)).slice(0, limit) : found;
   return {
     books,
     indexedBookCount: result.indexedBookCount,
@@ -139,6 +168,24 @@ async function loadBooksForAi(groupId: string, topic: string, bookCount: number)
       })),
     },
   };
+}
+
+/**
+ * The books a reader may open, in the order given.
+ *
+ * Resolved through the library index, because the search rows do not carry
+ * what the ACL decides on (owner, the restrict flags). Personal files are left
+ * out entirely: a collection is generated from the shared library.
+ */
+async function keepReadableBooks(
+  groupId: string,
+  books: BookForAi[],
+  canRead: (item: DiskIndexItem) => boolean,
+): Promise<BookForAi[]> {
+  if (books.length === 0) return books;
+  const items = await listBooksByIds(groupId, books.map(book => book.id));
+  const readable = new Set(items.filter(item => canRead(item)).map(item => item.id));
+  return books.filter(book => readable.has(book.id));
 }
 
 export async function loadBookForAiById(groupId: string, bookId: number): Promise<BookForAi | null> {
@@ -266,11 +313,21 @@ export async function generateRecommendation(
     previous?.requestedBookCount || DEFAULT_COLLECTION_BOOK_COUNT
   );
 
-  const shortlist = await loadBooksForAi(groupId, trimmedTopic, bookCount);
+  // Checked before the shortlist and before any quota is reserved: without a
+  // key nothing will be called, so nothing should be spent.
+  if (!getLlmProviderConfig()) throw new RecommendationError(MISSING_LLM_KEY_MESSAGE, 400);
+
+  const shortlist = await loadBooksForAi(groupId, trimmedTopic, bookCount, options.canRead);
   const books = shortlist.books;
+  if (books.length === 0) {
+    // An empty shortlist can only produce an empty collection; asking the
+    // model for one is a paid call for nothing.
+    throw new RecommendationError('По этой теме не нашлось подходящих книг. Попробуйте сформулировать иначе.', 422);
+  }
   const knownIds = new Set(books.map(book => book.id));
   const prompts = loadPromptSettings();
 
+  options.beforeLlmCall?.();
   const generated = await callLlm([
     {
       role: 'system',

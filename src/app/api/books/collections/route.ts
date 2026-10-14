@@ -12,7 +12,9 @@ import {
   type SavedRecommendedBook,
 } from '@/lib/books/recommendationStorage';
 import { normalizeCollectionBookCount } from '@/lib/books/collectionLimits';
-import { getCollectionQuota, type CollectionQuota } from '@/lib/books/collectionQuota';
+import {
+  beginCollectionGeneration, getCollectionQuota, reserveCollectionAttempt, type CollectionQuota,
+} from '@/lib/books/collectionQuota';
 import { generateRecommendation, RecommendationError } from '@/lib/books/recommendationService';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES, type BookItem } from '@/lib/books/types';
 import type { DiskIndexItem } from '@/lib/diskIndex/types';
@@ -29,8 +31,10 @@ export const dynamic = 'force-dynamic';
  * page never has to pull the whole disk index to render a title.
  *
  * POST lets a user generate their own collection. It runs the same pipeline as
- * the admin screen, but the result is private to its author and every creation
- * spends one slot of the monthly quota the admin configures in settings.
+ * the admin screen, but the result is private to its author, the model only
+ * sees books the author may open, one generation per user runs at a time, and
+ * every generation that reaches the model spends one slot of the monthly quota
+ * the admin configures in settings — whether or not a collection comes of it.
  */
 
 interface CollectionBook {
@@ -181,6 +185,12 @@ function quotaFor(profile: AccessProfile, groupId: string): CollectionQuota | nu
   return profile.role === 'admin' ? null : getCollectionQuota(groupId, profile.username);
 }
 
+function quotaExhaustedMessage(quota: CollectionQuota): string {
+  return quota.limit === 0
+    ? 'Создание подборок отключено администратором.'
+    : `Лимит подборок исчерпан: ${quota.used} из ${quota.limit} за этот месяц. Новые слоты появятся ${new Date(quota.resetsAt).toLocaleDateString('ru-RU')}.`;
+}
+
 export async function GET(req: NextRequest) {
   try {
     const profile = await getAccessProfile(req);
@@ -243,42 +253,69 @@ export async function POST(req: NextRequest) {
     if (!groupId) {
       return NextResponse.json({ error: 'Нет доступного диска для подборки' }, { status: 403 });
     }
+    // The cheap early answer; the binding check is the reservation further
+    // down, taken atomically right before the model is called.
     const quota = quotaFor(profile, groupId);
     if (quota && quota.remaining <= 0) {
-      const message = quota.limit === 0
-        ? 'Создание подборок отключено администратором.'
-        : `Лимит подборок исчерпан: ${quota.used} из ${quota.limit} за этот месяц. Новые слоты появятся ${new Date(quota.resetsAt).toLocaleDateString('ru-RU')}.`;
-      return NextResponse.json({ error: message, quota }, { status: 429 });
+      return NextResponse.json({ error: quotaExhaustedMessage(quota), quota }, { status: 429 });
     }
 
-    await ensureDiskIndexReady(groupId);
-    const saved = await generateRecommendation(groupId, topic, {
-      bookCount,
-      createdBy: profile.username,
-      // Admins generate shared collections; a user's own request is theirs alone.
-      visibility: profile.role === 'admin' ? 'shared' : 'private',
-    });
-
-    const collection = await toCollection(profile, groupId, saved);
-    if (!collection) {
-      // Nothing the caller can actually open: do not spend a quota slot on it.
-      deleteBookRecommendation(groupId, saved.id);
+    const finishGeneration = beginCollectionGeneration(profile.username);
+    if (!finishGeneration) {
       return NextResponse.json({
-        error: 'По этой теме не нашлось подходящих книг. Попробуйте сформулировать иначе.',
-        quota: quotaFor(profile, groupId),
-      }, { status: 422 });
+        error: 'Предыдущая подборка ещё создаётся. Дождитесь её и попробуйте снова.',
+        quota,
+      }, { status: 429 });
     }
 
-    return NextResponse.json({
-      collection,
-      quota: quotaFor(profile, groupId),
-    }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
-  } catch (error) {
-    if (error instanceof RecommendationError) {
-      const payload: Record<string, string> = { error: error.message };
-      if (error.details) payload['details'] = error.details;
-      return NextResponse.json(payload, { status: error.status });
+    try {
+      await ensureDiskIndexReady(groupId);
+      const username = profile.username;
+      const saved = await generateRecommendation(groupId, topic, {
+        bookCount,
+        createdBy: username,
+        // Admins generate shared collections; a user's own request is theirs alone.
+        visibility: profile.role === 'admin' ? 'shared' : 'private',
+        canRead: item => canAccessItem(profile, item),
+        ...(quota ? {
+          beforeLlmCall: () => {
+            const reservation = reserveCollectionAttempt(groupId, username);
+            if (!reservation.reserved) {
+              throw new RecommendationError(quotaExhaustedMessage(reservation.quota), 429);
+            }
+          },
+        } : {}),
+      });
+
+      const collection = await toCollection(profile, groupId, saved);
+      if (!collection) {
+        // The model picked nothing usable. The empty record goes, but the slot
+        // stays spent: the call behind it was paid for all the same, and
+        // refunding it is what made the limit endlessly retryable.
+        deleteBookRecommendation(groupId, saved.id);
+        return NextResponse.json({
+          error: 'По этой теме не нашлось подходящих книг. Попробуйте сформулировать иначе.',
+          quota: quotaFor(profile, groupId),
+        }, { status: 422 });
+      }
+
+      return NextResponse.json({
+        collection,
+        quota: quotaFor(profile, groupId),
+      }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
+    } catch (error) {
+      if (error instanceof RecommendationError) {
+        // The quota goes back with a failure too: a generation that reached
+        // the model has used a slot, and the page shows the counter it is given.
+        const payload: Record<string, unknown> = { error: error.message, quota: quotaFor(profile, groupId) };
+        if (error.details !== undefined) payload['details'] = error.details;
+        return NextResponse.json(payload, { status: error.status });
+      }
+      throw error;
+    } finally {
+      finishGeneration();
     }
+  } catch (error) {
     return handleApiError(error, 'books collections POST');
   }
 }
