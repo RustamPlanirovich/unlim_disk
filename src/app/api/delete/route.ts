@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { softRemoveItems, getFolderChildCount, getFolderChildIds } from "@/lib/diskIndex/operations";
 import { getItemsByIds } from "@/lib/diskIndex/db";
 import { requireNamedGroupId } from "@/lib/groups/storage";
@@ -49,7 +48,6 @@ export async function POST(req: NextRequest) {
     }
 
     await softRemoveItems(groupId, allIds);
-    invalidateMessageCache();
     notifyUploadCreated(`Moved ${allIds.length} item(s) to trash`, '/', 'delete').catch(() => {});
 
     return NextResponse.json({ success: true });

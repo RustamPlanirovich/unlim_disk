@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { CustomFile } from "@/lib/telegram/gramjs";
-import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { createLogger } from "@/lib/logger";
 
@@ -74,8 +73,6 @@ export async function POST(req: NextRequest) {
       forceDocument: true,
     });
 
-    invalidateMessageCache();
-
     // The new row first, the old message last: a failure in between leaves two
     // copies of the note, never none.
     await addItem(groupId, {
@@ -89,7 +86,6 @@ export async function POST(req: NextRequest) {
       ...(owner !== undefined ? { owner } : {}),
     });
     await client.deleteMessages(groupId, [previousId], { revoke: true });
-    invalidateMessageCache();
     await removeItems(groupId, [previousId]);
 
     return NextResponse.json({

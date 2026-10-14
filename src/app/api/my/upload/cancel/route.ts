@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getTelegramClient } from '@/lib/telegram/client';
-import { invalidateMessageCache } from '@/lib/telegram/messageCache';
 import {
   deleteSession,
   getAllSessionChunkIds,
@@ -76,7 +75,6 @@ export async function POST(req: NextRequest) {
 
     await removeItems(scope.groupId, chunkIds);
     deleteSession(uploadId);
-    invalidateMessageCache();
 
     return NextResponse.json({
       success: true,

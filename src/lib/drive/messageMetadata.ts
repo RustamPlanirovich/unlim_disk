@@ -1,6 +1,5 @@
 import { Api } from 'telegram';
 import { getTelegramClient, runAcrossSessions } from '@/lib/telegram/client';
-import { invalidateMessageCache } from '@/lib/telegram/messageCache';
 import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('message-metadata');
@@ -241,7 +240,6 @@ export async function rewriteMessageMetadata(
   if (result.frozen > 0) {
     logger.warn('Some captions could not be edited and were left as they were', { groupId, frozen: result.frozen });
   }
-  invalidateMessageCache();
   return result;
 }
 
@@ -257,11 +255,31 @@ export async function sendFolderMessage(
 ): Promise<{ messageId: number; date: number }> {
   const client = await getTelegramClient();
   const sent = await client.sendMessage(groupId, { message: JSON.stringify(metadata) });
-  invalidateMessageCache();
 
   const raw = sent as unknown as { id?: number; date?: number };
   return {
     messageId: raw.id ?? 0,
     date: raw.date ?? Math.floor(Date.now() / 1000),
   };
+}
+
+/**
+ * Takes back a folder message that no index row will point at, best effort.
+ *
+ * Failure is logged rather than thrown: the caller is already answering that
+ * the folder was not created, and a stray message is clutter, not damage — a
+ * rebuild that finds two folder messages for one place keeps a single row.
+ */
+export async function deleteFolderMessage(groupId: string, messageId: number): Promise<void> {
+  if (messageId <= 0) return;
+  try {
+    const client = await getTelegramClient();
+    await client.deleteMessages(groupId, [messageId], { revoke: true });
+  } catch (error) {
+    logger.warn('Could not delete an orphaned folder message', {
+      groupId,
+      messageId,
+      message: rpcErrorMessage(error),
+    });
+  }
 }

@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { CustomFile } from "@/lib/telegram/gramjs";
-import { addCachedMessages } from "@/lib/telegram/messageCache";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { createLogger } from "@/lib/logger";
 
@@ -53,7 +52,6 @@ export async function POST(req: NextRequest) {
     });
 
     if (sentMessage) {
-      addCachedMessages([sentMessage as any]);
       notifyUploadCreated(validatedFilename, validatedPath, 'text-create').catch(() => {});
       try {
         await addItem(groupId, {

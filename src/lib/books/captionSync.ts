@@ -1,6 +1,5 @@
 import { editCaptionWithAnyAccount, stringifyMetadataCaption } from '@/lib/drive/messageMetadata';
 import { getTelegramClient } from '@/lib/telegram/client';
-import { updateCachedMessages } from '@/lib/telegram/messageCache';
 import { createLogger } from '@/lib/logger';
 import { PERMANENT_PREFIX } from './permanentError';
 
@@ -50,7 +49,7 @@ export async function syncBookCaption(groupId: string, messageIds: number[], fie
 
   const client = await getTelegramClient();
   const messages = await client.getMessages(groupId, { ids: messageIds });
-  const edited: unknown[] = [];
+  let edited = 0;
   let foreign = 0;
 
   for (const message of messages) {
@@ -94,7 +93,7 @@ export async function syncBookCaption(groupId: string, messageIds: number[], fie
     try {
       // Whichever account authored the message has to be the one editing it.
       await editCaptionWithAnyAccount(groupId, message.id, next);
-      edited.push({ ...message, message: next });
+      edited++;
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       // The caption already says what we wanted it to say.
@@ -108,9 +107,8 @@ export async function syncBookCaption(groupId: string, messageIds: number[], fie
     }
   }
 
-  if (edited.length > 0) {
-    updateCachedMessages(edited as never[]);
-    logger.info('Caption updated', { groupId, messages: edited.length });
+  if (edited > 0) {
+    logger.info('Caption updated', { groupId, messages: edited });
   }
-  return { edited: edited.length, foreign };
+  return { edited, foreign };
 }
