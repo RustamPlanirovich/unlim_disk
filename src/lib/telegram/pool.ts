@@ -435,11 +435,27 @@ class TelegramSessionPool {
     }
 
     const { isAuthKeyError } = await import('./client');
-    if (isAuthKeyError(err)) {
+    if (isAuthKeyError(err) && managedClient.status !== 'invalid') {
+      // Only this account is dead; the rest of the pool carries on. Its client
+      // is disconnected here because gramjs would otherwise keep reconnecting a
+      // key Telegram has already revoked — the reason the whole pool used to be
+      // torn down on the first such error (see handleDeadSession).
       managedClient.status = 'invalid';
       this.updateSessionStatusInDb(managedClient.id, 'invalid', 0, 0);
-      logger.error(`Client ${managedClient.id} auth key unregistered/invalid.`);
+      logger.error(`Client ${managedClient.id} auth key unregistered/invalid; taken out of the pool.`, {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      managedClient.client.disconnect().catch(() => {});
     }
+  }
+
+  /**
+   * Whether any account can still serve requests, now or once its flood wait
+   * ends. Paused accounts do not count: they serve nothing until someone
+   * resumes them.
+   */
+  hasUsableSession(): boolean {
+    return this.clients.some(c => c.status === 'active');
   }
 
   /**
@@ -518,6 +534,9 @@ class TelegramSessionPool {
         return result;
       } catch (error) {
         managedClient.failedRequests++;
+        // Recorded against this account whatever the caller decides next, so a
+        // dead key found by an edit is taken out of the pool like any other.
+        await this.noteFailure(managedClient, error);
         lastError = error;
         if (!shouldTryNext(error)) throw error;
         // Which account refused, and why — the only way to tell "the other
@@ -649,6 +668,7 @@ class TelegramSessionPool {
                   managedClient.successfulRequests++;
                 } catch (err: any) {
                   managedClient.failedRequests++;
+                  await pool.noteFailure(managedClient, err);
                   throw err;
                 } finally {
                   managedClient.activeRequests--;
@@ -664,9 +684,22 @@ class TelegramSessionPool {
 
         const activeClient = pool.clients.find(c => c.isAvailable()) || pool.clients[0];
         if (activeClient) {
-          const val = Reflect.get(activeClient.client, prop);
+          const val: unknown = Reflect.get(activeClient.client, prop);
           if (typeof val === 'function') {
-            return val.bind(activeClient.client);
+            // Unqueued (sendMessage, getInputEntity, …), but a failure still says
+            // something about the account that made the call: without this a
+            // revoked key found by sendMessage was never recorded, and the
+            // account stayed first in line for every later request.
+            return (...args: unknown[]) => {
+              const result: unknown = val.apply(activeClient.client, args);
+              if (result instanceof Promise) {
+                return result.catch(async (err: unknown) => {
+                  await pool.noteFailure(activeClient, err);
+                  throw err;
+                });
+              }
+              return result;
+            };
           }
           return val;
         }
