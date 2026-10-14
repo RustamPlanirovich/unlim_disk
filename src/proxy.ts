@@ -37,12 +37,9 @@ const ADMIN_ONLY_API_PREFIXES = [
   '/api/update-text',
   '/api/metadata',
   '/api/upload',
-  // Matching is by path segment, so `/api/upload` above does not reach these
-  // two siblings: they pause the global upload worker and expose every user's
-  // filenames in the upload log.
-  '/api/upload-status',
+  // Matching is by path segment, so `/api/upload` above does not reach this
+  // sibling: it exposes every user's filenames in the upload log.
   '/api/upload-log',
-  '/api/bulk-upload',
   '/api/telegram-sessions',
   // Unlinks the server's own Telegram session — the disk itself. Signing out of
   // the web app is `POST /api/auth {action:'logout'}`, open to everyone.

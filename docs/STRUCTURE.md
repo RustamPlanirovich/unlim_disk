@@ -37,8 +37,6 @@ app/
     ├── auth/               # Авторизация Telegram (login)
     ├── files/              # Листинг файлов в "Диске"
     ├── upload/             # Загрузка одного файла
-    ├── bulk-upload/        # Пакетная загрузка через очередь
-    ├── upload-status/      # Прогресс пакетной загрузки
     ├── stream/             # Отдача файла клиенту (streaming)
     ├── delete/             # Удаление файла/папки
     ├── rename/             # Переименование
@@ -65,7 +63,7 @@ components/
 │   └── PdfCover.tsx            # Рендер обложки PDF
 │
 ├── upload/         # UI для загрузки
-│   └── BulkUploadModal.tsx     # Модалка пакетной загрузки
+│   └── UploadPanelOverlay.tsx  # Панель прогресса загрузок (очередь в браузере)
 │
 ├── theme/          # Тема (Material You)
 │   ├── ThemeToggle.tsx
@@ -73,8 +71,7 @@ components/
 │
 └── common/         # Переиспользуемое
     ├── LazyImage.tsx           # IntersectionObserver + fallback
-    ├── LazyImage.module.css
-    └── VirtualizedFileList.tsx # react-window список файлов
+    └── LazyImage.module.css
 ```
 
 ## `src/lib/` — бизнес-логика и утилиты
@@ -86,8 +83,7 @@ lib/
 │   └── messageCache.ts         # Кэш списка сообщений (файлы)
 │
 ├── upload/         # Upload pipeline
-│   ├── uploadQueue.ts          # Персистентная очередь задач
-│   ├── uploadWorker.ts         # Воркер, шлющий файлы в Telegram
+│   ├── uploadQueue.ts          # Только тип строки старой серверной очереди (нужен миграции в state/db)
 │   └── rateLimiter.ts          # Rate limit с персистом в data/
 │
 ├── files/          # Работа с файлами на клиенте
