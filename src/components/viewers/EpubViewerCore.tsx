@@ -17,7 +17,7 @@ export default function EpubViewerCore({ url, darkMode = false }: EpubViewerProp
   const [theme, setTheme] = useState<EpubTheme>('light');
   const [showToc, setShowToc] = useState(false);
 
-  const { rendition, loading, locationsReady, error, toc, currentPage, totalPages } =
+  const { rendition, loading, locationsReady, error, toc, position } =
     useEpubBook({ url, viewerRef });
 
   useEpubTheme(rendition, theme, fontSize);
@@ -69,8 +69,8 @@ export default function EpubViewerCore({ url, darkMode = false }: EpubViewerProp
         onFontSize={setFontSize}
         theme={theme}
         onTheme={setTheme}
-        currentPage={currentPage}
-        totalPages={totalPages}
+        position={position}
+        locationsReady={locationsReady}
       />
 
       {showToc && (
