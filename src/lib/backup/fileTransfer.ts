@@ -12,7 +12,7 @@ import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
 import { getRateLimiter } from '@/lib/upload/rateLimiter';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
 import { createLogger } from '@/lib/logger';
-import { readState, writeState, isPaused } from './state';
+import { setNextAllowedAt, type BackupRunControl } from './state';
 
 const logger = createLogger('backup-transfer');
 
@@ -45,12 +45,14 @@ const META_CALL_TIMEOUT = 60_000;      // getMessages / getEntity / short calls
 const FORWARD_TIMEOUT = 5 * 60_000;    // server-side forward via sendFile(file: msg)
 const TRANSFER_TIMEOUT = 30 * 60_000;  // download + re-upload of a full file
 
-async function sleepUntilOrPaused(deadline: number): Promise<'paused' | 'elapsed'> {
+// 'paused' stands for any reason to stop — a pause, or the run having been
+// superseded; the runner tells the two apart (see getRunStopReason).
+async function sleepUntilOrPaused(deadline: number, run: BackupRunControl): Promise<'paused' | 'elapsed'> {
   while (Date.now() < deadline) {
-    if (isPaused()) return 'paused';
+    if (run.shouldStop()) return 'paused';
     await sleep(Math.min(1000, deadline - Date.now()));
   }
-  return isPaused() ? 'paused' : 'elapsed';
+  return run.shouldStop() ? 'paused' : 'elapsed';
 }
 
 export function getBackupKeys(
@@ -503,6 +505,7 @@ export async function uploadFileToTarget(
   sourceGroupId: string,
   targetGroupId: string,
   targetKeys: Set<string>,
+  run: BackupRunControl,
 ): Promise<'copied' | 'skipped' | 'metadataUpdated' | 'failed' | 'paused' | { error: string }> {
   const backupKeys = getBackupKeys(file);
   const existingTarget = backupKeys.some(key => targetKeys.has(key))
@@ -544,7 +547,7 @@ export async function uploadFileToTarget(
     : fileSizeMB;
 
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    if (isPaused()) return 'paused';
+    if (run.shouldStop()) return 'paused';
 
     try {
       // ── CHUNKED FILE ────────────────────────────────────────────────────────
@@ -553,7 +556,7 @@ export async function uploadFileToTarget(
         const uploadId = `backup-${file.id}-${Date.now()}`;
 
         for (let i = 0; i < file.chunkIds.length; i++) {
-          if (isPaused()) return 'paused';
+          if (run.shouldStop()) return 'paused';
 
           const chunkMsgId = file.chunkIds[i];
           if (chunkMsgId === undefined) throw new Error(`Missing chunk id at index ${i}`);
@@ -562,7 +565,7 @@ export async function uploadFileToTarget(
 
           let newMsgId: number;
           await rateLimiter.waitForToken(perSendSizeMB);
-          if (isPaused()) return 'paused';
+          if (run.shouldStop()) return 'paused';
 
           try {
             newMsgId = await forwardWithCaption(client, sourceGroupId, targetGroupId, chunkMsgId, chunkCaption);
@@ -576,7 +579,7 @@ export async function uploadFileToTarget(
 
           newChunkIds.push(newMsgId);
           if (i < file.chunkIds.length - 1) {
-            const sleepResult = await sleepUntilOrPaused(Date.now() + 300);
+            const sleepResult = await sleepUntilOrPaused(Date.now() + 300, run);
             if (sleepResult === 'paused') return 'paused';
           }
         }
@@ -614,7 +617,7 @@ export async function uploadFileToTarget(
 
       let newMsgId: number;
       await rateLimiter.waitForToken(perSendSizeMB);
-      if (isPaused()) return 'paused';
+      if (run.shouldStop()) return 'paused';
 
       try {
         newMsgId = await forwardWithCaption(client, sourceGroupId, targetGroupId, file.id, metadata);
@@ -658,13 +661,12 @@ export async function uploadFileToTarget(
           return { error: `Aborted after ${MAX_FLOOD_WAITS} consecutive flood-wait retries: ${err.message}` };
         }
         const waitSec = floodWaitSeconds + 2;
-        const state = readState();
-        if (state) {
-          state.nextAllowedAt = Date.now() + waitSec * 1000;
-          writeState(state);
-        }
+        // Just the countdown, and only on this run's row. Reading the whole
+        // state and writing it back raced the runner's own writes, and could
+        // land on a row another run had taken over in the meantime.
+        setNextAllowedAt(run.runId, Date.now() + waitSec * 1000);
         rateLimiter.applyBackoff(waitSec);
-        const sleepResult = await sleepUntilOrPaused(Date.now() + waitSec * 1000);
+        const sleepResult = await sleepUntilOrPaused(Date.now() + waitSec * 1000, run);
         if (sleepResult === 'paused') return 'paused';
         // A flood-wait is not a "real" attempt: retry this iteration without
         // consuming the retry budget, but bounded by MAX_FLOOD_WAITS above so
@@ -680,13 +682,13 @@ export async function uploadFileToTarget(
         err.message?.includes('network') ||
         err.message?.includes('connect');
       if (isNetwork && attempt < MAX_RETRIES) {
-        const sleepResult = await sleepUntilOrPaused(Date.now() + 1000 * Math.pow(3, attempt - 1));
+        const sleepResult = await sleepUntilOrPaused(Date.now() + 1000 * Math.pow(3, attempt - 1), run);
         if (sleepResult === 'paused') return 'paused';
         continue;
       }
 
       if (attempt < MAX_RETRIES) {
-        const sleepResult = await sleepUntilOrPaused(Date.now() + 1000 * attempt);
+        const sleepResult = await sleepUntilOrPaused(Date.now() + 1000 * attempt, run);
         if (sleepResult === 'paused') return 'paused';
       }
     }

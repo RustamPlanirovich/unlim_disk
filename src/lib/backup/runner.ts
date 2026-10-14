@@ -7,29 +7,27 @@ import { insertBackupEvent } from '@/lib/backup/eventsDb';
 import {
   countLiveFiles,
   ensureFolderRowsForPaths,
+  ensureGroupFolderRows,
   getBackupCandidateItems,
   getBackupMetadataDriftItems,
   listRequiredFolderPaths,
 } from '@/lib/diskIndex/db';
 import { createLogger } from '@/lib/logger';
-import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
-import { readState, writeState, isPaused, type TargetProgress } from './state';
-import { getTargetBackupKeys, resetCaptionEditBreaker, syncBackupMetadata, uploadFileToTarget, withTimeout } from './fileTransfer';
+import { processSingleton } from '@/lib/core/processSingleton';
+import {
+  readState,
+  writeState,
+  backupRunControl,
+  startBackupHeartbeat,
+  type BackupRunControl,
+  type BackupState,
+  type TargetProgress,
+} from './state';
+import { getTargetBackupKeys, resetCaptionEditBreaker, sleep, syncBackupMetadata, uploadFileToTarget, withTimeout } from './fileTransfer';
 import type { DiskIndexFileItem } from '@/lib/diskIndex/types';
+import { telegramPriorityStorage } from '@/lib/telegram/queue';
 
 const logger = createLogger('backup');
-
-function isFloodWaitText(text: string): boolean {
-  return getFloodWaitSeconds({ message: text }) !== null;
-}
-
-// Failures worth re-queueing when a paused backup resumes: the file was fine,
-// the call was not. A flood-wait is pure rate limiting, and an expired file
-// reference only means the handle went stale mid-transfer — the next attempt
-// fetches the message again and gets a fresh one.
-function isRetryableFailureText(text: string): boolean {
-  return isFloodWaitText(text) || text.includes('FILE_REFERENCE_EXPIRED');
-}
 
 export function normalizeGroupId(id: string): string {
   const n = id.replace(/^-100/, '');
@@ -37,10 +35,68 @@ export function normalizeGroupId(id: string): string {
   return id;
 }
 
-import { telegramPriorityStorage } from '@/lib/telegram/queue';
+/** How often the state row is rewritten while files go by, at most. */
+const STATE_WRITE_INTERVAL_MS = 60_000;
 
 /**
- * Copy everything the targets are missing, then reconcile what drifted.
+ * How long a new runner waits for an earlier one to leave: longer than the
+ * longest single Telegram call a runner can be inside (a 30-minute transfer,
+ * see fileTransfer.ts), so only a hung runner outlasts it.
+ */
+const EARLIER_RUNNER_WAIT_MS = 40 * 60_000;
+
+/**
+ * Run ids of the runners executing in this process.
+ *
+ * Backups run only inside the server process (see markOrphanedBackupInterrupted),
+ * so this sees every runner there is, and after a restart there are none.
+ * Process-wide (see processSingleton): a copy per chunk would let the start
+ * route's runner miss the one the previous request started.
+ */
+const activeRunners = processSingleton('backupActiveRunners', () => new Set<string>());
+
+/**
+ * Waits until no runner of an earlier run is still executing here. Returns
+ * false if this run was paused or superseded in the meantime.
+ *
+ * A pause is seen between Telegram calls, and a single forward can take
+ * minutes. A resume in that window used to start a second runner next to the
+ * first; both computed the same candidate list, and both copied its first file.
+ * The earlier runner now sees the new run id at its next check and leaves
+ * without touching the row — this is the other half of that handshake: the new
+ * runner starts once it has, and so finds that file already in the target.
+ */
+async function waitForEarlierRunners(run: BackupRunControl): Promise<boolean> {
+  let announced = false;
+  const giveUpAt = Date.now() + EARLIER_RUNNER_WAIT_MS;
+  while ([...activeRunners].some(id => id !== run.runId)) {
+    if (run.shouldStop()) return false;
+    if (Date.now() > giveUpAt) {
+      // Every call the earlier runner can be inside is bounded well below
+      // this, so it is hung rather than busy. One possibly doubled copy is a
+      // better outcome than a backup that never resumes.
+      logger.warn('Earlier backup runner did not leave in time, starting anyway', { runId: run.runId });
+      break;
+    }
+    if (!announced) {
+      const state = readState();
+      if (state?.runId === run.runId) {
+        state.currentFile = 'Ожидание: предыдущий запуск дописывает текущий файл...';
+        writeState(state);
+      }
+      announced = true;
+    }
+    await sleep(1000);
+  }
+  return !run.shouldStop();
+}
+
+/**
+ * Copy everything each target is missing, then reconcile what drifted.
+ *
+ * `runId` is the run this runner works for, as issued by claimBackupSlot or
+ * resumeBackupSlot. It is checked wherever a pause is: as soon as the row names
+ * another run, this one leaves without writing — see writeState.
  *
  * `isResume` is a flag and not an offset on purpose. The candidate list is not a
  * fixed queue — it is recomputed from the index on every pass and holds only
@@ -51,16 +107,42 @@ import { telegramPriorityStorage } from '@/lib/telegram/queue';
  * missing from the target for good. Every pass now starts at the beginning of a
  * freshly computed list; the files already copied are simply no longer in it.
  */
-export async function runBackup(sourceGroupId: string, targetGroupIds: string[], isResume: boolean = false) {
+export async function runBackup(
+  sourceGroupId: string,
+  targetGroupIds: string[],
+  runId: string,
+  isResume: boolean = false,
+): Promise<void> {
   return telegramPriorityStorage.run('low', async () => {
-    sourceGroupId = normalizeGroupId(sourceGroupId);
-    targetGroupIds = targetGroupIds.map(normalizeGroupId);
+    const run = backupRunControl(runId);
+    activeRunners.add(runId);
+    const stopHeartbeat = startBackupHeartbeat(runId);
+    try {
+      if (!(await waitForEarlierRunners(run))) return;
+      await runPass(normalizeGroupId(sourceGroupId), targetGroupIds.map(normalizeGroupId), run, isResume);
+    } finally {
+      stopHeartbeat();
+      activeRunners.delete(runId);
+    }
+  });
+}
 
-  const state = readState()!;
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function codeOf(error: unknown): unknown {
+  return typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+}
+
+async function runPass(sourceGroupId: string, targetGroupIds: string[], run: BackupRunControl, isResume: boolean) {
+  const loaded = readState();
+  if (loaded?.runId !== run.runId) return;
+  const state: BackupState = loaded;
+
   // Whether captions turned out to be editable is a fact about the accounts
   // signed in at the time, so each run works it out for itself.
   resetCaptionEditBreaker();
-  const lifecycleEventId = randomUUID();
   const lifecycleEventType = isResume ? 'backup_resumed' : 'backup_started';
   const lifecyclePayload = {
     sourceGroupId,
@@ -71,7 +153,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
 
   logBackupEvent('info', lifecycleEventType, lifecyclePayload);
   insertBackupEvent({
-    id: lifecycleEventId,
+    id: randomUUID(),
     groupId: sourceGroupId,
     eventType: lifecycleEventType,
     timestamp: Date.now(),
@@ -83,20 +165,54 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     status: state.status,
   }).catch(() => {});
 
-  const pauseRun = (lastProcessedIndex: number) => {
-    state.status = 'paused';
-    state.lastProcessedIndex = lastProcessedIndex;
-    writeState(state);
+  // Every place the run may be told to stop. A pause is recorded as one; a run
+  // that was superseded leaves without writing, since the row is another run's.
+  const stopRequested = (): boolean => {
+    const reason = run.stopReason();
+    if (reason === null) return false;
+    if (reason === 'paused') {
+      state.status = 'paused';
+      writeState(state);
+    } else {
+      logger.info('Backup run superseded by a newer one, leaving', { runId: run.runId });
+    }
+    return true;
+  };
+
+  // A write that lands nowhere means the row is no longer this run's.
+  const persist = (): boolean => {
+    if (writeState(state)) return true;
+    logger.info('Backup state belongs to another run now, leaving', { runId: run.runId });
+    return false;
+  };
+
+  // The report lists are keyed by the copy they describe — source file and
+  // target — so a file that fails twice is one entry, and `failed` stays the
+  // number of entries (up to the display cap in writeState).
+  const reportKey = (entry: { sourceId?: number; targetGroupId?: string }) => `${entry.targetGroupId ?? ''}\u0000${entry.sourceId ?? ''}`;
+  const recordFailure = (file: DiskIndexFileItem, targetGroupId: string, reason: string, asError: boolean): boolean => {
+    const key = reportKey({ sourceId: file.id, targetGroupId });
+    const isNew = !state.failedFiles.some(entry => reportKey(entry) === key);
+    state.failedFiles = state.failedFiles.filter(entry => reportKey(entry) !== key);
+    state.failedFiles.push({ filename: file.filename, path: file.path, reason, sourceId: file.id, targetGroupId });
+    const errorText = `${file.filename}: ${reason}`;
+    if (asError && !state.errors.includes(errorText)) state.errors.push(errorText);
+    return isNew;
+  };
+  const recordSkip = (file: DiskIndexFileItem, targetGroupId: string, reason: string) => {
+    const key = reportKey({ sourceId: file.id, targetGroupId });
+    state.skippedFiles = state.skippedFiles.filter(entry => reportKey(entry) !== key);
+    state.skippedFiles.push({ filename: file.filename, path: file.path, reason, sourceId: file.id, targetGroupId });
   };
 
   try {
     state.currentFile = '1/5. Инициализация и авторизация сессии Telegram...';
-    writeState(state);
+    if (!persist()) return;
 
     const client = await getTelegramClient();
 
     state.currentFile = '2/5. Проверка доступа к Telegram-группам...';
-    writeState(state);
+    if (!persist()) return;
 
     const allGroupIds = [sourceGroupId, ...targetGroupIds];
     for (const gid of allGroupIds) {
@@ -104,7 +220,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       try {
         await withTimeout(client.getEntity(gid), 30_000, `getEntity ${gid}`);
         isMember = true;
-      } catch (err) {
+      } catch {
         // Fallback if getEntity fails (e.g., access hash not cached)
       }
 
@@ -126,7 +242,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     }
 
     state.currentFile = '3/5. Загрузка и синхронизация индексов (disk.db)...';
-    writeState(state);
+    if (!persist()) return;
 
     await loadDiskIndex(sourceGroupId);
     for (const tgId of targetGroupIds) {
@@ -134,24 +250,21 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     }
 
     state.currentFile = '4/5. Сравнение индексов и поиск кандидатов на бэкап...';
-    writeState(state);
+    if (!persist()) return;
 
     const totalSourceFiles = await countLiveFiles(sourceGroupId);
-    const backupCandidates: DiskIndexFileItem[] = (await getBackupCandidateItems(sourceGroupId, targetGroupIds))
-      .map(item => ({ ...item, sourceGroupId, sourceMessageId: item.id }));
+    const candidates = await getBackupCandidateItems(sourceGroupId, targetGroupIds);
 
-    // A flood-wait or a stale file reference says nothing about the file, so it
-    // does not belong in the report a resumed run starts from. Nothing has to be
-    // re-queued for it: the file is still missing from the target, so it is
-    // already in the list above.
-    if (isResume && state.failedFiles.some(file => isRetryableFailureText(file.reason))) {
-      state.failedFiles = state.failedFiles.filter(file => !isRetryableFailureText(file.reason));
-      state.errors = state.errors.filter(error => !isRetryableFailureText(error));
-      writeState(state);
+    // Per target: a file one target holds and another lacks is copied to the
+    // one that lacks it, and counted as already there for the other.
+    const missingPerTarget = new Map<string, number>(targetGroupIds.map(id => [id, 0]));
+    for (const candidate of candidates) {
+      for (const gid of candidate.missingTargets) missingPerTarget.set(gid, (missingPerTarget.get(gid) ?? 0) + 1);
     }
+    const alreadyCurrent = (gid: string) => Math.max(0, totalSourceFiles - (missingPerTarget.get(gid) ?? 0));
 
     state.currentFile = '5/5. Анализ целевых индексов и подготовка ключей...';
-    writeState(state);
+    if (!persist()) return;
 
     const existingByTarget = new Map<string, Set<string>>();
     for (const tgId of targetGroupIds) {
@@ -167,105 +280,93 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       existingByTarget.set(tgId, keys);
     }
 
-    if (isPaused()) {
-      pauseRun(state.lastProcessedIndex);
-      return;
-    }
+    if (stopRequested()) return;
 
     // A backup is a copy of a structure, not of a file list. Copies were being
     // written straight into `/Учебники/Химия` while no folder row for that path
     // existed in the target, and the drive lists a directory as `path = ?` — so
     // the folder was not in its parent's listing and none of the files under it
-    // could be reached. Mirroring the source's folders first is what makes the
-    // copies visible; it runs before the short-circuit below because a target
-    // that needs no files may still be missing its folders.
+    // could be reached. Every write now brings its folders along; mirroring the
+    // source's folders here adds the empty ones, and runs before the
+    // short-circuit below because a target that needs no files may still be
+    // missing its folders.
     const sourceFolderPaths = await listRequiredFolderPaths(sourceGroupId);
     for (const tgId of targetGroupIds) {
-      const created = await ensureFolderRowsForPaths(tgId, sourceFolderPaths);
-      if (created > 0) {
-        logger.info('Created missing folder rows in the backup target', { targetGroupId: tgId, created });
+      const folders = await ensureFolderRowsForPaths(tgId, sourceFolderPaths);
+      if (folders.created > 0 || folders.revived > 0) {
+        logger.info('Mirrored missing folder rows into the backup target', { targetGroupId: tgId, ...folders });
         invalidateDiskIndexCache(tgId);
       }
     }
 
+    // Counters describe this pass and are recomputed from the index rather than
+    // carried over, so the lists that explain them start over with them: a
+    // resumed pass used to reset the counters and keep the lists, and every
+    // file that failed again was listed twice while counted once. A file an
+    // earlier pass gave up on is still missing, so it is in this pass's list and
+    // gets its entry back if it fails again.
+    const targetData: { keys: Set<string>; progress: TargetProgress }[] = targetGroupIds.map(gid => ({
+      keys: existingByTarget.get(gid) ?? new Set<string>(),
+      progress: { groupId: gid, copied: 0, skipped: alreadyCurrent(gid), failed: 0, status: 'running' },
+    }));
+    state.total = totalSourceFiles;
+    state.copied = 0;
+    state.failed = 0;
+    state.skipped = targetData.reduce((sum, td) => sum + td.progress.skipped, 0);
+    state.errors = [];
+    state.skippedFiles = [];
+    state.failedFiles = [];
+    delete state.nextAllowedAt;
+    state.targets = targetData.map(td => td.progress);
+
     // Nothing to copy still leaves metadata drift to reconcile, and that stage
     // lives further down — only the truly-nothing-to-do case may short-circuit.
-    if (backupCandidates.length === 0 && (await getBackupMetadataDriftItems(sourceGroupId, targetGroupIds)).length === 0) {
-      state.total = totalSourceFiles;
-      state.copied = 0;
-      state.skipped = totalSourceFiles;
-      state.failed = 0;
+    if (candidates.length === 0 && (await getBackupMetadataDriftItems(sourceGroupId, targetGroupIds)).length === 0) {
       state.lastProcessedIndex = totalSourceFiles > 0 ? totalSourceFiles - 1 : 0;
       state.currentFile = '';
-      state.targets = targetGroupIds.map(groupId => ({ groupId, copied: 0, skipped: totalSourceFiles, failed: 0, status: 'completed' as const }));
+      for (const td of targetData) td.progress.status = 'completed';
       state.status = 'completed';
-      writeState(state);
+      if (!persist()) return;
       const completedPayload = { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed };
       logBackupEvent('info', 'backup_completed', completedPayload);
       insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_completed', timestamp: Date.now(), payload: completedPayload });
-      notifyBackupEvent('completed', { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed }).catch(() => {});
+      notifyBackupEvent('completed', completedPayload).catch(() => {});
       return;
     }
 
-    const targetData: { keys: Set<string>; progress: TargetProgress }[] = [];
-    for (const tgId of targetGroupIds) {
-      const keys = existingByTarget.get(tgId) || new Set<string>();
-      const progress = state.targets.find(t => t.groupId === tgId) || { groupId: tgId, copied: 0, skipped: 0, failed: 0, status: 'pending' as const };
-      progress.status = 'running';
-      targetData.push({ keys, progress });
-    }
+    if (!persist()) return;
+    let lastWrite = Date.now();
 
-    // Counters describe this pass, and are recomputed from the index rather than
-    // carried over. A resumed pass finds the files an earlier pass copied already
-    // present in the target, so they are counted as skipped — which keeps
-    // copied + skipped + failed within `total` instead of double-counting them.
-    state.total = totalSourceFiles;
-    const alreadyCurrent = Math.max(0, totalSourceFiles - backupCandidates.length);
-    state.copied = 0;
-    state.failed = 0;
-    state.skipped = alreadyCurrent;
-    state.targets = targetData.map(td => {
-      td.progress.copied = 0;
-      td.progress.failed = 0;
-      td.progress.skipped = alreadyCurrent;
-      return td.progress;
-    });
-    writeState(state);
-
-    let lastHeartbeat = Date.now();
-    const HEARTBEAT_INTERVAL_MS = 60_000;
-
-    for (let i = 0; i < backupCandidates.length; i++) {
-      if (isPaused()) {
-        pauseRun(i);
+    for (let i = 0; i < candidates.length; i++) {
+      if (run.stopReason() === 'paused') {
         const payload = {
           sourceGroupId,
           targetGroupIds,
-          status: state.status,
+          status: 'paused',
           currentFile: state.currentFile,
           lastProcessedIndex: state.lastProcessedIndex,
         };
         logBackupEvent('warn', 'backup_paused', payload);
         insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_paused', timestamp: Date.now(), payload });
-        notifyBackupEvent('paused', { sourceGroupId, targetGroupIds, status: state.status, currentFile: state.currentFile }).catch(() => {});
-        return;
+        notifyBackupEvent('paused', { sourceGroupId, targetGroupIds, status: 'paused', currentFile: state.currentFile }).catch(() => {});
       }
+      if (stopRequested()) return;
 
-      const file = backupCandidates[i];
-      if (file === undefined) continue;
-      state.currentFile = `[Копирование ${i + 1}/${backupCandidates.length}] ${file.path === '/' ? '' : file.path + '/'}${file.filename}`;
+      const candidate = candidates[i];
+      if (candidate === undefined) continue;
+      const file: DiskIndexFileItem = { ...candidate.item, sourceGroupId, sourceMessageId: candidate.item.id };
+      state.currentFile = `[Копирование ${i + 1}/${candidates.length}] ${file.path === '/' ? '' : file.path + '/'}${file.filename}`;
       state.lastProcessedIndex = i;
 
       for (const td of targetData) {
-        if (isPaused()) {
-          pauseRun(i);
-          return;
-        }
+        // Already counted for this target, in alreadyCurrent.
+        if (!candidate.missingTargets.includes(td.progress.groupId)) continue;
+        if (stopRequested()) return;
 
-        const result = await uploadFileToTarget(client, file, sourceGroupId, td.progress.groupId, td.keys);
+        const result = await uploadFileToTarget(client, file, sourceGroupId, td.progress.groupId, td.keys, run);
 
         if (result === 'paused') {
-          pauseRun(i);
+          stopRequested();
           return;
         } else if (result === 'copied') {
           td.progress.copied++;
@@ -273,53 +374,47 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
         } else if (result === 'skipped') {
           td.progress.skipped++;
           state.skipped++;
-          state.skippedFiles.push({ filename: file.filename, path: file.path, reason: 'Already exists in target' });
+          recordSkip(file, td.progress.groupId, 'Already exists in target');
         } else if (result === 'metadataUpdated') {
           td.progress.skipped++;
           state.skipped++;
-          state.skippedFiles.push({ filename: file.filename, path: file.path, reason: 'Metadata synced without file copy' });
-        } else if (result === 'failed') {
-          td.progress.failed++;
-          state.failed++;
-          state.failedFiles.push({ filename: file.filename, path: file.path, reason: 'Unknown' });
+          recordSkip(file, td.progress.groupId, 'Metadata synced without file copy');
         } else {
           td.progress.failed++;
           state.failed++;
-          state.errors.push(`${file.filename}: ${result.error}`);
-          state.failedFiles.push({ filename: file.filename, path: file.path, reason: result.error });
+          if (result === 'failed') recordFailure(file, td.progress.groupId, 'Unknown', false);
+          else recordFailure(file, td.progress.groupId, result.error, true);
         }
 
-        if (isPaused()) {
-          pauseRun(i);
-          return;
-        }
+        if (stopRequested()) return;
       }
 
-      if (i % 10 === 0 || i === backupCandidates.length - 1) {
-        writeState(state);
-        lastHeartbeat = Date.now();
-      } else if (Date.now() - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
-        // Keep updated_at fresh even when individual files take a long time,
-        // so a healthy backup is never mistaken for a dead one.
-        writeState(state);
-        lastHeartbeat = Date.now();
+      if (i % 10 === 0 || i === candidates.length - 1 || Date.now() - lastWrite >= STATE_WRITE_INTERVAL_MS) {
+        if (!persist()) return;
+        lastWrite = Date.now();
       }
     }
 
-    if (isPaused()) {
-      pauseRun(state.lastProcessedIndex);
-      return;
-    }
+    if (stopRequested()) return;
+
+    // A copy whose metadata could not be synced was counted as already there
+    // (it is in the target); a failure moves it to the failed column, once.
+    const failDrift = (source: DiskIndexFileItem, targetGroupId: string, reason: string, asError: boolean) => {
+      if (!recordFailure(source, targetGroupId, reason, asError)) return;
+      const progress = targetData.find(td => td.progress.groupId === targetGroupId)?.progress;
+      if (progress === undefined || progress.skipped === 0) return;
+      progress.skipped--;
+      progress.failed++;
+      state.skipped--;
+      state.failed++;
+    };
 
     // Files whose bytes are already in the target but whose description, tags
     // or title drifted since. These are a metadata problem, not a missing-file
     // problem, so they are fixed in place — never by re-uploading.
     const driftItems = await getBackupMetadataDriftItems(sourceGroupId, targetGroupIds);
     for (let i = 0; i < driftItems.length; i++) {
-      if (isPaused()) {
-        pauseRun(state.lastProcessedIndex);
-        return;
-      }
+      if (stopRequested()) return;
 
       const drift = driftItems[i];
       if (drift === undefined) continue;
@@ -337,29 +432,22 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
         if (!synced) {
           // The copy is gone from Telegram; its index row has been dropped, so
           // the next run picks the file up as an ordinary candidate.
-          state.failedFiles.push({
-            filename: drift.source.filename,
-            path: drift.source.path,
-            reason: 'Copy missing in target, will be re-copied on the next run',
-          });
+          failDrift(drift.source, drift.targetGroupId, 'Copy missing in target, will be re-copied on the next run', false);
         }
       } catch (driftErr) {
-        const message = driftErr instanceof Error ? driftErr.message : String(driftErr);
-        state.errors.push(`${drift.source.filename}: ${message}`);
-        state.failedFiles.push({ filename: drift.source.filename, path: drift.source.path, reason: message });
+        failDrift(drift.source, drift.targetGroupId, messageOf(driftErr), true);
       }
 
-      if (i % 10 === 0 || i === driftItems.length - 1) writeState(state);
+      if (i % 10 === 0 || i === driftItems.length - 1) {
+        if (!persist()) return;
+      }
     }
 
-    if (isPaused()) {
-      pauseRun(state.lastProcessedIndex);
-      return;
-    }
+    if (stopRequested()) return;
 
     for (const td of targetData) {
       state.currentFile = `Резервное копирование базы данных (disk.db) для группы ${td.progress.groupId}...`;
-      writeState(state);
+      if (!persist()) return;
 
       // Files were already persisted into the shared disk.db via addItem()
       // during the copy loop (which also invalidated the cache). Do NOT call
@@ -370,31 +458,32 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       // rows immediately (no forced re-index needed), then upload a fresh
       // disk.db snapshot into the target group itself so a later restore of
       // that group reflects the completed backup.
+      //
       // Second pass over the folders, this time from the target's own rows: a
-      // copy can land under a path the source no longer has (a file renamed or
-      // moved between passes), and that folder is just as unreachable as the
-      // ones mirrored above. This is also what repairs a target left folderless
-      // by an earlier run — nothing has to be re-indexed by hand.
-      await ensureFolderRowsForPaths(td.progress.groupId, await listRequiredFolderPaths(td.progress.groupId));
+      // target left folderless by a run before the write layer kept folders is
+      // repaired here, with nothing re-indexed by hand.
+      await ensureGroupFolderRows(td.progress.groupId);
 
       invalidateDiskIndexCache(td.progress.groupId);
       await backupCurrentDiskDb(td.progress.groupId);
       td.progress.status = 'completed';
     }
 
-    if (isPaused()) {
-      pauseRun(state.lastProcessedIndex);
-      return;
-    }
+    if (stopRequested()) return;
 
     state.status = 'completed';
     state.currentFile = '';
-    writeState(state);
+    if (!persist()) return;
     const completedPayload = { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed };
     logBackupEvent('info', 'backup_completed', completedPayload);
     insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_completed', timestamp: Date.now(), payload: completedPayload });
-    notifyBackupEvent('completed', { sourceGroupId, targetGroupIds, status: state.status, copied: state.copied, skipped: state.skipped, failed: state.failed }).catch(() => {});
-  } catch (err: any) {
+    notifyBackupEvent('completed', completedPayload).catch(() => {});
+  } catch (err: unknown) {
+    // A superseded run's failure is not the current run's to report.
+    if (run.stopReason() === 'superseded') {
+      logger.warn('Superseded backup run ended with an error', { runId: run.runId, message: messageOf(err) });
+      return;
+    }
     if (isAuthKeyError(err)) {
       // Dead/expired session: stop immediately with a clear message instead of
       // letting GramJS loop forever on reconnects. Drop the bad session so the
@@ -409,14 +498,15 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       notifyBackupEvent('failed', authPayload).catch(() => {});
       return;
     }
-    const isNetwork = err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT' || err.message?.includes('network');
+    const message = messageOf(err);
+    const code = codeOf(err);
+    const isNetwork = code === 'ECONNRESET' || code === 'ETIMEDOUT' || message.includes('network');
     state.status = isNetwork ? 'interrupted' : 'failed';
-    state.errors.push(err.message);
+    if (!state.errors.includes(message)) state.errors.push(message);
     writeState(state);
-    const failedPayload = { sourceGroupId, targetGroupIds, status: state.status, error: err.message };
+    const failedPayload = { sourceGroupId, targetGroupIds, status: state.status, error: message };
     logBackupEvent('error', isNetwork ? 'backup_interrupted' : 'backup_failed', failedPayload);
     insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: isNetwork ? 'backup_interrupted' : 'backup_failed', timestamp: Date.now(), payload: failedPayload });
-    notifyBackupEvent(isNetwork ? 'interrupted' : 'failed', { sourceGroupId, targetGroupIds, status: state.status, error: err.message }).catch(() => {});
+    notifyBackupEvent(isNetwork ? 'interrupted' : 'failed', failedPayload).catch(() => {});
   }
-  });
 }

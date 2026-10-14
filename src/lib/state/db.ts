@@ -187,6 +187,10 @@ function initDb(database: Database.Database): void {
   // alone, which is what every existing account could already reach.
   addColumnIfMissing(database, 'app_users', 'allowed_groups', "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(database, 'share_tokens', 'created_by', "TEXT NOT NULL DEFAULT 'admin'");
+  // Which run owns the backup row — see claimBackupSlot. NULL on a row written
+  // before it existed; such a row is never running at boot, so any start or
+  // resume replaces it before a runner reads it.
+  addColumnIfMissing(database, 'backup_state', 'run_id', 'TEXT');
 }
 
 function hasMigration(database: Database.Database, name: string): boolean {

@@ -25,6 +25,7 @@ import {
   processRebuildChunks,
   upsertItems,
   collectMessageIdsForItems,
+  ensureGroupFolderRows,
 } from './db';
 import Database from 'better-sqlite3';
 import { listExpired, purgeByIds } from './operations';
@@ -331,6 +332,14 @@ async function ensureDb(groupId: string): Promise<void> {
 }
 
 /**
+ * Groups with a purge under way. ensureDb runs on every request and starts a
+ * purge each time; without this, every page load during one slow purge listed
+ * the same expired rows and sent the same deleteMessages again. Process-wide
+ * (see processSingleton), or each copy of this module would run its own.
+ */
+const autoPurgeInFlight = processSingleton('indexAutoPurgeInFlight', () => new Set<string>());
+
+/**
  * Removes trash that has run out its thirty days.
  *
  * The order is Telegram first, index rows second, and it used to be the other
@@ -345,32 +354,40 @@ async function ensureDb(groupId: string): Promise<void> {
  * keeps its parts in `chunk_ids`, and deleting its row id alone abandoned all of
  * them but the first.
  */
-async function autoPurgeExpired(groupId: string): Promise<void> {
+function autoPurgeExpired(groupId: string): void {
+  if (autoPurgeInFlight.has(groupId)) return;
+  autoPurgeInFlight.add(groupId);
+  void purgeExpiredOnce(groupId).finally(() => autoPurgeInFlight.delete(groupId));
+}
+
+async function purgeExpiredOnce(groupId: string): Promise<void> {
+  let rows = 0;
+  let messages = 0;
   try {
     const ids = await listExpired(groupId);
     if (ids.length === 0) return;
+    rows = ids.length;
 
     const messageIds = await collectMessageIdsForItems(groupId, ids);
+    messages = messageIds.length;
 
-    telegramPriorityStorage.run('low', () => {
-      getTelegramClient()
-        .then(client => client.deleteMessages(groupId, messageIds, { revoke: true }))
-        .then(() => purgeByIds(groupId, ids))
-        .catch((error: unknown) => {
-          // Not rethrown: purging is a background chore and must not break the
-          // page load that triggered it. The rows stay in the trash, so the next
-          // attempt picks them up again.
-          logger.warn('Failed to purge expired items from Telegram', {
-            groupId,
-            rows: ids.length,
-            messages: messageIds.length,
-            message: error instanceof Error ? error.message : String(error),
-          });
-        });
+    await telegramPriorityStorage.run('low', async () => {
+      // A trashed placeholder folder has no message; asking Telegram to delete
+      // nothing is a wasted round trip at best.
+      if (messageIds.length > 0) {
+        const client = await getTelegramClient();
+        await client.deleteMessages(groupId, messageIds, { revoke: true });
+      }
+      await purgeByIds(groupId, ids);
     });
   } catch (error) {
-    logger.warn('Auto-purge of expired items failed', {
+    // Not rethrown: purging is a background chore and must not break the page
+    // load that triggered it. The rows stay in the trash, so the next attempt
+    // picks them up again.
+    logger.warn('Failed to purge expired items', {
       groupId,
+      rows,
+      messages,
       message: error instanceof Error ? error.message : String(error),
     });
   }
@@ -479,7 +496,9 @@ export async function saveDiskIndex(index: DiskIndex, groupId: string): Promise<
   const rows = diskIndexToRows(groupId, index);
   await replaceGroupItems(groupId, rows);
   await syncBookSearchIndexBestEffort(groupId);
-  setCachedDiskIndex(groupId, index);
+  // Dropped rather than replaced with `index`: folders it invented for display
+  // were written with sequence ids, not the hash ids it still carries.
+  invalidateDiskIndexCache(groupId);
   await backupDbToTelegram(groupId);
 }
 
@@ -842,13 +861,16 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
     });
   }
 
-  // Re-generate folder hierarchy records for missing folders
+  // Folder rows for every path the rebuilt rows sit at. This used to build the
+  // in-memory index and write it back wholesale, hash-id folders included —
+  // which is how colliding ids reached the table. The rows are already written;
+  // only the missing folders are, and with sequence ids.
+  const folders = await ensureGroupFolderRows(groupId);
+  if (folders.created > 0 || folders.revived > 0) {
+    logger.info('Created folder rows the rebuilt index needed', { groupId, ...folders });
+  }
   const index = await rowsToIndex(groupId);
   index.indexMessageId = knownIndexId;
-
-  // Save the full index (including virtual folders) to database
-  const rows = diskIndexToRows(groupId, index);
-  await replaceGroupItems(groupId, rows);
 
   // Sync to search index
   await syncBookSearchIndexBestEffort(groupId);
