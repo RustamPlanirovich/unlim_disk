@@ -8,6 +8,11 @@ import { getTelegramClient } from "@/lib/telegram/client";
  * Completes a dedupe run that deleted its messages from Telegram but failed
  * before it could clear the matching index rows.
  *
+ * Since dedupe-group.ts trashes the rows before it deletes any message, such a
+ * run leaves them in the trash rather than live, and the trash purge would get
+ * to them in thirty days; this does it now. Reports written before that change
+ * describe rows that may still be live, and are handled the same way.
+ *
  * Reads the report the dedupe script wrote, drops exactly the ids it recorded,
  * and uploads a fresh snapshot. Re-running it is harmless: the rows are already
  * gone the second time.
@@ -31,7 +36,9 @@ async function main(): Promise<void> {
 
   const report = JSON.parse(fs.readFileSync(reportPath, "utf-8")) as {
     groupId: string;
-    deletions: Array<{ keepId: number; dropIds: number[] }>;
+    // `keepIds` since a group may keep several copies (or none, when a linked
+    // copy elsewhere covers it); older reports carry `keepId` alone.
+    deletions: Array<{ keepId: number | null; keepIds?: number[]; dropIds: number[] }>;
   };
 
   if (report.groupId !== groupId) {
@@ -40,7 +47,8 @@ async function main(): Promise<void> {
   }
 
   const dropIds = report.deletions.flatMap(entry => entry.dropIds);
-  const keepIds = new Set(report.deletions.map(entry => entry.keepId));
+  const keepIds = new Set(report.deletions.flatMap(entry =>
+    entry.keepIds ?? (entry.keepId === null ? [] : [entry.keepId])));
   const collisions = dropIds.filter(id => keepIds.has(id));
 
   if (collisions.length > 0) {
