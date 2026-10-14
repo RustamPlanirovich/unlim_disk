@@ -49,7 +49,7 @@ export default function LogViewer({ entries, loading, level, open, onToggle, onR
 
       {open && (
         <div className={styles['logList']}>
-          {loading && <div className={styles['empty']}><Loader2 size={14} className={styles['spin']} /> Loading…</div>}
+          {loading && <div className={styles['empty']}><Loader2 size={14} className={styles['spin']} /> Загрузка…</div>}
           {!loading && entries.length === 0 && <div className={styles['empty']}>Нет записей в логе.</div>}
           {!loading && entries.map((e, i) => (
             <div key={i} className={`${styles['logRow']} ${(styles as any)[`logLevel_${e.level}`] ?? ''}`}>

@@ -27,6 +27,13 @@ interface BackupRunnerProps {
   groupName: (id: string) => string;
 }
 
+const TARGET_STATUS_LABELS: Record<string, string> = {
+  pending: 'ожидает',
+  running: 'идёт',
+  completed: 'готово',
+  failed: 'ошибка',
+};
+
 export default function BackupRunner({
   groups, backupState, sourceId, setSourceId, targetIds,
   starting, pausing, error, isResumable, canStart, progress, rateLimitWaitSec,
@@ -46,7 +53,7 @@ export default function BackupRunner({
         <div className={styles['formRow']}>
           <label>Исходная группа</label>
           <select className={styles['select']} value={sourceId} onChange={e => setSourceId(e.target.value)}>
-            <option value="">— select —</option>
+            <option value="">— выберите —</option>
             {groups.map(g => <option key={g.id} value={g.id}>{g.name} ({roleLabel(g.role)})</option>)}
           </select>
         </div>
@@ -148,7 +155,7 @@ export default function BackupRunner({
                   <span className={styles['statSkipped']}>~{t.skipped}</span>
                   {t.failed > 0 && <span className={styles['statFailed']}>✗{t.failed}</span>}
                   <span className={`${styles['badge']} ${t.status === 'completed' ? styles['badgeActive'] : t.status === 'running' ? styles['badgeBackup'] : styles['badgeSecondary']}`}>
-                    {t.status}
+                    {TARGET_STATUS_LABELS[t.status] ?? t.status}
                   </span>
                 </div>
               ))}

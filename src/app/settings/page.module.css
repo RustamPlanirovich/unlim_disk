@@ -450,3 +450,40 @@
     align-items: stretch;
   }
 }
+
+/* The QR / phone switch on the Telegram sessions card. The markup used these
+   class names without the rules, so the switch rendered as two bare buttons and
+   the active mode was not marked at all. Same look as on /setup, in this
+   page's theme tokens. */
+.modeSwitch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 4px;
+  border: 1px solid var(--neu-border);
+  border-radius: 16px;
+  background: var(--neu-surface);
+  box-shadow: var(--neu-inset-soft, inset 0 1px 3px rgba(15, 23, 42, 0.08));
+}
+
+.modeButton {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.94rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.activeMode {
+  border-color: color-mix(in srgb, var(--md-sys-color-primary) 42%, transparent);
+  background: color-mix(in srgb, var(--md-sys-color-primary) 12%, var(--neu-surface));
+  color: var(--md-sys-color-on-surface);
+  box-shadow: var(--neu-shadow-soft, 0 8px 18px rgba(15, 23, 42, 0.08));
+}

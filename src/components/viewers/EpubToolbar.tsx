@@ -43,7 +43,7 @@ export default function EpubToolbar({
             fontSize: '14px', opacity: loading ? 0.5 : 1,
           }}
         >
-          ☰ Contents
+          ☰ Оглавление
         </button>
         <select
           value={fontSize}
@@ -57,10 +57,10 @@ export default function EpubToolbar({
             fontSize: '14px', opacity: loading ? 0.5 : 1,
           }}
         >
-          <option value={80}>Small</option>
-          <option value={100}>Normal</option>
-          <option value={120}>Large</option>
-          <option value={140}>Extra Large</option>
+          <option value={80}>Мелкий</option>
+          <option value={100}>Обычный</option>
+          <option value={120}>Крупный</option>
+          <option value={140}>Очень крупный</option>
         </select>
       </div>
 
@@ -84,7 +84,7 @@ export default function EpubToolbar({
       </div>
 
       <div style={{ fontSize: '14px', color: darkMode ? '#9ca3af' : '#6b7280', minWidth: '100px', textAlign: 'center' }}>
-        {totalPages > 0 ? `Page ${currentPage} of ${totalPages}` : `Location ${currentPage}`}
+        {totalPages > 0 ? `Страница ${currentPage} из ${totalPages}` : `Позиция ${currentPage}`}
       </div>
     </div>
   );

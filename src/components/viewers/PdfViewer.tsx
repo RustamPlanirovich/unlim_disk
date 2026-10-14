@@ -107,7 +107,7 @@ export default function PdfViewer({ url }: PdfViewerProps) {
   if (loading) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'white' }}>
-        Loading PDF...
+        Загрузка PDF…
       </div>
     );
   }
@@ -115,7 +115,7 @@ export default function PdfViewer({ url }: PdfViewerProps) {
   if (error) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'white', padding: '20px' }}>
-        <p style={{ color: '#ef4444', marginBottom: '10px' }}>Error loading PDF</p>
+        <p style={{ color: '#ef4444', marginBottom: '10px' }}>Не удалось открыть PDF</p>
         <p style={{ color: '#888', fontSize: '14px' }}>{error}</p>
       </div>
     );
@@ -148,11 +148,11 @@ export default function PdfViewer({ url }: PdfViewerProps) {
             gap: '5px'
           }}
         >
-          <ChevronLeft size={16} /> Previous
+          <ChevronLeft size={16} /> Назад
         </button>
 
         <span style={{ color: 'white', fontSize: '14px' }}>
-          Page {currentPage} of {numPages}
+          Страница {currentPage} из {numPages}
         </span>
 
         <button
@@ -170,7 +170,7 @@ export default function PdfViewer({ url }: PdfViewerProps) {
             gap: '5px'
           }}
         >
-          Next <ChevronRight size={16} />
+          Вперёд <ChevronRight size={16} />
         </button>
 
         <div style={{ width: '1px', height: '24px', background: '#444', margin: '0 10px' }} />
@@ -187,7 +187,7 @@ export default function PdfViewer({ url }: PdfViewerProps) {
             display: 'flex',
             alignItems: 'center'
           }}
-          title="Zoom out"
+          title="Уменьшить" aria-label="Уменьшить"
         >
           <ZoomOut size={16} />
         </button>
@@ -208,7 +208,7 @@ export default function PdfViewer({ url }: PdfViewerProps) {
             display: 'flex',
             alignItems: 'center'
           }}
-          title="Zoom in"
+          title="Увеличить" aria-label="Увеличить"
         >
           <ZoomIn size={16} />
         </button>

@@ -14,11 +14,11 @@ function formatSpeed(bps: number) {
 }
 
 function formatTime(seconds: number) {
-  if (!isFinite(seconds) || seconds < 0) return 'calculating...';
-  if (seconds < 60) return `${Math.ceil(seconds)}s`;
+  if (!isFinite(seconds) || seconds < 0) return 'оцениваем…';
+  if (seconds < 60) return `${Math.ceil(seconds)} с`;
   const m = Math.floor(seconds / 60);
   const s = Math.ceil(seconds % 60);
-  return `${m}m ${s}s`;
+  return `${m} мин ${s} с`;
 }
 
 function formatLastActivity(lastProgressAt?: number) {
@@ -215,7 +215,7 @@ export default function UploadPanelOverlay() {
               <div className={styles['uploadPanelItemInfo']}>
                 <div className={styles['uploadPanelItemName']}>{item.file.name}</div>
                 <div className={styles['uploadPanelItemMeta']}>
-                  {formatSize(item.file.size)} · {item.targetPath === '/' ? 'My Drive' : item.targetPath}
+                  {formatSize(item.file.size)} · {item.targetPath === '/' ? 'Корень диска' : item.targetPath}
                   {item.error && <span className={styles['uploadPanelItemError']}> · {item.error}</span>}
                 </div>
                 {(item.phaseLabel || item.totalChunks !== undefined || item.isResuming || lastActivity) && (

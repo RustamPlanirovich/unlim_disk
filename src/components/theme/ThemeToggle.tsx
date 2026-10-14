@@ -69,11 +69,11 @@ export default function ThemeToggle() {
   const getTitle = () => {
     switch (themeMode) {
       case "light":
-        return "Light mode (click for Dark)";
+        return "Светлая тема (нажмите для тёмной)";
       case "dark":
-        return "Dark mode (click for Auto)";
+        return "Тёмная тема (нажмите для автоматической)";
       case "auto":
-        return "Auto mode (click for Light)";
+        return "Автоматическая тема (нажмите для светлой)";
     }
   };
 

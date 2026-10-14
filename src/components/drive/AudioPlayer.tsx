@@ -70,7 +70,7 @@ export default function AudioPlayer({
       </div>
 
       <div className={styles['audioControls']}>
-        <button className={styles['audioSkipBtn']} onClick={() => onSkip(-10)} title="Back 10s">
+        <button className={styles['audioSkipBtn']} onClick={() => onSkip(-10)} title="Назад на 10 с" aria-label="Назад на 10 с">
           <SkipBack size={22} />
           <span className={styles['audioSkipLabel']}>10</span>
         </button>
@@ -80,7 +80,7 @@ export default function AudioPlayer({
             : audioPlaying ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" />
           }
         </button>
-        <button className={styles['audioSkipBtn']} onClick={() => onSkip(10)} title="Forward 10s">
+        <button className={styles['audioSkipBtn']} onClick={() => onSkip(10)} title="Вперёд на 10 с" aria-label="Вперёд на 10 с">
           <SkipForward size={22} />
           <span className={styles['audioSkipLabel']}>10</span>
         </button>
@@ -106,7 +106,7 @@ export default function AudioPlayer({
         download={item.filename}
         className={styles['audioDownloadLink']}
       >
-        <Download size={14} /> Download
+        <Download size={14} /> Скачать
       </a>
     </div>
   );

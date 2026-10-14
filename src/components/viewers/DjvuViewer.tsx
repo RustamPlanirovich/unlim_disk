@@ -112,7 +112,7 @@ export default function DjvuViewer({ url, filename }: DjvuViewerProps) {
   if (error) {
     return (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", color: "white", padding: 20 }}>
-        <p style={{ color: "#ef4444", marginBottom: 10 }}>Error loading DjVu</p>
+        <p style={{ color: "#ef4444", marginBottom: 10 }}>Не удалось открыть DjVu</p>
         <p style={{ color: "#888", fontSize: 14 }}>{error}</p>
       </div>
     );
@@ -122,7 +122,7 @@ export default function DjvuViewer({ url, filename }: DjvuViewerProps) {
     <div style={{ position: "relative", width: "100%", height: "100%", background: "#1a1a1a" }}>
       {loading && (
         <div style={{ position: "absolute", inset: 0, zIndex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "white", background: "#1a1a1a" }}>
-          Loading DjVu...
+          Загрузка DjVu…
         </div>
       )}
       <div ref={containerRef} style={{ width: "100%", height: "100%" }} />

@@ -30,7 +30,7 @@ export default function EpubViewerCore({ url, darkMode = false }: EpubViewerProp
   if (error) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#ef4444' }}>
-        <div style={{ fontSize: '18px', marginBottom: '8px' }}>Failed to load EPUB</div>
+        <div style={{ fontSize: '18px', marginBottom: '8px' }}>Не удалось открыть EPUB</div>
         <div style={{ fontSize: '14px', opacity: 0.7 }}>{error}</div>
       </div>
     );
@@ -54,8 +54,8 @@ export default function EpubViewerCore({ url, darkMode = false }: EpubViewerProp
           zIndex: 100,
         }}>
           <div style={{ textAlign: 'center', color: theme === 'dark' ? '#d1d5db' : '#374151' }}>
-            <div style={{ fontSize: '18px', marginBottom: '8px' }}>Loading EPUB...</div>
-            <div style={{ fontSize: '14px', opacity: 0.7 }}>Please wait</div>
+            <div style={{ fontSize: '18px', marginBottom: '8px' }}>Загрузка EPUB…</div>
+            <div style={{ fontSize: '14px', opacity: 0.7 }}>Подождите</div>
           </div>
         </div>
       )}

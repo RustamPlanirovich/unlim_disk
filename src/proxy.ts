@@ -92,7 +92,11 @@ function isWebDAVRequest(req: NextRequest): boolean {
   return hasWebDAVSecret(req.headers);
 }
 
-export async function middleware(req: NextRequest) {
+/**
+ * Next 16 calls this file `proxy.ts` and the function `proxy`; `middleware.ts`
+ * still loads, deprecated. Same gate as before.
+ */
+export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const hasServerSession = hasLocalConfiguredTelegramSession(req.url);
 

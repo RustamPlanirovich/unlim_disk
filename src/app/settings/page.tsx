@@ -531,7 +531,7 @@ export default function SettingsPage() {
     try {
       const res = await fetch('/api/logout', { method: 'POST' });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: 'Logout failed' }));
+        const body = await res.json().catch(() => ({ error: 'Не удалось отвязать сессию' }));
         throw new Error(body.error || 'Logout failed');
       }
       window.location.href = '/setup';
@@ -810,7 +810,7 @@ export default function SettingsPage() {
 
           {/* Original Telegram Bot settings */}
           <section className={styles['section']}>
-            <h2 className={styles['sectionTitle']}>Telegram Bot Settings</h2>
+            <h2 className={styles['sectionTitle']}>Настройки Telegram-бота</h2>
 
             <div className={styles['fieldGroup']}>
               <label className={styles['label']}>

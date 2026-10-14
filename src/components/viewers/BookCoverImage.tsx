@@ -57,14 +57,14 @@ export default function BookCoverImage({ url, className, onError }: BookCoverIma
           justifyContent: 'center',
           color: '#888'
         }}>
-          Loading...
+          Загрузка…
         </div>
       )}
       {coverUrl && (
         <img
           src={coverUrl}
           className={className}
-          alt="Book cover"
+          alt="Обложка"
           style={{ display: loading ? 'none' : 'block', width: '100%', height: 'auto' }}
           onError={() => {
             setError(true);
