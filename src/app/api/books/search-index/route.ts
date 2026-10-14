@@ -190,7 +190,9 @@ export async function POST(req: NextRequest) {
     // guard that now skips permanently broken books.
     if (action === 'retry-failed') {
       const bookId = Number(searchParams.get('bookId'));
-      const retriedJobs = Number.isFinite(bookId) && bookId > 0 ? await retryFailedIndexJobs(bookId) : await retryFailedIndexJobs();
+      const retriedJobs = Number.isFinite(bookId) && bookId > 0
+        ? await retryFailedIndexJobs(groupId, bookId)
+        : await retryFailedIndexJobs(groupId);
       return indexActionResponse(groupId, startedAt, { retriedJobs });
     }
 

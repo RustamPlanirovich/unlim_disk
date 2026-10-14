@@ -617,7 +617,7 @@ export interface FailedIndexJobList {
  * human decision (re-upload, delete, or leave).
  */
 export async function listFailedIndexJobs(groupId?: string, limit = 500): Promise<FailedIndexJobList> {
-  const failed = await listFailedJobs(limit);
+  const failed = await listFailedJobs(limit, groupId);
   if (failed.items.length === 0) return { items: [], total: failed.total };
 
   // The queue knows book ids; what the panel shows about each book — its name,

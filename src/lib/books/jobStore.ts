@@ -237,16 +237,18 @@ export async function cancelPendingJobsByType(type: string, groupId: string): Pr
 }
 
 /** Puts failed jobs back in the queue — the way back in from the permanent guard. */
-export async function retryFailedJobs(bookId?: number): Promise<number> {
-  // Retrying by book id alone is fine: the panel offers it per row, and a
-  // second group holding the same id would only be retried too, never skipped.
+export async function retryFailedJobs(groupId: string, bookId?: number): Promise<number> {
+  // Scoped to the disk, like the cancel actions above: "retry all" on one disk's
+  // panel used to put every disk's failed books back in the queue — paid LLM
+  // work on disks nobody was looking at — and a book id is only unique per disk.
   await ensureJobStore();
   const rows = bookId === undefined
     ? await query<{ id: string }>(
-        `UPDATE book_index_jobs SET status = 'pending', attempts = 0, error = NULL, updated_at = now(), run_after = now() WHERE status = 'failed' RETURNING id`)
+        `UPDATE book_index_jobs SET status = 'pending', attempts = 0, error = NULL, updated_at = now(), run_after = now() WHERE status = 'failed' AND group_id = $1 RETURNING id`,
+        [groupId])
     : await query<{ id: string }>(
-        `UPDATE book_index_jobs SET status = 'pending', attempts = 0, error = NULL, updated_at = now(), run_after = now() WHERE status = 'failed' AND book_id = $1 RETURNING id`,
-        [bookId]);
+        `UPDATE book_index_jobs SET status = 'pending', attempts = 0, error = NULL, updated_at = now(), run_after = now() WHERE status = 'failed' AND group_id = $1 AND book_id = $2 RETURNING id`,
+        [groupId, bookId]);
   return rows.length;
 }
 
@@ -278,10 +280,17 @@ export async function getJobCounts(): Promise<JobCounts> {
 
 /** One row per book that failed, newest first; the book's own details are
  *  looked up separately, since the library index is still SQLite. */
-export async function listFailedJobs(limit: number): Promise<{ items: FailedJobRow[]; total: number }> {
+export async function listFailedJobs(limit: number, groupId?: string): Promise<{ items: FailedJobRow[]; total: number }> {
   await ensureJobStore();
+  // The disk filter belongs in the query, before LIMIT. Filtering the page
+  // afterwards let another disk's failures fill it, and the panel for this disk
+  // came up short or empty — the same crowding the keyword search had.
+  const scoped = groupId !== undefined && groupId !== '';
+  const groupSql = scoped ? 'AND group_id = $2' : '';
+  const params: unknown[] = scoped ? [limit, groupId] : [limit];
   const [totals] = await query<{ count: string }>(
-    `SELECT COUNT(DISTINCT (group_id, book_id)) AS count FROM book_index_jobs WHERE status = 'failed'`);
+    `SELECT COUNT(DISTINCT (group_id, book_id)) AS count FROM book_index_jobs WHERE status = 'failed' ${scoped ? 'AND group_id = $1' : ''}`,
+    scoped ? [groupId] : []);
   const rows = await query<{ book_id: number; group_id: string; types: string[]; error: string | null; attempts: number; updated_at: Date }>(
     `
       SELECT
@@ -292,12 +301,12 @@ export async function listFailedJobs(limit: number): Promise<{ items: FailedJobR
         MAX(updated_at) AS updated_at,
         (array_agg(error ORDER BY updated_at DESC, id DESC))[1] AS error
       FROM book_index_jobs
-      WHERE status = 'failed'
+      WHERE status = 'failed' ${groupSql}
       GROUP BY group_id, book_id
       ORDER BY MAX(updated_at) DESC
       LIMIT $1
     `,
-    [limit],
+    params,
   );
   return {
     total: Number(totals?.count ?? 0),
