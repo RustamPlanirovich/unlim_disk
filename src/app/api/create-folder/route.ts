@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
 
     const msgId = (sentMessage as any)?.id ?? 0;
     const date = (sentMessage as any)?.date || Math.floor(Date.now() / 1000);
-    addFolder(groupId, validatedName, validatedPath, msgId, date);
+    await addFolder(groupId, validatedName, validatedPath, msgId, date);
     notifyUploadCreated(validatedName, validatedPath, 'folder-create').catch(() => {});
 
     return NextResponse.json({ success: true, folder: { name: validatedName, path: validatedPath } });

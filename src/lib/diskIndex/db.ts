@@ -136,20 +136,24 @@ export async function replaceGroupItems(groupId: string, items: DiskIndexItem[])
 export async function deleteItems(groupId: string, ids: number[]): Promise<void> {
   if (ids.length === 0) return;
   await ensureDiskDb();
-  await query('DELETE FROM items WHERE group_id = $1 AND id = ANY($2::bigint[])', [groupId, ids]);
-  await query(
-    `
-      DELETE FROM items
-      WHERE group_id = $1
-        AND is_chunked = 1
-        AND deleted_at IS NULL
-        AND EXISTS (
-          SELECT 1 FROM jsonb_array_elements_text(COALESCE(chunk_ids, '[]')::jsonb) AS chunk(value)
-          WHERE chunk.value::bigint = ANY($2::bigint[])
-        )
-    `,
-    [groupId, ids],
-  );
+  // One transaction: a failure between the two used to leave the rows gone and
+  // their parent file still listed with a chunk missing.
+  await withTransaction(async client => {
+    await client.query('DELETE FROM items WHERE group_id = $1 AND id = ANY($2::bigint[])', [groupId, ids]);
+    await client.query(
+      `
+        DELETE FROM items
+        WHERE group_id = $1
+          AND is_chunked = 1
+          AND deleted_at IS NULL
+          AND EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(COALESCE(chunk_ids, '[]')::jsonb) AS chunk(value)
+            WHERE chunk.value::bigint = ANY($2::bigint[])
+          )
+      `,
+      [groupId, ids],
+    );
+  });
 }
 
 export async function softDeleteItems(groupId: string, ids: number[], deletedAt: number): Promise<void> {
@@ -239,7 +243,10 @@ export async function collectMessageIdsForItems(groupId: string, ids: number[]):
       // losing the parts is better than losing the whole delete.
     }
   }
-  return [...messageIds];
+  // Only real message ids. A folder synthesised by the index has no message
+  // behind it and carries a non-positive id; handed to deleteMessages, it can
+  // fail the whole batch, and with it every purge of that disk.
+  return [...messageIds].filter(id => id > 0);
 }
 
 /**
@@ -304,6 +311,15 @@ export async function renameItem(groupId: string, id: number, newName: string): 
   await query('UPDATE items SET name = $3 WHERE group_id = $1 AND id = $2', [groupId, id, newName]);
 }
 
+/** Whether any row on any disk, live or in the trash, still names this owner. */
+export async function hasItemsOwnedBy(owner: string): Promise<boolean> {
+  await ensureDiskDb();
+  const rows = await query<{ one: number }>(
+    'SELECT 1 AS one FROM items WHERE owner_username = $1 LIMIT 1',
+    [owner]);
+  return rows.length > 0;
+}
+
 /**
  * Everything inside a folder, the folder itself included, owned by this user.
  *
@@ -315,15 +331,6 @@ export async function renameItem(groupId: string, id: number, newName: string): 
  * where punctuation carries a different weight and `/x/src0` sorts *before*
  * `/x/src/inner`, so the upper bound cuts the subtree off after its first level.
  */
-/** Whether any row on any disk, live or in the trash, still names this owner. */
-export async function hasItemsOwnedBy(owner: string): Promise<boolean> {
-  await ensureDiskDb();
-  const rows = await query<{ one: number }>(
-    'SELECT 1 AS one FROM items WHERE owner_username = $1 LIMIT 1',
-    [owner]);
-  return rows.length > 0;
-}
-
 export async function listOwnedSubtree(
   groupId: string,
   owner: string,
@@ -390,6 +397,79 @@ export async function moveOwnedSubtree(
       [groupId, owner, folderFullPath, newFullPath]);
 
     return folder.rowCount ?? 0 ? descendants.rows.length + 1 : 0;
+  });
+}
+
+/**
+ * Everything in a folder's subtree, the folder row included, live and trashed.
+ *
+ * Trashed rows are part of it on purpose: a file deleted from a folder that is
+ * then moved has to be restored into the folder's new place, not its old one.
+ * `owner` narrows it to one account's rows; without it every row counts, which
+ * is what the shared drive wants.
+ */
+export async function listSubtree(
+  groupId: string,
+  folderId: number,
+  folderFullPath: string,
+  options: { owner?: string } = {},
+): Promise<DiskIndexItem[]> {
+  await ensureDiskDb();
+  const params: unknown[] = [groupId, folderId, folderFullPath];
+  let ownerSql = '';
+  if (options.owner !== undefined) {
+    params.push(options.owner);
+    ownerSql = `AND owner_username = $${params.length}`;
+  }
+  const rows = await query<any>(
+    `
+      SELECT * FROM items
+      WHERE group_id = $1 ${ownerSql}
+        AND (id = $2 OR path = $3 OR starts_with(path, $3 || '/'))
+      ORDER BY path, id
+    `,
+    params);
+  return rows.map(deserializeRow);
+}
+
+/**
+ * Gives a folder a new place or name and carries its subtree along.
+ *
+ * The folder row gets `newParentPath` and `newName`; every descendant has the
+ * old full path swapped for the new one at the front of its own path. One
+ * transaction, so the tree is never half moved. Moving or renaming only the
+ * folder row — what /api/move, the personal rename and WebDAV MOVE all did —
+ * left its contents under a path no folder answers to: an empty folder in one
+ * place, files nobody can reach in the other.
+ */
+export async function reRootFolder(
+  groupId: string,
+  folderId: number,
+  oldFullPath: string,
+  newParentPath: string,
+  newName: string,
+  options: { owner?: string } = {},
+): Promise<number> {
+  await ensureDiskDb();
+  const newFullPath = newParentPath === '/' ? `/${newName}` : `${newParentPath}/${newName}`;
+  const params: unknown[] = [groupId, oldFullPath, newFullPath];
+  let ownerSql = '';
+  if (options.owner !== undefined) {
+    params.push(options.owner);
+    ownerSql = `AND owner_username = $${params.length}`;
+  }
+
+  return withTransaction(async client => {
+    await client.query(
+      `UPDATE items SET path = $3, name = $4 WHERE group_id = $1 AND id = $2 AND type = 'folder'`,
+      [groupId, folderId, newParentPath, newName]);
+    const descendants = await client.query(
+      `UPDATE items SET path = $3 || substring(path from length($2) + 1)
+       WHERE group_id = $1 ${ownerSql}
+         AND (path = $2 OR starts_with(path, $2 || '/'))
+       RETURNING id`,
+      params);
+    return descendants.rows.length + 1;
   });
 }
 
@@ -745,21 +825,27 @@ export async function countLiveFiles(groupId: string): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
+// `starts_with`, not LIKE: in a LIKE pattern `_` and `%` are wildcards, so the
+// subtree of `/a_b` also took in `/axb/...` — and a force-delete of one folder
+// trashed the other, for the auto-purge to remove from Telegram 30 days later.
+// The same trap is described at listOwnedSubtree.
+function subtreePrefix(folderPath: string): string {
+  return folderPath.endsWith('/') ? folderPath : `${folderPath}/`;
+}
+
 export async function getLiveChildCount(groupId: string, folderPath: string): Promise<number> {
   await ensureDiskDb();
-  const like = folderPath.endsWith('/') ? `${folderPath}%` : `${folderPath}/%`;
   const rows = await query<{ count: number }>(
-    'SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND deleted_at IS NULL AND (path = $2 OR path LIKE $3)',
-    [groupId, folderPath, like]);
+    'SELECT COUNT(*) AS count FROM items WHERE group_id = $1 AND deleted_at IS NULL AND (path = $2 OR starts_with(path, $3))',
+    [groupId, folderPath, subtreePrefix(folderPath)]);
   return Number(rows[0]?.count ?? 0);
 }
 
 export async function getLiveChildIds(groupId: string, folderPath: string): Promise<number[]> {
   await ensureDiskDb();
-  const like = folderPath.endsWith('/') ? `${folderPath}%` : `${folderPath}/%`;
   const rows = await query<{ id: number }>(
-    'SELECT id FROM items WHERE group_id = $1 AND deleted_at IS NULL AND (path = $2 OR path LIKE $3)',
-    [groupId, folderPath, like]);
+    'SELECT id FROM items WHERE group_id = $1 AND deleted_at IS NULL AND (path = $2 OR starts_with(path, $3))',
+    [groupId, folderPath, subtreePrefix(folderPath)]);
   return rows.map(row => Number(row.id));
 }
 
@@ -1370,6 +1456,7 @@ export async function insertRebuildChunk(groupId: string, chunk: {
   owner?: string;
   sourceGroupId?: string;
   sourceMessageId?: number;
+  totalChunks?: number;
 }): Promise<void> {
   await ensureDiskDb();
   await query(
@@ -1377,9 +1464,10 @@ export async function insertRebuildChunk(groupId: string, chunk: {
       INSERT INTO rebuild_chunks (
         group_id, upload_id, chunk_index, msg_id, filename, path, size, mime_type, date,
         description, author, year, cover_url, category, tags, is_broken, owner_username,
-        source_group_id, source_message_id
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+        source_group_id, source_message_id, total_chunks
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
       ON CONFLICT (group_id, upload_id, chunk_index) DO UPDATE SET
+        total_chunks = EXCLUDED.total_chunks,
         msg_id = EXCLUDED.msg_id, filename = EXCLUDED.filename, path = EXCLUDED.path,
         size = EXCLUDED.size, mime_type = EXCLUDED.mime_type, date = EXCLUDED.date,
         description = EXCLUDED.description, author = EXCLUDED.author, year = EXCLUDED.year,
@@ -1393,13 +1481,45 @@ export async function insertRebuildChunk(groupId: string, chunk: {
       chunk.year ?? null, chunk.coverUrl ?? null, chunk.category ?? null,
       chunk.tags ? JSON.stringify(chunk.tags) : null, chunk.isBroken ? 1 : 0,
       chunk.owner ?? null, chunk.sourceGroupId ?? null, chunk.sourceMessageId ?? null,
+      Number.isInteger(chunk.totalChunks) ? chunk.totalChunks : null,
     ]);
 }
 
-/** Turns the collected parts into one chunked file per upload. */
-export async function processRebuildChunks(groupId: string): Promise<void> {
+/** A chunked upload whose parts did not all turn up during a rebuild. */
+export interface IncompleteRebuildUpload {
+  uploadId: string;
+  filename: string;
+  path: string;
+  found: number;
+  expected: number | null;
+}
+
+/**
+ * Turns the collected parts into one chunked file per upload — complete uploads
+ * only, and returns the ones that were not.
+ *
+ * A set counts as complete when its indexes run 0..n-1 without a gap and, where
+ * the captions say how many parts there were, n is that number. Every set used
+ * to be accepted: a copy that failed or was paused half way, or an abandoned
+ * upload, came out of a rebuild as a file with the full original size and half
+ * its bytes — and the dedupe, keeping the lowest id, then preferred it over the
+ * complete copy and deleted that one.
+ */
+export async function processRebuildChunks(groupId: string): Promise<IncompleteRebuildUpload[]> {
   await ensureDiskDb();
-  await withTransaction(async client => {
+  return withTransaction(async client => {
+    const incomplete = await client.query<{
+      upload_id: string; filename: string; path: string; found: string; expected: number | null;
+    }>(
+      `
+        SELECT upload_id, MIN(filename) AS filename, MIN(path) AS path,
+               COUNT(*) AS found, MAX(total_chunks) AS expected
+        FROM rebuild_chunks WHERE group_id = $1
+        GROUP BY upload_id
+        HAVING NOT (${COMPLETE_CHUNK_SET_SQL})
+      `,
+      [groupId]);
+
     await client.query(
       `
         INSERT INTO items (
@@ -1415,6 +1535,7 @@ export async function processRebuildChunks(groupId: string): Promise<void> {
         FROM (
           SELECT upload_id, array_agg(msg_id ORDER BY chunk_index) AS chunk_ids
           FROM rebuild_chunks WHERE group_id = $1 GROUP BY upload_id
+          HAVING ${COMPLETE_CHUNK_SET_SQL}
         ) parts
         JOIN LATERAL (
           SELECT * FROM rebuild_chunks
@@ -1432,8 +1553,23 @@ export async function processRebuildChunks(groupId: string): Promise<void> {
       `,
       [groupId]);
     await client.query('DELETE FROM rebuild_chunks WHERE group_id = $1', [groupId]);
+
+    return incomplete.rows.map(row => ({
+      uploadId: row.upload_id,
+      filename: row.filename,
+      path: row.path,
+      found: Number(row.found),
+      expected: row.expected === null ? null : Number(row.expected),
+    }));
   });
 }
+
+/** Aggregate condition for one upload's parts: 0..n-1 with no gap, n as announced. */
+const COMPLETE_CHUNK_SET_SQL = `
+  MIN(chunk_index) = 0
+  AND MAX(chunk_index) = COUNT(*) - 1
+  AND (MAX(total_chunks) IS NULL OR MAX(total_chunks) = COUNT(*))
+`;
 
 // ---------------------------------------------------------------------------
 // Shape helpers — pure, and unchanged by the move

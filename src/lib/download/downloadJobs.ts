@@ -486,11 +486,15 @@ export async function startDownloadJob(input: { itemId: number; groupId?: string
     throw new Error('File not found');
   }
 
-  const recoveredChunkIds = item.isChunked
-    ? findLatestCompletedSessionChunkIds(item.filename || '', item.path, item.size || 0)
-    : null;
+  // The index's own chunk list first. The session lookup is keyed on
+    // filename, path and size — not on the disk, which `chunk_sessions` does not
+    // record — so preferring it served the source disk's message ids against a
+    // backup copy, or the parts of a different file with the same name and size.
+    // It stays only as the fallback for a row that lost its chunk list.
   const targetIds = item.isChunked
-    ? (recoveredChunkIds?.length ? recoveredChunkIds : (item.chunkIds?.length ? item.chunkIds : [item.id]))
+    ? (item.chunkIds?.length
+      ? item.chunkIds
+      : (findLatestCompletedSessionChunkIds(item.filename || '', item.path, item.size || 0) ?? [item.id]))
     : [item.id];
 
   if (targetIds.length === 0) {

@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       allIds = [...new Set(allIds)];
     }
 
-    softRemoveItems(groupId, allIds);
+    await softRemoveItems(groupId, allIds);
     invalidateMessageCache();
     notifyUploadCreated(`Moved ${allIds.length} item(s) to trash`, '/', 'delete').catch(() => {});
 

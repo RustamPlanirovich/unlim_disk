@@ -105,6 +105,9 @@ async function migrate(): Promise<void> {
   // source turned it into a second copy in the group.
   await query(`ALTER TABLE rebuild_chunks ADD COLUMN IF NOT EXISTS source_group_id text`);
   await query(`ALTER TABLE rebuild_chunks ADD COLUMN IF NOT EXISTS source_message_id bigint`);
+  // How many parts the upload was cut into, from the chunk caption. Without it
+  // a rebuild could not tell a complete file from the first half of one.
+  await query(`ALTER TABLE rebuild_chunks ADD COLUMN IF NOT EXISTS total_chunks integer`);
   // Quotas live in this database rather than next to the user accounts in
   // SQLite for one reason: a reservation has to be released in the same
   // transaction that inserts the finished file's row. Two databases cannot do

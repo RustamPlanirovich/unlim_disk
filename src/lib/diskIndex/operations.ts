@@ -97,31 +97,31 @@ export async function getFolderChildIds(groupId: string, folderPath: string): Pr
 }
 
 export async function renameItem(groupId: string, id: number, newName: string): Promise<void> {
-  renameItemDb(groupId, id, newName);
+  await renameItemDb(groupId, id, newName);
   syncBookSearchIndexBestEffort(groupId, [id]);
   invalidateDiskIndexCache(groupId);
   queueIndexBackup(groupId);
 }
 
 export async function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): Promise<void> {
-  moveItemsDb(groupId, ids, newPath, newFilename);
+  await moveItemsDb(groupId, ids, newPath, newFilename);
   syncBookSearchIndexBestEffort(groupId, ids);
   invalidateDiskIndexCache(groupId);
   queueIndexBackup(groupId);
 }
 
+// Best effort, and deliberately not awaited: the search index trails the disk
+// index and catches up on its own. Both are async, so the failure has to be
+// caught on the promise — a try/catch around the call never saw it, and every
+// failure surfaced as an unhandled rejection instead.
 function syncBookSearchIndexBestEffort(groupId: string, ids: number[]): void {
-  try {
-    syncBookSearchIndexForIds(groupId, ids);
-  } catch (error) {
+  syncBookSearchIndexForIds(groupId, ids).catch((error: unknown) => {
     logger.warn('Book search index sync failed', { groupId, ids, message: error instanceof Error ? error.message : String(error) });
-  }
+  });
 }
 
 function removeBookSearchIndexBestEffort(groupId: string, ids: number[]): void {
-  try {
-    removeBookSearchIndexItems(groupId, ids);
-  } catch (error) {
+  removeBookSearchIndexItems(groupId, ids).catch((error: unknown) => {
     logger.warn('Book search index removal failed', { groupId, ids, message: error instanceof Error ? error.message : String(error) });
-  }
+  });
 }

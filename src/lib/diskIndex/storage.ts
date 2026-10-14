@@ -30,7 +30,7 @@ import Database from 'better-sqlite3';
 import { listExpired, purgeByIds } from './operations';
 import { syncBookSearchIndex } from '@/lib/books/indexer';
 import { createLogger } from '@/lib/logger';
-import { getRebuildStatus, setRebuildStatus, clearRebuildStatus, type RebuildStatus } from './rebuildStatus';
+import { getRebuildCheckpoint, getRebuildStatus, markRebuildStopped, setRebuildStatus, clearRebuildStatus, type RebuildStatus } from './rebuildStatus';
 import { getDataDir } from '@/lib/paths';
 
 const DATA_DIR = getDataDir();
@@ -396,7 +396,34 @@ export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
   return index;
 }
 
-async function backupDbToTelegram(groupId: string): Promise<void> {
+/**
+ * One snapshot upload per group at a time, whoever asks for it. The debounced
+ * runner had its own in-flight flag, but saveDiskIndex, the backup runner and
+ * the scripts called straight through: two uploads deleted the same previous
+ * message, both sent, and the loser was left in the group as a stray file.
+ */
+const snapshotChains = new Map<string, Promise<void>>();
+
+function backupDbToTelegram(groupId: string, options: { duringRebuild?: boolean } = {}): Promise<void> {
+  const previous = snapshotChains.get(groupId) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(() => uploadIndexSnapshot(groupId, options));
+  snapshotChains.set(groupId, next);
+  void next.finally(() => {
+    if (snapshotChains.get(groupId) === next) snapshotChains.delete(groupId);
+  }).catch(() => {});
+  return next;
+}
+
+async function uploadIndexSnapshot(groupId: string, options: { duringRebuild?: boolean }): Promise<void> {
+  // While a rebuild of this group is unfinished — running, or died half way —
+  // its rows are a partial index. Uploading them would replace the last good
+  // snapshot in Telegram with that, and the snapshot is what a restore reads.
+  const checkpoint = getRebuildCheckpoint();
+  if (!options.duringRebuild && checkpoint?.groupId === groupId) {
+    logger.warn('Index snapshot skipped: a rebuild of this group has not finished', { groupId });
+    return;
+  }
+
   const client = await getTelegramClient();
   // One group, compressed: a few megabytes instead of the sixty-six the whole
   // database file weighed, which took eight minutes to push through Telegram
@@ -410,11 +437,6 @@ async function backupDbToTelegram(groupId: string): Promise<void> {
   }), 'utf-8'));
   const customFile = new CustomFile(INDEX_FILENAME, payload.length, '', payload);
   const previous = await readMeta(groupId);
-  if (previous?.indexMessageId) {
-    try {
-      await client.deleteMessages(groupId, [previous.indexMessageId], { revoke: true });
-    } catch {}
-  }
 
   // The file goes to sendFile whole rather than being uploaded separately and
   // handed over as a reference: gramJS refused the reference with "Could not
@@ -430,6 +452,20 @@ async function backupDbToTelegram(groupId: string): Promise<void> {
 
   const indexMessageId = (sent as any).id;
   await writeMeta(groupId, { indexMessageId });
+
+  // The old snapshot goes only once the new one is in place and recorded. It
+  // used to be deleted first, so a failed send left the group with no snapshot
+  // at all and the meta pointing at a message that no longer existed.
+  if (previous?.indexMessageId && previous.indexMessageId !== indexMessageId) {
+    try {
+      await client.deleteMessages(groupId, [previous.indexMessageId], { revoke: true });
+    } catch (error) {
+      logger.warn('Previous index snapshot could not be deleted', {
+        groupId, messageId: previous.indexMessageId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 }
 
 export async function backupCurrentDiskDb(groupId: string): Promise<void> {
@@ -451,7 +487,19 @@ export async function getOrCreateDiskIndex(groupId: string): Promise<DiskIndex> 
 
 export async function rebuildDiskIndex(groupId: string, full = false): Promise<DiskIndex> {
   return telegramPriorityStorage.run('low', async () => {
-    setRebuildStatus({ rebuilding: true, startedAt: Date.now(), groupId, full });
+    // Carry an unfinished rebuild's checkpoint into this one. The status used to
+    // be overwritten here, without it, before _rebuildDiskIndex looked for it —
+    // and cleared in a `finally` on failure too — so the resume path below could
+    // never run, and a failed rebuild started again from an emptied group.
+    const previous = getRebuildCheckpoint();
+    const resumable = !full && previous?.groupId === groupId && typeof previous.lastProcessedMessageId === 'number';
+    setRebuildStatus({
+      rebuilding: true,
+      startedAt: Date.now(),
+      groupId,
+      full: resumable ? previous.full === true : full,
+      ...(resumable ? { lastProcessedMessageId: previous.lastProcessedMessageId } : {}),
+    });
     // Everything below rewrites the group's rows from what the messages say.
     // Metadata the book indexer read out of the files lives only in the index,
     // so without this a rebuild would quietly undo hours of extraction.
@@ -460,9 +508,11 @@ export async function rebuildDiskIndex(groupId: string, full = false): Promise<D
       const index = await _rebuildDiskIndex(groupId, full);
       const restored = await restoreEnrichedMetadata(groupId, enriched);
       if (restored > 0) logger.info('Restored extracted metadata after rebuild', { groupId, books: enriched.length, restored });
-      return index;
-    } finally {
       clearRebuildStatus();
+      return index;
+    } catch (error) {
+      markRebuildStopped();
+      throw error;
     }
   });
 }
@@ -596,7 +646,8 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
             owner: metadata.owner,
             isBroken: Boolean(metadata.isBroken),
             sourceGroupId: metadata.sourceGroupId,
-            sourceMessageId: metadata.sourceMessageId
+            sourceMessageId: metadata.sourceMessageId,
+            totalChunks: metadata.totalChunks
           });
         } else {
           itemsToInsert.push({
@@ -729,7 +780,8 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
               owner: metadata.owner,
               isBroken: Boolean(metadata.isBroken),
               sourceGroupId: metadata.sourceGroupId,
-              sourceMessageId: metadata.sourceMessageId
+              sourceMessageId: metadata.sourceMessageId,
+              totalChunks: metadata.totalChunks
             });
           } else {
             itemsToInsert.push({
@@ -777,7 +829,15 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
 
   // Once all messages are indexed, group and merge chunked files from rebuild_chunks
   logger.info('Processing chunked files from rebuild_chunks...', { groupId });
-  await processRebuildChunks(groupId);
+  const incompleteUploads = await processRebuildChunks(groupId);
+  if (incompleteUploads.length > 0) {
+    // Their parts stay in the group; they are just not presented as files.
+    logger.warn('Rebuild left out chunked uploads with missing parts', {
+      groupId,
+      count: incompleteUploads.length,
+      uploads: incompleteUploads.slice(0, 20),
+    });
+  }
 
   // Re-generate folder hierarchy records for missing folders
   const index = await rowsToIndex(groupId);
@@ -791,8 +851,9 @@ async function _rebuildDiskIndex(groupId: string, full = false): Promise<DiskInd
   await syncBookSearchIndexBestEffort(groupId);
   setCachedDiskIndex(groupId, index);
 
-  // Backup database to Telegram
-  await backupCurrentDiskDb(groupId);
+  // Backup database to Telegram — the one snapshot allowed while the rebuild's
+  // checkpoint still exists, because this is the rebuild completing.
+  await backupDbToTelegram(groupId, { duringRebuild: true });
 
   return index;
 }

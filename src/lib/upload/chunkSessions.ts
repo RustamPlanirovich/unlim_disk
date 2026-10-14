@@ -8,6 +8,13 @@ export interface ChunkSession {
   originalSize: number;
   totalChunks: number;
   chunkSize?: number;
+  /**
+   * Identifies the version of the file being uploaded (the client sends its
+   * `lastModified`). Name, path and size alone do not: an edited document of the
+   * same size matched an earlier unfinished upload, and the client skipped the
+   * "already uploaded" chunks — stitching the new file from the old one's parts.
+   */
+  fingerprint?: string;
   chunkMessageIds: Record<number, number>;
   status: 'uploading' | 'completed' | 'failed' | 'canceled';
   createdAt: number;
@@ -22,6 +29,7 @@ type ChunkSessionRow = {
   original_size: number;
   total_chunks: number;
   chunk_size: number | null;
+  fingerprint: string | null;
   status: ChunkSession['status'];
   created_at: number;
   updated_at: number;
@@ -41,6 +49,7 @@ function buildChunkSession(row: ChunkSessionRow, messageRows: Array<{ chunk_inde
     originalSize: row.original_size,
     totalChunks: row.total_chunks,
     ...(row.chunk_size !== null ? { chunkSize: row.chunk_size } : {}),
+    ...(row.fingerprint !== null ? { fingerprint: row.fingerprint } : {}),
     chunkMessageIds,
     status: row.status,
     createdAt: row.created_at,
@@ -66,7 +75,7 @@ function getObservedTotalChunks(messageRows: Array<{ chunk_index: number }>): nu
 export function getSession(uploadId: string): ChunkSession | null {
   const database = getStateDb();
   const row = database.prepare(`
-    SELECT upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, status, created_at, updated_at
+    SELECT upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, fingerprint, status, created_at, updated_at
     FROM chunk_sessions
     WHERE upload_id = ?
   `).get(uploadId) as ChunkSessionRow | undefined;
@@ -82,9 +91,9 @@ export function upsertSession(session: ChunkSession): void {
   const database = getStateDb();
   const upsertSessionStatement = database.prepare(`
     INSERT INTO chunk_sessions (
-      upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, status, created_at, updated_at
+      upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, fingerprint, status, created_at, updated_at
     ) VALUES (
-      @uploadId, @filename, @path, @mimeType, @originalSize, @totalChunks, @chunkSize, @status, @createdAt, @updatedAt
+      @uploadId, @filename, @path, @mimeType, @originalSize, @totalChunks, @chunkSize, @fingerprint, @status, @createdAt, @updatedAt
     )
     ON CONFLICT(upload_id) DO UPDATE SET
       filename = excluded.filename,
@@ -93,6 +102,7 @@ export function upsertSession(session: ChunkSession): void {
       original_size = excluded.original_size,
       total_chunks = excluded.total_chunks,
       chunk_size = excluded.chunk_size,
+      fingerprint = COALESCE(excluded.fingerprint, chunk_sessions.fingerprint),
       status = excluded.status,
       updated_at = excluded.updated_at
   `);
@@ -106,6 +116,7 @@ export function upsertSession(session: ChunkSession): void {
     upsertSessionStatement.run({
       ...nextSession,
       chunkSize: nextSession.chunkSize ?? null,
+      fingerprint: nextSession.fingerprint ?? null,
       updatedAt,
     });
     for (const [chunkIndex, messageId] of Object.entries(nextSession.chunkMessageIds)) {
@@ -209,9 +220,18 @@ export function isSessionCompatible(
     originalSize?: number;
     totalChunks?: number;
     chunkSize?: number;
+    fingerprint?: string;
   },
 ): boolean {
   if (expected.filename !== undefined && session.filename !== expected.filename) return false;
+  // A session from before fingerprints existed has none and is not judged on it.
+  if (
+    expected.fingerprint !== undefined &&
+    session.fingerprint !== undefined &&
+    session.fingerprint !== expected.fingerprint
+  ) {
+    return false;
+  }
   if (expected.path !== undefined && session.path !== expected.path) return false;
   if (expected.originalSize !== undefined && session.originalSize !== expected.originalSize) return false;
   if (
@@ -254,10 +274,15 @@ export function findLatestResumableSession(expected: {
   originalSize: number;
   totalChunks: number;
   chunkSize?: number;
+  fingerprint?: string;
 }): ChunkSession | null {
+  // Found by description alone — the caller holds no upload id that proves the
+  // session is theirs — so the file version has to match exactly; a session
+  // without a fingerprint cannot show that it does.
+  if (expected.fingerprint === undefined) return null;
   const database = getStateDb();
   const rows = database.prepare(`
-    SELECT upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, status, created_at, updated_at
+    SELECT upload_id, filename, path, mime_type, original_size, total_chunks, chunk_size, fingerprint, status, created_at, updated_at
     FROM chunk_sessions
     WHERE filename = ?
       AND path = ?
@@ -269,7 +294,7 @@ export function findLatestResumableSession(expected: {
 
   for (const row of rows) {
     const session = buildChunkSession(row, getChunkMessageRows(row.upload_id));
-    if (isSessionCompatible(session, expected)) {
+    if (session.fingerprint === expected.fingerprint && isSessionCompatible(session, expected)) {
       return session;
     }
   }

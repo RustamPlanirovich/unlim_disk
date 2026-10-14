@@ -119,7 +119,7 @@ async function main() {
 
   const files = [...singleFiles, ...chunkedFiles];
   for (const item of files) {
-    addItem(groupId, item);
+    await addItem(groupId, item);
   }
 
   if (shouldBackup && files.length > 0) {

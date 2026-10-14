@@ -16,6 +16,7 @@ import { resolvePersonalPath, resolvePersonalScope, type PersonalScope } from '@
 import { isInsidePath } from '@/lib/userspace/paths';
 import { getQuotaSnapshot } from '@/lib/userspace/quota';
 import { rewriteMessageMetadata, sendFolderMessage } from '@/lib/drive/messageMetadata';
+import { MAX_FOLDER_TREE_MESSAGES, folderFullPath, metadataMessageIds, relocateFolder } from '@/lib/drive/folderTree';
 import type { DiskIndexItem } from '@/lib/diskIndex/types';
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -30,7 +31,7 @@ const MAX_PAGE_SIZE = 1000;
  * request would sit in flood-wait for minutes. Past this the move is refused
  * with the count, which is more useful than a request that appears to hang.
  */
-const MAX_MOVE_MESSAGES = 300;
+const MAX_MOVE_MESSAGES = MAX_FOLDER_TREE_MESSAGES;
 
 function itemFullPath(item: DiskIndexItem): string {
   const name = item.type === 'folder' ? item.name : item.filename;
@@ -57,19 +58,6 @@ async function resolveOwnedItems(scope: PersonalScope, rawIds: unknown): Promise
   // resolved to somebody else's row, which is the intent.
   if (items.length !== new Set(ids).size) return null;
   return items;
-}
-
-/** Every message that carries an item's metadata — a chunked file has many. */
-function metadataMessageIds(items: DiskIndexItem[]): number[] {
-  const ids = new Set<number>();
-  for (const item of items) {
-    if (item.type === 'file' && item.isChunked && item.chunkIds?.length) {
-      for (const chunkId of item.chunkIds) ids.add(chunkId);
-    } else {
-      ids.add(item.id);
-    }
-  }
-  return [...ids];
 }
 
 export async function GET(req: NextRequest) {
@@ -190,10 +178,21 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      // A folder goes with its contents, as on the shared drive. Trashing only
+      // the folder row left the files inside live, still counted against the
+      // quota, and reachable from nowhere.
+      const ids = new Set(items.map(item => item.id));
+      for (const folder of items) {
+        if (folder.type !== 'folder') continue;
+        for (const descendant of await listOwnedSubtree(scope.groupId, scope.owner, folderFullPath(folder))) {
+          ids.add(descendant.id);
+        }
+      }
+
       // Soft delete only. The bytes stay charged against the quota until the
       // trash is purged, because they are still in Telegram until then.
-      await softRemoveItems(scope.groupId, items.map(item => item.id));
-      return NextResponse.json({ success: true, deleted: items.length });
+      await softRemoveItems(scope.groupId, [...ids]);
+      return NextResponse.json({ success: true, deleted: ids.size });
     }
 
     if (action === 'rename') {
@@ -204,12 +203,30 @@ export async function POST(req: NextRequest) {
         ? validateFolderName(String(body.name ?? ''))
         : validateFilename(String(body.name ?? ''));
 
+      // A folder's contents carry its name in their own paths; renaming the row
+      // alone left them under the old one.
+      if (item.type === 'folder') {
+        // The home folder's name is the account name; it is not the user's to change.
+        if (folderFullPath(item) === scope.homePath) {
+          return NextResponse.json({ error: 'The home folder cannot be renamed' }, { status: 400 });
+        }
+        const relocation = await relocateFolder(scope.groupId, item, item.path, name, { owner: scope.owner });
+        if (!relocation.ok) {
+          return relocation.reason === 'too_many_messages'
+            ? NextResponse.json(
+                { error: 'too_many_messages', messages: relocation.messages, limit: relocation.limit },
+                { status: 400 },
+              )
+            : NextResponse.json({ error: 'Cannot move a folder into itself' }, { status: 400 });
+        }
+        return NextResponse.json({ success: true, name });
+      }
+
       await rewriteMessageMetadata(scope.groupId, metadataMessageIds([item]), metadata => {
         // A chunk message names the whole file in `originalFilename`; its own
         // `filename` belongs to the part. Writing the wrong one leaves the file
         // renamed in the index and not in the messages it was rebuilt from.
         if (metadata['uploadId'] !== undefined) metadata['originalFilename'] = name;
-        else if (item.type === 'folder') metadata['name'] = name;
         else metadata['filename'] = name;
       });
       await renameItem(scope.groupId, item.id, name);

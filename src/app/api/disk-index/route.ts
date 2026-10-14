@@ -6,7 +6,7 @@ import { getActiveGroupId, loadGroups, requireNamedGroupId } from '@/lib/groups/
 import { handleApiError } from '@/lib/api-error';
 import { createLogger } from '@/lib/logger';
 import { syncBookSearchIndex, syncBookSearchIndexForIds } from '@/lib/books/indexer';
-import { getRebuildStatus } from '@/lib/diskIndex/rebuildStatus';
+import { getRebuildCheckpoint, getRebuildStatus } from '@/lib/diskIndex/rebuildStatus';
 
 const logger = createLogger('disk-index');
 
@@ -19,7 +19,13 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     if (searchParams.get('action') === 'status') {
       const status = getRebuildStatus();
-      return NextResponse.json(status || { rebuilding: false });
+      if (status) return NextResponse.json(status);
+      // A rebuild that died half way leaves a partial index and holds back the
+      // group's snapshot uploads until it is resumed; say so.
+      const checkpoint = getRebuildCheckpoint();
+      return NextResponse.json(checkpoint
+        ? { rebuilding: false, interrupted: true, groupId: checkpoint.groupId }
+        : { rebuilding: false });
     }
 
     const profile = await getAccessProfile(req);

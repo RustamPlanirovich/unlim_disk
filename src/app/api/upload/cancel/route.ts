@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    removeItems(groupId, chunkIds);
+    await removeItems(groupId, chunkIds);
     deleteSession(uploadId);
     invalidateMessageCache();
 

@@ -24,6 +24,26 @@ export function clearRebuildStatus(): void {
   try { fs.unlinkSync(STATUS_FILE); } catch {}
 }
 
+/**
+ * The checkpoint of a rebuild that has not finished, whether it is running now
+ * or died on the way. Unlike getRebuildStatus, which answers "is one running".
+ */
+export function getRebuildCheckpoint(): RebuildStatus | null {
+  try {
+    if (!fs.existsSync(STATUS_FILE)) return null;
+    const raw = JSON.parse(fs.readFileSync(STATUS_FILE, 'utf-8'));
+    return raw && typeof raw.groupId === 'string' ? raw as RebuildStatus : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps the checkpoint of a failed rebuild, so the next one can resume from it. */
+export function markRebuildStopped(): void {
+  const checkpoint = getRebuildCheckpoint();
+  if (checkpoint) setRebuildStatus({ ...checkpoint, rebuilding: false });
+}
+
 export function getRebuildStatus(): RebuildStatus | null {
   try {
     if (!fs.existsSync(STATUS_FILE)) return null;

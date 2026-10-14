@@ -258,7 +258,7 @@ class UploadWorker {
             const doc = (sentMessage as any).media?.document;
             const size = parseInt(doc?.size || '0') || item.size;
             const mimeType = doc?.mimeType || item.mimeType;
-            addItem(groupId, {
+            await addItem(groupId, {
               id: (sentMessage as any).id,
               type: 'file',
               filename: item.filename,

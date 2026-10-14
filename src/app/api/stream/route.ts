@@ -242,12 +242,14 @@ export async function GET(req: NextRequest) {
       item = await getItemById(groupId, fileId);
       if (!item || item.type !== 'file') return new Response('Not found', { status: 404 });
       if (item.isChunked) {
-        const recoveredChunkIds = findLatestCompletedSessionChunkIds(
-          item.filename || '',
-          item.path,
-          item.size || 0,
-        );
-        targetIds = recoveredChunkIds?.length ? recoveredChunkIds : (item.chunkIds?.length ? item.chunkIds : [item.id]);
+        // The index's own chunk list first. The session lookup is keyed on
+        // filename, path and size — not on the disk, which `chunk_sessions` does not
+        // record — so preferring it served the source disk's message ids against a
+        // backup copy, or the parts of a different file with the same name and size.
+        // It stays only as the fallback for a row that lost its chunk list.
+        targetIds = item.chunkIds?.length
+          ? item.chunkIds
+          : (findLatestCompletedSessionChunkIds(item.filename || '', item.path, item.size || 0) ?? [item.id]);
       } else {
         targetIds = [item.id];
       }

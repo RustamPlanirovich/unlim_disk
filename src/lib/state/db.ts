@@ -175,6 +175,8 @@ function initDb(database: Database.Database): void {
   addColumnIfMissing(database, 'share_tokens', 'target_type', "TEXT NOT NULL DEFAULT 'folder'");
   addColumnIfMissing(database, 'share_tokens', 'file_id', 'INTEGER');
   addColumnIfMissing(database, 'chunk_sessions', 'chunk_size', 'INTEGER');
+  // Which version of the file the session is for — see ChunkSession.fingerprint.
+  addColumnIfMissing(database, 'chunk_sessions', 'fingerprint', 'TEXT');
   addColumnIfMissing(database, 'app_users', 'can_share', 'INTEGER NOT NULL DEFAULT 1');
   addColumnIfMissing(database, 'app_users', 'restrict_files', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(database, 'app_users', 'restrict_folders', 'INTEGER NOT NULL DEFAULT 0');

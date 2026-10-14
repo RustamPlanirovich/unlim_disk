@@ -51,6 +51,25 @@ function isAlreadyApplied(error: unknown): boolean {
 }
 
 /**
+ * The caption can no longer be changed by anyone here: Telegram's 48-hour edit
+ * window has closed, or — after every pooled account was tried — none of them
+ * is the author. The message still holds the right bytes; only its caption is
+ * frozen. The backup treats both the same way (see fileTransfer).
+ */
+function isFrozenCaption(error: unknown): boolean {
+  const message = rpcErrorMessage(error);
+  return message.includes('MESSAGE_EDIT_TIME_EXPIRED')
+    || message.includes('MESSAGE_AUTHOR_REQUIRED')
+    || message.includes('MESSAGE_ID_INVALID');
+}
+
+export interface MetadataRewriteResult {
+  edited: number;
+  /** Messages whose caption could not be changed and was left as it was. */
+  frozen: number;
+}
+
+/**
  * Editing the metadata carried by the Telegram messages behind an item.
  *
  * A message caption is the durable copy of an item's name, path and owner: the
@@ -166,8 +185,9 @@ export async function rewriteMessageMetadata(
   groupId: string,
   messageIds: number[],
   mutate: (metadata: MessageMetadata) => void,
-): Promise<void> {
-  if (messageIds.length === 0) return;
+): Promise<MetadataRewriteResult> {
+  const result: MetadataRewriteResult = { edited: 0, frozen: 0 };
+  if (messageIds.length === 0) return result;
 
   const client = await getTelegramClient();
   const messages = await client.getMessages(groupId, { ids: messageIds });
@@ -202,13 +222,27 @@ export async function rewriteMessageMetadata(
         isWrongAccount,
         'edit caption',
       );
+      result.edited++;
     } catch (error) {
-      if (!isAlreadyApplied(error)) throw error;
-      logger.debug('Caption already as intended', { groupId, messageId: message.id });
+      if (isAlreadyApplied(error)) {
+        logger.debug('Caption already as intended', { groupId, messageId: message.id });
+      } else if (isFrozenCaption(error)) {
+        // Skipped, not fatal. A rename or move of anything older than two days
+        // used to fail outright here — with the captions before it already
+        // rewritten and the index not updated at all. The index is what the app
+        // reads, and the disk.db snapshot carries it through a rebuild.
+        result.frozen++;
+      } else {
+        throw error;
+      }
     }
   }
 
+  if (result.frozen > 0) {
+    logger.warn('Some captions could not be edited and were left as they were', { groupId, frozen: result.frozen });
+  }
   invalidateMessageCache();
+  return result;
 }
 
 /**

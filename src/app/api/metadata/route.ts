@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
       Object.assign(metadata, sanitizedMetadata);
     });
 
-    updateFileMetadata(groupId, idsToUpdate, sanitizedMetadata);
+    await updateFileMetadata(groupId, idsToUpdate, sanitizedMetadata);
     await syncBookSearchIndexForIds(groupId, idsToUpdate);
     invalidateDiskIndexCache(groupId);
 

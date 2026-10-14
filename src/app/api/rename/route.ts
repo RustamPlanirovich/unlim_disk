@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { rewriteMessageMetadata } from "@/lib/drive/messageMetadata";
 import { renameItem } from "@/lib/diskIndex/operations";
 import { requireNamedGroupId } from "@/lib/groups/storage";
-import { loadDiskIndex } from "@/lib/diskIndex/storage";
+import { getItemById } from "@/lib/diskIndex/db";
+import { relocateFolder } from "@/lib/drive/folderTree";
+import { validateFilename, validateFolderName } from "@/lib/core/validation";
 import { handleApiError } from "@/lib/api-error";
 import { requireAdmin } from "@/lib/auth/access";
 
@@ -20,14 +22,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
 
-    // For chunked files we need to update all chunk messages
-    const index = await loadDiskIndex(groupId);
-    const allItems = Object.values(index.items).flat();
-    const item = allItems.find(i => i.id === id && i.type === 'file') as any;
+    const item = await getItemById(groupId, Number(id));
+    if (!item) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
 
-    const idsToUpdate: number[] = item?.isChunked && item?.chunkIds?.length
+    // A folder's name lives in `name`, not `filename`, and in the paths of
+    // everything under it.
+    if (item.type === 'folder') {
+      const relocation = await relocateFolder(groupId, item, item.path, validateFolderName(String(newName)));
+      if (!relocation.ok) {
+        if (relocation.reason === 'too_many_messages') {
+          return NextResponse.json({ error: 'too_many_messages', messages: relocation.messages, limit: relocation.limit }, { status: 400 });
+        }
+        return NextResponse.json({ error: 'This folder cannot be renamed here' }, { status: 400 });
+      }
+      return NextResponse.json({ success: true, newName });
+    }
+
+    const validatedName = validateFilename(String(newName));
+    // For chunked files we need to update all chunk messages
+    const idsToUpdate: number[] = item.isChunked === true && item.chunkIds?.length
       ? item.chunkIds
-      : [id];
+      : [item.id];
 
     // Through the shared helper: it edits with whichever pooled account authored
     // the message — only the author may — resolves the peer against that account,
@@ -36,13 +53,13 @@ export async function POST(req: NextRequest) {
     await rewriteMessageMetadata(groupId, idsToUpdate, metadata => {
       // A chunk message names the whole file in `originalFilename`; its own
       // `filename` belongs to the part.
-      if (metadata['uploadId'] !== undefined) metadata['originalFilename'] = newName;
-      else metadata['filename'] = newName;
+      if (metadata['uploadId'] !== undefined) metadata['originalFilename'] = validatedName;
+      else metadata['filename'] = validatedName;
     });
 
-    renameItem(groupId, id, newName);
+    await renameItem(groupId, item.id, validatedName);
 
-    return NextResponse.json({ success: true, newName });
+    return NextResponse.json({ success: true, newName: validatedName });
   } catch (error) {
     return handleApiError(error, 'rename POST');
   }

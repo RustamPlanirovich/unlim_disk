@@ -287,7 +287,7 @@ async function syncMetadataToTarget(
       filename: source.filename,
       path: source.path,
     });
-    removeItems(targetGroupId, [target.id]);
+    await removeItems(targetGroupId, [target.id]);
     throw new MissingCopyError(`Copy of ${source.filename} is not in ${targetGroupId}`);
   }
 
@@ -357,7 +357,7 @@ async function syncMetadataToTarget(
     }
   }
 
-  addItem(targetGroupId, withSyncedMetadata(target, source, sourceGroupId), { skipBookSync: true });
+  await addItem(targetGroupId, withSyncedMetadata(target, source, sourceGroupId), { skipBookSync: true });
 
   if (captionLocked) {
     logger.info('Caption not editable, metadata synced in the index only', {
@@ -558,7 +558,7 @@ export async function uploadFileToTarget(
         const firstChunkId = newChunkIds[0];
         if (firstChunkId === undefined) throw new Error('No chunk ids were copied');
 
-        addItem(targetGroupId, {
+        await addItem(targetGroupId, {
           id: firstChunkId,
           type: 'file',
           filename: file.filename,
@@ -600,7 +600,7 @@ export async function uploadFileToTarget(
         );
       }
 
-      addItem(targetGroupId, {
+      await addItem(targetGroupId, {
         id: newMsgId,
         type: 'file',
         filename: file.filename,

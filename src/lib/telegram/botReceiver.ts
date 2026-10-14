@@ -193,7 +193,7 @@ class BotReceiver {
     if (sent) {
       addCachedMessages([sent as any]);
       const doc = (sent as any).media?.document;
-      addItem(groupId, {
+      await addItem(groupId, {
         id: (sent as any).id,
         type: 'file',
         filename: metaName,

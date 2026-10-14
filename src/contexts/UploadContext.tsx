@@ -394,6 +394,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 originalSize: String(file.size),
                 totalChunks: String(totalChunks),
                 chunkSize: String(CHUNK_SIZE),
+                // Which version of the file this is; without it a same-sized
+                // edited file resumed from an older upload's chunks.
+                fingerprint: String(file.lastModified),
               });
               if (storedUploadId) sessionParams.set('uploadId', storedUploadId);
               const sessionRes = await fetch(`${endpoints.session}?${sessionParams.toString()}`);
@@ -477,6 +480,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               formData.append('chunkMetadata', JSON.stringify({
                 filename: file.name, path: targetPath, uploadId,
                 chunkIndex, totalChunks, originalSize: file.size,
+                fingerprint: String(file.lastModified),
                 chunkSize: CHUNK_SIZE,
                 mimeType: file.type || 'application/octet-stream',
               }));

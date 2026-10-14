@@ -181,6 +181,25 @@ function groupStorageLimitResponse(error: unknown) {
   }, { status: 409 });
 }
 
+/**
+ * The index write that turns a sent message into a file, with a couple of
+ * retries: by this point the bytes are in Telegram, and a transient database
+ * error is a poor reason to strand them there.
+ */
+async function addItemWithRetry(...args: Parameters<typeof addItem>): Promise<void> {
+  const delays = [500, 2000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await addItem(...args);
+      return;
+    } catch (error) {
+      const delay = delays[attempt];
+      if (delay === undefined) throw error;
+      await sleep(delay);
+    }
+  }
+}
+
 async function deleteUploadedMessage(client: Awaited<ReturnType<typeof getTelegramClient>>, groupId: string, msgId: number): Promise<void> {
   try {
     await client.deleteMessages(groupId, [msgId], { revoke: true });
@@ -247,6 +266,9 @@ export async function runUpload(req: Request, scope: UploadScope = {}): Promise<
       const { uploadId, chunkIndex, totalChunks, originalSize, mimeType: chunkMimeType } = chunkMeta;
       const realFilename = validateFilename(String(chunkMeta.filename || finalFilename));
       const realPath = validatePath(String(chunkMeta.path || finalPath));
+      const chunkFingerprint = typeof chunkMeta.fingerprint === 'string' && chunkMeta.fingerprint !== ''
+        ? chunkMeta.fingerprint.slice(0, 64)
+        : undefined;
       // chunkMetadata carries its own path, so the check above does not cover it.
       if (scope.confineToPath !== undefined && !isInsidePath(realPath, scope.confineToPath)) {
         return outsideScopeResponse();
@@ -351,6 +373,7 @@ export async function runUpload(req: Request, scope: UploadScope = {}): Promise<
           originalSize: normalizedOriginalSize,
           totalChunks: normalizedTotalChunks,
           ...(normalizedChunkSize > 0 ? { chunkSize: normalizedChunkSize } : {}),
+          ...(chunkFingerprint !== undefined ? { fingerprint: chunkFingerprint } : {}),
           chunkMessageIds: {},
           status: 'uploading',
           createdAt: Date.now(),
@@ -638,26 +661,29 @@ export async function runUpload(req: Request, scope: UploadScope = {}): Promise<
               date: (sentMessage as any).date,
               ...(scope.owner !== undefined ? { owner: scope.owner } : {}),
             };
-            let indexedItem: typeof item | undefined;
             try {
-              // Awaited on purpose: this is an async call, so without the await
-              // the catch below could never see an indexing failure and it
-              // surfaced as an unhandled rejection instead.
-              await addItem(
+              await addItemWithRetry(
                 groupId,
                 item,
                 scope.owner !== undefined ? { releaseReservationId: quotaReservationId } : {},
               );
               if (scope.owner !== undefined) reservationCommitted = true;
-              indexedItem = item;
             } catch (indexErr: any) {
-              logUploadEvent('error', 'Failed to index uploaded file', {
+              // All or nothing. This used to answer success with no item, leaving
+              // a file that existed only in Telegram — invisible until a rebuild,
+              // and uploaded again by a user who did not see it appear.
+              logUploadEvent('error', 'Failed to index uploaded file; removing the message', {
                 filename: finalFilename,
                 message: indexErr?.message || String(indexErr),
               });
+              await deleteUploadedMessage(client, groupId, msgId);
+              return NextResponse.json(
+                { error: 'The file could not be recorded in the index and was not kept. Please try again.' },
+                { status: 500 },
+              );
             }
 
-            return NextResponse.json({ success: true, item: indexedItem });
+            return NextResponse.json({ success: true, item });
           }
 
           return NextResponse.json({ success: true });
@@ -797,18 +823,16 @@ export async function runFinalize(req: Request, scope: UploadScope = {}): Promis
       ...(scope.owner !== undefined ? { owner: scope.owner } : {}),
     };
 
-    let indexedItem: typeof item | undefined;
     try {
       await assertGroupCanAcceptUpload(groupId, item.size);
       // Awaited on purpose — see the same call in `runUpload`. The reservation
       // this upload has been holding since its first chunk is dropped inside the
       // same transaction that writes the row.
-      await addItem(
+      await addItemWithRetry(
         groupId,
         item,
         scope.owner !== undefined ? { releaseReservationId: String(uploadId) } : {},
       );
-      indexedItem = item;
     } catch (indexErr) {
       if (indexErr instanceof Error && (indexErr as Error & { code?: string }).code === 'GROUP_STORAGE_LIMIT') {
         return NextResponse.json({
@@ -817,10 +841,15 @@ export async function runFinalize(req: Request, scope: UploadScope = {}): Promis
           usage: (indexErr as Error & { usage?: unknown }).usage,
         }, { status: 409 });
       }
+      // The session stays open: every chunk is in place, and the write is an
+      // upsert, so the client's retry of finalize can simply try again. Marking
+      // it completed here answered every retry with "already finalized" while
+      // the file was in no index at all.
       logUploadEvent("error", "Failed to index chunked upload", {
         uploadId,
         message: indexErr instanceof Error ? indexErr.message : String(indexErr),
       });
+      return NextResponse.json({ error: "The upload could not be recorded in the index. Retry to finish it." }, { status: 500 });
     }
 
     markSessionCompleted(uploadId);
@@ -832,7 +861,7 @@ export async function runFinalize(req: Request, scope: UploadScope = {}): Promis
       chunks: chunkIds.length,
     });
 
-    return NextResponse.json({ success: true, chunkIds, item: indexedItem });
+    return NextResponse.json({ success: true, chunkIds, item });
   } catch (error) {
     return handleApiError(error, 'upload/finalize POST');
   }
@@ -900,6 +929,7 @@ export async function runSessionLookup(req: Request, scope: UploadScope = {}): P
     const requestedOriginalSize = parseOptionalInteger(searchParams.get("originalSize"));
     const requestedTotalChunks = parseOptionalInteger(searchParams.get("totalChunks"));
     const requestedChunkSize = parseOptionalInteger(searchParams.get("chunkSize"));
+    const requestedFingerprint = searchParams.get("fingerprint");
     if (requestedPath !== null && scope.confineToPath !== undefined
         && !isInsidePath(validatePath(requestedPath), scope.confineToPath)) {
       return NextResponse.json({ error: "Path is outside your personal folder" }, { status: 400 });
@@ -911,6 +941,7 @@ export async function runSessionLookup(req: Request, scope: UploadScope = {}): P
       ...(requestedOriginalSize !== undefined ? { originalSize: requestedOriginalSize } : {}),
       ...(requestedTotalChunks !== undefined ? { totalChunks: requestedTotalChunks } : {}),
       ...(requestedChunkSize !== undefined ? { chunkSize: requestedChunkSize } : {}),
+      ...(requestedFingerprint !== null && requestedFingerprint !== '' ? { fingerprint: requestedFingerprint.slice(0, 64) } : {}),
     };
 
     if (!uploadId && !hasResumeSignature(expected)) {

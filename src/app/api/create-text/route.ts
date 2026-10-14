@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
       addCachedMessages([sentMessage as any]);
       notifyUploadCreated(validatedFilename, validatedPath, 'text-create').catch(() => {});
       try {
-        addItem(groupId, {
+        await addItem(groupId, {
           id: (sentMessage as any).id,
           type: 'file',
           filename: validatedFilename,
