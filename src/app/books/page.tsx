@@ -511,21 +511,33 @@ export default function LibraryPage() {
     setInitialMetaForm(nextMetaForm);
   }, []);
 
-  // `/books?book=123` opens that one book, whatever page of the library it
-  // would otherwise sit on — the analytics page links here from its list of
-  // files the indexer could not read. Read straight from the location: pulling
-  // in useSearchParams for one parameter would put a Suspense boundary around
-  // the whole page.
+  // `/books?book=123&groupId=…` opens that one book, whatever page of the
+  // library it would otherwise sit on — the analytics page links here from its
+  // list of files the indexer could not read. Read straight from the location:
+  // pulling in useSearchParams for one parameter would put a Suspense boundary
+  // around the whole page.
+  //
+  // The disk matters: the id is a message id, unique per disk only, and the
+  // library spans every disk the reader may open — without `groupId` the first
+  // book with that id on any of them was opened, often not the one linked.
+  // A link without it (older bookmarks) still works as before.
   useEffect(() => {
-    const requested = Number(new URLSearchParams(window.location.search).get('book'));
+    const params = new URLSearchParams(window.location.search);
+    const requested = Number(params.get('book'));
     if (!Number.isInteger(requested) || requested <= 0) return;
+    const requestedDisk = params.get('groupId');
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch(`/api/books/library?ids=${requested}`);
+        const query = new URLSearchParams({ ids: String(requested) });
+        if (requestedDisk !== null && requestedDisk !== '') query.set('groupId', requestedDisk);
+        const res = await fetch(`/api/books/library?${query.toString()}`);
         const data = await res.json().catch(() => ({})) as { items?: BookItem[] };
-        const book = data.items?.[0];
-        if (!cancelled && book) openBookDetail(book);
+        // With a disk named the answer is confined to it already; the match
+        // is only a guard in case a row comes back without its disk.
+        const items = data.items ?? [];
+        const book = items.find(item => item.groupId === requestedDisk) ?? items[0];
+        if (!cancelled && book !== undefined) openBookDetail(book);
       } catch {}
       // Dropping the parameter keeps a reload from reopening a modal the user
       // has already closed.

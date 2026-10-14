@@ -443,8 +443,16 @@ export default function BookAnalyticsPage() {
     return map;
   }, [diskItems]);
 
+  // Which fetchData call is current. The full index of a big disk takes
+  // seconds; switching disks meanwhile let disk A's answer land after disk B
+  // was selected, so the screen showed A's books while every action — retry,
+  // ratings, the reader — went to B.
+  const dataRequestRef = useRef(0);
+
   const fetchData = useCallback(async () => {
     if (!disksReady) return;
+    const requestId = ++dataRequestRef.current;
+    const isCurrent = () => requestId === dataRequestRef.current;
     setLoading(true);
     setError("");
     try {
@@ -452,9 +460,11 @@ export default function BookAnalyticsPage() {
         fetch(withDisk("/api/disk-index")),
         fetch(withDisk("/api/books/recommendations")),
       ]);
+      if (!isCurrent()) return;
       if (!indexRes.ok || !recommendationsRes.ok) throw new Error("Не удалось загрузить данные");
       const index = await indexRes.json();
       const recommendationData = await recommendationsRes.json();
+      if (!isCurrent()) return;
       // The full index names its disk once, not per row; the reader needs it on
       // the book itself, or its stream link falls back to the default disk.
       const indexGroupId: string | undefined = typeof index.groupId === "string" ? index.groupId : undefined;
@@ -471,6 +481,7 @@ export default function BookAnalyticsPage() {
         try {
           const res = await fetch(withDisk(`/api/books/recommendation-ratings?ids=${encodeURIComponent(ids.join(","))}`));
           const data = await res.json().catch(() => ({}));
+          if (!isCurrent()) return;
           if (res.ok) {
             if (Array.isArray(data.ratings)) {
               setRecommendationRatings(prev => {
@@ -484,9 +495,10 @@ export default function BookAnalyticsPage() {
         } catch {}
       }
     } catch {
-      setError("Не удалось загрузить аналитику");
+      if (isCurrent()) setError("Не удалось загрузить аналитику");
     } finally {
-      setLoading(false);
+      // A superseded call leaves the spinner to the call that replaced it.
+      if (isCurrent()) setLoading(false);
     }
   }, [disksReady, withDisk]);
 
@@ -986,7 +998,13 @@ export default function BookAnalyticsPage() {
               {failedJobs.items.map(item => (
                 <div key={item.bookId} className={styles["failedRow"]}>
                   <span className={styles["failedFile"]}>
-                    <Link href={`/books?book=${item.bookId}`} title={`${item.path}/${item.filename}`}>
+                    {/* The id is a message id, meaningful on one disk only: without
+                        the disk the library opened the book with that id on its
+                        own default disk — another book, or none. */}
+                    <Link
+                      href={`/books?book=${item.bookId}${selectedDisk !== "" ? `&groupId=${encodeURIComponent(selectedDisk)}` : ""}`}
+                      title={`${item.path}/${item.filename}`}
+                    >
                       {item.filename || `#${item.bookId}`}
                     </Link>
                     <small>{item.path} · {formatSize(item.size)} · {formatDate(item.updatedAt)}</small>
