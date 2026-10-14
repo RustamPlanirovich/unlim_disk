@@ -183,6 +183,19 @@ export async function getBooksByFtsRowids(rowids: number[]): Promise<BookRow[]> 
   return query<BookRow>('SELECT * FROM book_documents WHERE fts_rowid = ANY($1::bigint[])', [rowids]);
 }
 
+/**
+ * The FTS rowids of every live book in one group.
+ *
+ * The full-text index holds no group column, so this is what scopes a match to
+ * one disk inside the FTS query itself.
+ */
+export async function listGroupFtsRowids(groupId: string): Promise<number[]> {
+  await ensureBookStore();
+  const rows = await query<{ fts_rowid: string | number }>(
+    'SELECT fts_rowid FROM book_documents WHERE group_id = $1 AND deleted_at IS NULL', [groupId]);
+  return rows.map(row => Number(row.fts_rowid));
+}
+
 export async function getFtsRowids(groupId: string, ids: number[]): Promise<Map<number, number>> {
   if (ids.length === 0) return new Map();
   await ensureBookStore();
