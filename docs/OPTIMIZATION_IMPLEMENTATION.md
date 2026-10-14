@@ -6,6 +6,9 @@
 
 **Файл:** `src/components/VirtualizedFileList.tsx`
 
+> Удалено: компонента больше нет, зависимости `react-window`,
+> `react-virtualized-auto-sizer` и `react-window-infinite-loader` убраны из `package.json`.
+
 - Использует `react-window` для рендеринга только видимых элементов
 - Поддержка grid и list режимов
 - Автоматический расчёт количества колонок
@@ -51,6 +54,10 @@
 ### 4. Оптимизация загрузок ✅
 
 **Файл:** `src/lib/uploadWorker.ts`
+
+> Удалено: серверная очередь пакетной загрузки (`uploadWorker`, `uploadQueue`,
+> `/api/bulk-upload`, `/api/upload-status`) убрана вместе с последним экраном,
+> который ею пользовался. Загрузка идёт через `/api/upload` и сессии чанков.
 
 **Изменения:**
 - Ограничение одновременных загрузок: максимум 2
@@ -179,7 +186,6 @@ const avgTime = perfMonitor.getAverageMetric('fetchItems');
 - Использование памяти: `perfMonitor.logMemory()`
 - Время загрузки файлов: `perfMonitor.getMetrics()`
 - Размер кэша: `getCacheStats()`
-- Активные загрузки: `uploadWorker.getStatus()`
 
 ## Заметки
 

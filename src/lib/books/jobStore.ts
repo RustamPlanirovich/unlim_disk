@@ -219,11 +219,19 @@ export async function requeueStuckJobs(): Promise<number> {
   return rows.length;
 }
 
-export async function cancelPendingJobsByType(type: string): Promise<number> {
+/**
+ * Drops the pending jobs of one type on one disk.
+ *
+ * Scoped to the group on purpose. The analytics screen clears the queue of the
+ * disk it is looking at, and the unscoped version silently cancelled the same
+ * kind of work on every other disk too — a backup's embedding run, say,
+ * because someone tidied the main disk's queue.
+ */
+export async function cancelPendingJobsByType(type: string, groupId: string): Promise<number> {
   await ensureJobStore();
   const rows = await query<{ id: string }>(
-    `DELETE FROM book_index_jobs WHERE type = $1 AND status = 'pending' RETURNING id`,
-    [type],
+    `DELETE FROM book_index_jobs WHERE type = $1 AND status = 'pending' AND group_id = $2 RETURNING id`,
+    [type, groupId],
   );
   return rows.length;
 }
@@ -239,15 +247,6 @@ export async function retryFailedJobs(bookId?: number): Promise<number> {
     : await query<{ id: string }>(
         `UPDATE book_index_jobs SET status = 'pending', attempts = 0, error = NULL, updated_at = now(), run_after = now() WHERE status = 'failed' AND book_id = $1 RETURNING id`,
         [bookId]);
-  return rows.length;
-}
-
-export async function deletePendingJobsForGroup(type: string, groupId: string): Promise<number> {
-  await ensureJobStore();
-  const rows = await query<{ id: string }>(
-    `DELETE FROM book_index_jobs WHERE type = $1 AND status = 'pending' AND group_id = $2 RETURNING id`,
-    [type, groupId],
-  );
   return rows.length;
 }
 

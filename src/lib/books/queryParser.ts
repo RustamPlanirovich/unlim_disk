@@ -1,6 +1,6 @@
 import { getCachedSearchMeta, setSearchMetaValue } from './searchDb';
 import { loadPromptSettings } from './promptSettings';
-import { getLlmProviderConfig, isLlmProviderEnabled, requestChatCompletion } from './llmProvider';
+import { getLlmProviderConfig, getLlmTimeoutMs, isLlmProviderEnabled, requestChatCompletion } from './llmProvider';
 
 export interface ParsedQuery {
   query: string;
@@ -14,6 +14,12 @@ export interface ParsedQuery {
 }
 
 const QUERY_PARSER_CACHE_TTL_MS = 60 * 60 * 1000;
+/**
+ * Expansion is an optional extra on a search someone is waiting for, and the
+ * search goes ahead without it on any failure — so it gets a short leash
+ * rather than the full LLM deadline meant for long generations.
+ */
+const QUERY_EXPAND_TIMEOUT_MS = 20_000;
 
 export function parseQueryRules(input: string): ParsedQuery {
   let working = input.trim();
@@ -77,6 +83,7 @@ export async function expandQueryWithLlm(query: string): Promise<{ expandedQuery
     ],
     temperature: 0.2,
     responseFormat: { type: 'json_object' },
+    timeoutMs: Math.min(getLlmTimeoutMs(), QUERY_EXPAND_TIMEOUT_MS),
   }, config);
   if (!response.ok) return null;
   const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };

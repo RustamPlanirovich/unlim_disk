@@ -1148,6 +1148,30 @@ export function setSearchMetaValue(key: string, value: string): void {
   setBookSearchMeta(key, value);
 }
 
+/** A counter kept by `takeSearchMetaCounterSlot`, or null when it was never started. */
+export function readSearchMetaCounter(key: string): number | null {
+  return getBookSearchMetaNumber(key);
+}
+
+/**
+ * Takes one slot of a counter capped at `limit`, or reports that none is left.
+ *
+ * Check and increment run in one IMMEDIATE transaction: read first and write
+ * later in separate steps is exactly how parallel requests all saw the same
+ * free slot. `initial` is where a counter that does not exist yet starts, so a
+ * new ledger can pick up usage that was recorded somewhere else before it.
+ */
+export function takeSearchMetaCounterSlot(key: string, initial: number, limit: number): { taken: boolean; value: number } {
+  const database = getBookSearchDb();
+  const take = database.transaction((): { taken: boolean; value: number } => {
+    const current = getBookSearchMetaNumber(key) ?? initial;
+    if (current >= limit) return { taken: false, value: current };
+    setBookSearchMeta(key, String(current + 1));
+    return { taken: true, value: current + 1 };
+  });
+  return take.immediate();
+}
+
 /** The library index is where a file's own fields live; this is the one door. */
 async function writeItemMetadata(
   groupId: string,

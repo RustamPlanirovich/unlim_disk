@@ -9,7 +9,6 @@ import {
   markSessionCanceled,
 } from "@/lib/upload/chunkSessions";
 import { requestUploadCancellation } from "@/lib/upload/cancelRegistry";
-import { getUploadQueue } from "@/lib/upload/uploadQueue";
 import { removeItems } from "@/lib/diskIndex/operations";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
 import { handleApiError } from "@/lib/api-error";
@@ -52,7 +51,6 @@ export async function POST(req: NextRequest) {
 
     requestUploadCancellation(uploadId);
 
-    const queueRemoved = getUploadQueue().removeByUploadId(uploadId);
     const session = getSession(uploadId);
 
     if (!session) {
@@ -60,7 +58,6 @@ export async function POST(req: NextRequest) {
         success: true,
         uploadId,
         deletedChunks: 0,
-        queueRemoved,
         sessionRemoved: false,
       });
     }
@@ -93,14 +90,12 @@ export async function POST(req: NextRequest) {
       filename: session.filename,
       path: session.path,
       chunks: chunkIds.length,
-      queueRemoved,
     });
 
     return NextResponse.json({
       success: true,
       uploadId,
       deletedChunks: chunkIds.length,
-      queueRemoved,
       sessionRemoved: true,
     });
   } catch (error) {

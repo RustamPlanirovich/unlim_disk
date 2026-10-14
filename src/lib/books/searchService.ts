@@ -1,6 +1,6 @@
 import { createEmbeddingProvider, getEmbeddingProviderConfig, type EmbeddingResult } from './embeddingProvider';
 import { isEmbeddingStoreEnabled, searchNeighbours } from './embeddingStore';
-import { getBooksByFtsRowids } from './bookStore';
+import { getBooksByFtsRowids, listGroupFtsRowids } from './bookStore';
 import { query } from '@/lib/pg/client';
 import { syncBookSearchIndex } from './indexer';
 import {
@@ -260,17 +260,36 @@ async function keywordSearch(query: string, input: Pick<BookSearchQuery, 'groupI
   if (!ftsQuery) return listQualityCandidates(input);
   const limit = input.candidateLimit ?? 100;
 
-  // Over-fetched, because the book-side filter is applied afterwards and will
-  // throw some of these away.
+  /*
+   * The group is part of the match, ahead of the LIMIT. It used to be applied
+   * afterwards, to whatever the LIMIT let through from every disk at once — so
+   * another disk holding the same books (a backup is a full copy) took the
+   * slots, and the disk actually searched came back with half its hits, or
+   * none. The FTS table has no group column; the group's own rowids stand in.
+   *
+   * `+rowid` keeps the list a filter on the match rather than an index the
+   * planner might drive the query from — one FTS seek per book in the group.
+   */
+  const groupRowids = input.groupId !== undefined && input.groupId !== '' ? await listGroupFtsRowids(input.groupId) : null;
+  if (groupRowids !== null && groupRowids.length === 0) return [];
+  const groupClause = groupRowids !== null ? 'AND +rowid IN (SELECT value FROM json_each(@groupRowids))' : '';
+
+  // Over-fetched, because the book-side filters (author, year, …) are applied
+  // afterwards and will throw some of these away.
   const matches = getBookSearchDb().prepare(`
     SELECT
       rowid AS id,
       bm25(book_search_fts, 5.0, 3.0, 2.0, 1.5, 2.5, 0.5, 1.0) AS bm25_score
     FROM book_search_fts
     WHERE book_search_fts MATCH @ftsQuery
+      ${groupClause}
     ORDER BY bm25_score
     LIMIT @limit
-  `).all({ ftsQuery, limit: limit * 4 }) as Array<{ id: number; bm25_score: number }>;
+  `).all({
+    ftsQuery,
+    limit: limit * 4,
+    ...(groupRowids !== null ? { groupRowids: JSON.stringify(groupRowids) } : {}),
+  }) as Array<{ id: number; bm25_score: number }>;
   if (matches.length === 0) return [];
 
   // FTS5 answers with its own rowid, which is the surrogate the book carries

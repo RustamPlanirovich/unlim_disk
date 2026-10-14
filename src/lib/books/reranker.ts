@@ -1,6 +1,13 @@
 import type { BookSearchResult } from './searchService';
 import { loadPromptSettings } from './promptSettings';
-import { getLlmProviderConfig, isLlmProviderEnabled, requestChatCompletion } from './llmProvider';
+import { getLlmProviderConfig, getLlmTimeoutMs, isLlmProviderEnabled, requestChatCompletion } from './llmProvider';
+
+/**
+ * Reranking only reorders results that already exist, and they are returned
+ * unchanged on any failure — so a slow model costs the person searching a
+ * bounded wait, not the full deadline meant for long generations.
+ */
+const RERANK_TIMEOUT_MS = 30_000;
 
 export function isLlmRerankerEnabled(): boolean {
   return isLlmProviderEnabled();
@@ -28,13 +35,14 @@ export async function rerankWithLlm(query: string, results: BookSearchResult[], 
       ],
       temperature: 0.1,
       responseFormat: { type: 'json_object' },
+      timeoutMs: Math.min(getLlmTimeoutMs(), RERANK_TIMEOUT_MS),
     }, config);
   } catch {
     return results;
   }
   if (!response.ok) return results;
-  const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-  const content = data.choices?.[0]?.message?.content;
+  const data = await response.json().catch(() => null) as { choices?: Array<{ message?: { content?: string } }> } | null;
+  const content = data?.choices?.[0]?.message?.content;
   if (!content) return results;
 
   let parsed: { scores?: Array<{ id: number; score: number }> };

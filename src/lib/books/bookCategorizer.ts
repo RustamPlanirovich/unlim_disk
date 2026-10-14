@@ -47,8 +47,8 @@ export async function classifyBooksIntoCategories(
     books: books.map(renderBook).join('\n'),
   });
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), LLM_TIMEOUT_MS);
+  // A deadline rather than a timer cleared on the headers: it also covers the
+  // body, which is read below.
   const response = await requestChatCompletion({
     messages: [
       { role: 'system', content: prompts.bookCategorize.system },
@@ -56,8 +56,8 @@ export async function classifyBooksIntoCategories(
     ],
     temperature: 0,
     responseFormat: { type: 'json_object' },
-    signal: controller.signal,
-  }, config).finally(() => clearTimeout(timeout));
+    timeoutMs: LLM_TIMEOUT_MS,
+  }, config);
 
   if (!response.ok) {
     const text = await response.text().catch(() => '');
@@ -67,7 +67,7 @@ export async function classifyBooksIntoCategories(
   const content = extractChatCompletionContent(await response.json());
   if (!content) return result;
 
-  const parsed = parseLlmJsonObject(content);
+  const parsed = parseLlmJsonObject(content, config.label);
   const items = parsed['items'];
   if (!Array.isArray(items)) return result;
 
