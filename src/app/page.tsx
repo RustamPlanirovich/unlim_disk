@@ -75,6 +75,19 @@ function getPositiveIntegerEnv(name: string, defaultValue: number): number {
   return Math.floor(parsed);
 }
 
+/**
+ * Enter/Space handler for an element that acts as a button without being one —
+ * the breadcrumb segments, which stay spans so their look does not change.
+ */
+function activateOnKey(action: () => void) {
+  return (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      action();
+    }
+  };
+}
+
 /** Whether a key event belongs to a text field rather than to the page. */
 function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement
@@ -422,10 +435,14 @@ export default function Dashboard() {
     fetchItems('/', '', true, groupId);
   };
 
+  // Depends on the stable reset function, not on the whole player: the player
+  // object changes with every playback tick, and the keyboard listener below
+  // is rebuilt whenever this callback is.
+  const { resetAudio } = audio;
   const closeViewer = useCallback(() => {
-    audio.resetAudio();
+    resetAudio();
     setViewerContext(null);
-  }, [audio]);
+  }, [resetAudio]);
 
   // Keyboard shortcuts
   const modalOpen = Boolean(moveContext || metadataContext || shareFolderContext || createFolderOpen || textEditor.textEditorOpen);
@@ -841,6 +858,11 @@ export default function Dashboard() {
     setCurrentPath('/' + newParts.join('/'));
   };
 
+  const goToRoot = () => {
+    if (viewMode === 'columns') handleColumnPathChange(activeColumnIndex, '/');
+    else { setCurrentPath('/'); setSearchQuery(''); }
+  };
+
   // The disk the item was listed from goes into the download URL. List items
   // carry it already; the fallback covers one that somehow arrived without it,
   // which /api/stream would otherwise look up on the default disk.
@@ -1118,6 +1140,7 @@ export default function Dashboard() {
   };
 
   const breadcrumbs = currentPath.split('/').filter(Boolean);
+  const rootIsCurrent = viewMode !== 'columns' && currentPath === '/' && !searchQuery;
   const visibleColumnPanes = columnPanes.slice(0, columnCount);
   const sortedPaths = [...new Set(['/', ...allPaths, ...visibleColumnPanes.map(pane => pane.path)])].sort((a, b) => {
     if (a === '/') return -1;
@@ -1142,6 +1165,7 @@ export default function Dashboard() {
           onClick={(e) => { e.stopPropagation(); navigateColumnUp(index); }}
           disabled={pane.path === '/'}
           title="На уровень выше"
+          aria-label="На уровень выше"
         >
           <ChevronLeft size={16} />
         </button>
@@ -1151,6 +1175,7 @@ export default function Dashboard() {
           onChange={(e) => handleColumnPathChange(index, e.target.value)}
           onClick={(e) => e.stopPropagation()}
           title="Папка колонки"
+          aria-label="Папка колонки"
         >
           {sortedPaths.map(path => <option key={path} value={path}>{path}</option>)}
         </select>
@@ -1219,21 +1244,22 @@ export default function Dashboard() {
 
       <div className={`${styles['main']} ${sidebarCollapsed ? styles['mainExpanded'] : ''}`}>
         <div className={styles['header']}>
-          <button className={styles['hamburgerBtn']} onClick={() => setMobileMenuOpen(!mobileMenuOpen)} title="Открыть меню">
+          <button className={styles['hamburgerBtn']} onClick={() => setMobileMenuOpen(!mobileMenuOpen)} title="Открыть меню" aria-label="Открыть меню" aria-expanded={mobileMenuOpen}>
             <Menu size={24} />
           </button>
           <div className={styles['searchBar']}>
             <input
               type="text"
               placeholder="Поиск файлов по названию, автору, году, размеру..."
+              aria-label="Поиск файлов"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
           <div className={styles['headerActions']}>
-            <div className={styles['viewToggle']}>
-              <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')} title="Сетка"><LayoutGrid size={18} /></button>
-              <button className={`${styles['viewBtn']} ${viewMode === 'list' ? styles['active'] : ''}`} onClick={() => setViewMode('list')} title="Список"><List size={18} /></button>
+            <div className={styles['viewToggle']} role="group" aria-label="Вид списка">
+              <button className={`${styles['viewBtn']} ${viewMode === 'grid' ? styles['active'] : ''}`} onClick={() => setViewMode('grid')} title="Сетка" aria-label="Сетка" aria-pressed={viewMode === 'grid'}><LayoutGrid size={18} /></button>
+              <button className={`${styles['viewBtn']} ${viewMode === 'list' ? styles['active'] : ''}`} onClick={() => setViewMode('list')} title="Список" aria-label="Список" aria-pressed={viewMode === 'list'}><List size={18} /></button>
               <button
                 className={`${styles['viewBtn']} ${viewMode === 'columns' ? styles['active'] : ''}`}
                 onClick={() => {
@@ -1242,6 +1268,8 @@ export default function Dashboard() {
                   setActiveColumnIndex(0);
                 }}
                 title="Колонки"
+                aria-label="Колонки"
+                aria-pressed={viewMode === 'columns'}
               >
                 <Columns3 size={18} />
               </button>
@@ -1256,7 +1284,7 @@ export default function Dashboard() {
                 <button className={styles['newFolderBtn']} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
                   <FolderPlus size={18} /> Новая папка
                 </button>
-                <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} disabled={uploadDisabled} />
+                <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} disabled={uploadDisabled} aria-label="Выбрать файлы для загрузки" />
                 <button className={styles['uploadBtn']} onClick={() => fileInputRef.current?.click()} disabled={uploadDisabled} title={backupLimitTitle}>
                   <Upload size={18} /> Загрузить файлы
                 </button>
@@ -1287,13 +1315,17 @@ export default function Dashboard() {
             </div>
           )}
           <div className={styles['contentHeader']}>
-            <div className={styles['breadcrumb']}>
+            {/* Spans that act as buttons, so they get the role, a tab stop and
+                Enter/Space — a keyboard user could not leave a deep folder
+                through the path at all. The look is unchanged. */}
+            <div className={styles['breadcrumb']} role="navigation" aria-label="Путь к папке">
               <span
-                onClick={() => {
-                  if (viewMode === 'columns') handleColumnPathChange(activeColumnIndex, '/');
-                  else { setCurrentPath('/'); setSearchQuery(''); }
-                }}
-                className={(viewMode !== 'columns' && currentPath === '/' && !searchQuery) ? styles['active'] : ''}
+                role={rootIsCurrent ? undefined : 'button'}
+                tabIndex={rootIsCurrent ? undefined : 0}
+                onClick={goToRoot}
+                onKeyDown={rootIsCurrent ? undefined : activateOnKey(goToRoot)}
+                aria-current={rootIsCurrent ? 'page' : undefined}
+                className={rootIsCurrent ? styles['active'] : ''}
               >
                 Мой диск
               </span>
@@ -1308,14 +1340,25 @@ export default function Dashboard() {
                   <span className={styles['active']}>Результаты поиска</span>
                 </div>
               ) : (
-                breadcrumbs.map((crumb, idx) => (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center' }}>
-                    <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} />
-                    <span onClick={() => navigateUp(breadcrumbs.length - 1 - idx)} className={idx === breadcrumbs.length - 1 ? styles['active'] : ''}>
-                      {crumb}
-                    </span>
-                  </div>
-                ))
+                breadcrumbs.map((crumb, idx) => {
+                  const isCurrent = idx === breadcrumbs.length - 1;
+                  const goUp = () => navigateUp(breadcrumbs.length - 1 - idx);
+                  return (
+                    <div key={idx} style={{ display: 'flex', alignItems: 'center' }}>
+                      <ChevronRight size={20} style={{ margin: '0 8px', color: 'var(--md-sys-color-outline)' }} aria-hidden="true" />
+                      <span
+                        role={isCurrent ? undefined : 'button'}
+                        tabIndex={isCurrent ? undefined : 0}
+                        onClick={goUp}
+                        onKeyDown={isCurrent ? undefined : activateOnKey(goUp)}
+                        aria-current={isCurrent ? 'page' : undefined}
+                        className={isCurrent ? styles['active'] : ''}
+                      >
+                        {crumb}
+                      </span>
+                    </div>
+                  );
+                })
               )}
             </div>
             {viewMode === 'columns' && (
@@ -1324,6 +1367,8 @@ export default function Dashboard() {
                   className={`${styles['columnCountBtn']} ${columnCount === 2 ? styles['active'] : ''}`}
                   onClick={() => setColumnCount(2)}
                   title="Две колонки"
+                  aria-label="Две колонки"
+                  aria-pressed={columnCount === 2}
                 >
                   2
                 </button>
@@ -1331,6 +1376,8 @@ export default function Dashboard() {
                   className={`${styles['columnCountBtn']} ${columnCount === 3 ? styles['active'] : ''}`}
                   onClick={() => setColumnCount(3)}
                   title="Три колонки"
+                  aria-label="Три колонки"
+                  aria-pressed={columnCount === 3}
                 >
                   3
                 </button>
@@ -1379,7 +1426,7 @@ export default function Dashboard() {
                 >
                   {selectionMode && (
                     <div className={styles['selectionCheckbox']} onClick={(e) => { e.stopPropagation(); toggleSelection(item.id); }}>
-                      <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => {}} className={styles['checkbox']} />
+                      <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => {}} className={styles['checkbox']} aria-label={`Выбрать ${item.type === 'folder' ? item.name : item.filename}`} />
                     </div>
                   )}
                   {item.type === 'file' && item.isBroken && (
@@ -1404,18 +1451,20 @@ export default function Dashboard() {
                   {!selectionMode && (
                     <div className={styles['actions']} onClick={e => e.stopPropagation()}>
                       {item.type === 'file' && (
-                        <button className={styles['actionBtn']} onClick={() => handleDownload(item)} title="Скачать"><Download size={16} /></button>
+                        <button className={styles['actionBtn']} onClick={() => handleDownload(item)} title="Скачать" aria-label={`Скачать ${item.filename ?? ''}`}><Download size={16} /></button>
                       )}
                       <button
                         className={styles['actionBtn']}
                         onClick={() => toggleFavorite(item)}
                         title={favoriteIds.has(item.id) ? "Убрать из избранного" : "Добавить в избранное"}
+                        aria-label={favoriteIds.has(item.id) ? "Убрать из избранного" : "Добавить в избранное"}
+                        aria-pressed={favoriteIds.has(item.id)}
                         style={favoriteIds.has(item.id) ? { color: 'var(--md-sys-color-primary)' } : undefined}
                       >
                         <Star size={16} fill={favoriteIds.has(item.id) ? 'currentColor' : 'none'} />
                       </button>
                       {(isAdmin || canShare) && (
-                        <button className={styles['actionBtn']} onClick={() => openShareFolderModal(item)} title={item.type === 'file' ? 'Поделиться файлом' : 'Поделиться папкой'}><Share2 size={16} /></button>
+                        <button className={styles['actionBtn']} onClick={() => openShareFolderModal(item)} title={item.type === 'file' ? 'Поделиться файлом' : 'Поделиться папкой'} aria-label={item.type === 'file' ? 'Поделиться файлом' : 'Поделиться папкой'}><Share2 size={16} /></button>
                       )}
                       {isAdmin && (
                         <>
@@ -1424,14 +1473,15 @@ export default function Dashboard() {
                               className={styles['actionBtn']}
                               onClick={() => toggleBroken(item)}
                               title={item.isBroken ? 'Снять отметку битого файла' : 'Отметить как битый файл'}
+                              aria-label={item.isBroken === true ? 'Снять отметку битого файла' : 'Отметить как битый файл'}
                               style={item.isBroken ? { color: 'var(--md-sys-color-error)' } : undefined}
                             >
                               <AlertTriangle size={16} fill={item.isBroken ? 'currentColor' : 'none'} />
                             </button>
                           )}
-                          <button className={styles['actionBtn']} onClick={() => openMetadataModal(item)} title="Редактировать"><Info size={16} /></button>
-                          <button className={styles['actionBtn']} onClick={() => setMoveContext(item)} title="Переместить"><CornerUpRight size={16} /></button>
-                          <button className={styles['actionBtn']} onClick={() => handleDelete(item)} title="Удалить"><Trash2 size={16} /></button>
+                          <button className={styles['actionBtn']} onClick={() => openMetadataModal(item)} title="Редактировать" aria-label="Редактировать сведения"><Info size={16} /></button>
+                          <button className={styles['actionBtn']} onClick={() => setMoveContext(item)} title="Переместить" aria-label="Переместить"><CornerUpRight size={16} /></button>
+                          <button className={styles['actionBtn']} onClick={() => handleDelete(item)} title="Удалить" aria-label="Удалить"><Trash2 size={16} /></button>
                         </>
                       )}
                     </div>
@@ -1470,7 +1520,7 @@ export default function Dashboard() {
                 <Download size={18} /><span>Скачать</span>
               </button>
             </div>
-            <button className={styles['toolbarCloseBtn']} onClick={clearSelection} title="Отменить выбор"><X size={20} /></button>
+            <button className={styles['toolbarCloseBtn']} onClick={clearSelection} title="Отменить выбор" aria-label="Отменить выбор"><X size={20} /></button>
           </div>
         </div>
       )}
@@ -1543,7 +1593,7 @@ export default function Dashboard() {
           <div className={isAudioFile(viewerContext) ? styles['audioPlayerModal'] : styles['viewerModal']} onClick={e => e.stopPropagation()}>
             <div className={styles['viewerHeader']}>
               <h3>{viewerContext.filename}</h3>
-              <button className={styles['viewerCloseBtn']} onClick={closeViewer}><X size={24} /></button>
+              <button className={styles['viewerCloseBtn']} onClick={closeViewer} title="Закрыть" aria-label="Закрыть просмотр"><X size={24} /></button>
             </div>
             {isAudioFile(viewerContext) ? (
               <AudioPlayer
@@ -1614,24 +1664,24 @@ export default function Dashboard() {
           <div className={styles['fabOptions']}>
             <div className={styles['fabOption']}>
               <span className={styles['fabOptionLabel']}>Новый текст</span>
-              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnText']}`} onClick={() => { setFabOpen(false); textEditor.openTextEditor(); }} disabled={uploadDisabled} title={backupLimitTitle}>
+              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnText']}`} onClick={() => { setFabOpen(false); textEditor.openTextEditor(); }} disabled={uploadDisabled} title={backupLimitTitle} aria-label="Новый текст">
                 <FileText size={20} />
               </button>
             </div>
             <div className={styles['fabOption']}>
               <span className={styles['fabOptionLabel']}>Новая папка</span>
-              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnFolder']}`} onClick={() => { setFabOpen(false); handleCreateFolder(); }} disabled={backupRunning}>
+              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnFolder']}`} onClick={() => { setFabOpen(false); handleCreateFolder(); }} disabled={backupRunning} aria-label="Новая папка">
                 <FolderPlus size={20} />
               </button>
             </div>
             <div className={styles['fabOption']}>
               <span className={styles['fabOptionLabel']}>Загрузить файлы</span>
-              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnUpload']}`} onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }} disabled={uploadDisabled} title={backupLimitTitle}>
+              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnUpload']}`} onClick={() => { setFabOpen(false); fileInputRef.current?.click(); }} disabled={uploadDisabled} title={backupLimitTitle} aria-label="Загрузить файлы">
                 <Upload size={20} />
               </button>
             </div>
           </div>
-          <button className={styles['fabMain']} onClick={() => setFabOpen(!fabOpen)} aria-label="Действия">
+          <button className={styles['fabMain']} onClick={() => setFabOpen(!fabOpen)} aria-label="Действия" aria-expanded={fabOpen}>
             <Plus size={24} />
           </button>
         </div>

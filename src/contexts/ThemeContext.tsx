@@ -89,7 +89,7 @@ function applyColorScheme(scheme: ColorScheme, isDark: boolean) {
 
   const vars: Record<string, string> = {};
   Object.entries(scheme).forEach(([key, value]) => {
-    vars[`--md-sys-color-${key.replace(/([A-Z])/g, "-$1").toLowerCase()}`] = value;
+    vars[`--md-sys-color-${key.replace(/([A-Z])/g, "-$1").toLowerCase()}`] = String(value);
   });
   vars["--neu-accent"] = scheme.primary;
   vars["--neu-accent-strong"] = isDark ? scheme.inversePrimary : scheme.primary;
@@ -118,7 +118,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const savedTheme = localStorage.getItem(THEME_COLOR_STORAGE_KEY);
-    const savedMode = (localStorage.getItem(THEME_MODE_STORAGE_KEY) || "auto") as ThemeMode;
+    const storedMode = localStorage.getItem(THEME_MODE_STORAGE_KEY);
+    const savedMode = (storedMode !== null && storedMode !== "" ? storedMode : "auto") as ThemeMode;
 
     setThemeModeState(savedMode);
 

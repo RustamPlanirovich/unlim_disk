@@ -25,7 +25,7 @@ export function downloadToBrowser(item: DriveItem): void {
   if (item.type === "folder") return;
   const link = document.createElement("a");
   link.href = getItemStreamUrl(item, true);
-  link.download = item.filename || "download";
+  link.download = item.filename !== undefined && item.filename !== "" ? item.filename : "download";
   link.rel = "noopener";
   link.style.display = "none";
   document.body.appendChild(link);

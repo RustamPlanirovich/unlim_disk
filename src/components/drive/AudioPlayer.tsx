@@ -46,7 +46,7 @@ export default function AudioPlayer({
 
       <div className={styles['audioOrb']}>
         <div className={`${styles['audioOrbInner']} ${audioPlaying ? styles['audioOrbPulse'] : ''}`}>
-          <Music size={40} className={styles['audioMusicIcon']} />
+          <Music size={40} className={styles['audioMusicIcon']} aria-hidden="true" />
         </div>
       </div>
 
@@ -65,6 +65,8 @@ export default function AudioPlayer({
           step={0.5}
           value={audioCurrentTime}
           onChange={onSeek}
+          aria-label="Позиция воспроизведения"
+          aria-valuetext={`${formatAudioTime(audioCurrentTime)} из ${formatAudioTime(audioDuration)}`}
         />
         <span className={styles['audioTime']}>{formatAudioTime(audioDuration)}</span>
       </div>
@@ -74,7 +76,12 @@ export default function AudioPlayer({
           <SkipBack size={22} />
           <span className={styles['audioSkipLabel']}>10</span>
         </button>
-        <button className={styles['audioPlayBtn']} onClick={onTogglePlayPause} title={audioPlaying ? 'Pause' : 'Play'}>
+        <button
+          className={styles['audioPlayBtn']}
+          onClick={onTogglePlayPause}
+          title={audioPlaying ? 'Пауза' : 'Воспроизвести'}
+          aria-label={audioPlaying ? 'Пауза' : 'Воспроизвести'}
+        >
           {audioLoading
             ? <span className={styles['audioSpinner']} />
             : audioPlaying ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" />
@@ -87,7 +94,12 @@ export default function AudioPlayer({
       </div>
 
       <div className={styles['audioVolumeRow']}>
-        <button className={styles['audioMuteBtn']} onClick={onToggleMute}>
+        <button
+          className={styles['audioMuteBtn']}
+          onClick={onToggleMute}
+          title={audioMuted || audioVolume === 0 ? 'Включить звук' : 'Выключить звук'}
+          aria-label={audioMuted || audioVolume === 0 ? 'Включить звук' : 'Выключить звук'}
+        >
           {audioMuted || audioVolume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
         <input
@@ -98,6 +110,7 @@ export default function AudioPlayer({
           step={0.01}
           value={audioMuted ? 0 : audioVolume}
           onChange={onVolumeChange}
+          aria-label="Громкость"
         />
       </div>
 

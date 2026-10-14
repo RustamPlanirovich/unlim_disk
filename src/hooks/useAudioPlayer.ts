@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useCallback } from 'react';
+import { useRef, useState, useCallback, useMemo } from 'react';
 import type { DriveItem } from '@/lib/drive/types';
 
 export function isAudioFile(item: DriveItem): boolean {
@@ -38,12 +38,33 @@ export function useAudioPlayer() {
 
   const handleAudioEnded = useCallback(() => setAudioPlaying(false), []);
 
+  // The element is the source of truth, not the state: it also stops on its
+  // own (another tab grabbing audio focus, a decode error), and reading it keeps
+  // this callback stable.
+  //
+  // `play()` returns a promise that rejects when playback cannot start — an
+  // unsupported format, a stream that failed, or a pause() that arrived first.
+  // It used to be ignored, so "playing" showed while nothing played and the
+  // rejection surfaced as an unhandled error.
   const togglePlayPause = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (audioPlaying) { audio.pause(); setAudioPlaying(false); }
-    else { audio.play(); setAudioPlaying(true); }
-  }, [audioPlaying]);
+    if (!audio.paused) {
+      audio.pause();
+      setAudioPlaying(false);
+      return;
+    }
+    audio.play()
+      .then(() => setAudioPlaying(true))
+      .catch((err: unknown) => {
+        setAudioPlaying(false);
+        setAudioLoading(false);
+        // AbortError is a pause() or a new source overtaking this play(): expected.
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          console.warn('Audio playback failed to start', err);
+        }
+      });
+  }, []);
 
   const handleAudioSeek = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const t = parseFloat(e.target.value);
@@ -61,10 +82,10 @@ export function useAudioPlayer() {
   const toggleMute = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    const next = !audioMuted;
+    const next = !audio.muted;
     audio.muted = next;
     setAudioMuted(next);
-  }, [audioMuted]);
+  }, []);
 
   const skipBy = useCallback((seconds: number) => {
     const audio = audioRef.current;
@@ -79,7 +100,10 @@ export function useAudioPlayer() {
     setAudioDuration(0);
   }, []);
 
-  return {
+  // One object per change of state rather than per render: consumers that
+  // depend on it (the viewer's close handler, and the keyboard listener built on
+  // that) were torn down and re-attached on every render of the drive page.
+  return useMemo(() => ({
     audioRef,
     audioPlaying,
     audioDuration,
@@ -97,5 +121,9 @@ export function useAudioPlayer() {
     toggleMute,
     skipBy,
     resetAudio,
-  };
+  }), [
+    audioPlaying, audioDuration, audioCurrentTime, audioVolume, audioMuted, audioLoading,
+    handleAudioTimeUpdate, handleAudioLoadedMetadata, handleAudioEnded, togglePlayPause,
+    handleAudioSeek, handleVolumeChange, toggleMute, skipBy, resetAudio,
+  ]);
 }

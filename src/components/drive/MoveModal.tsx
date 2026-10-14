@@ -14,6 +14,16 @@ interface MoveModalProps {
   onClose: () => void;
 }
 
+/**
+ * Whether `path` is the folder itself or somewhere below it — the destinations
+ * a folder cannot be moved into. Compared on whole segments: a bare
+ * `startsWith` also matched siblings sharing a prefix, so moving `/Books`
+ * greyed out `/Books2`.
+ */
+function isSameOrInside(path: string, folderPath: string): boolean {
+  return path === folderPath || path.startsWith(`${folderPath}/`);
+}
+
 export default function MoveModal({ context, allPaths, items, onExecute, onClose }: MoveModalProps) {
   return (
     <ModalOverlay className={styles['uploadOverlay']} onClose={onClose}>
@@ -36,11 +46,11 @@ export default function MoveModal({ context, allPaths, items, onExecute, onClose
               const itemsToMove = items.filter(i => context.ids.includes(i.id) && i.type === 'folder');
               isInvalid = itemsToMove.some(folder => {
                 const folderPath = folder.path === '/' ? `/${folder.name}` : `${folder.path}/${folder.name}`;
-                return path.startsWith(folderPath);
+                return isSameOrInside(path, folderPath);
               });
             } else if (context.type === 'folder') {
               const folderPath = context.path === '/' ? `/${context.name}` : `${context.path}/${context.name}`;
-              isInvalid = path.startsWith(folderPath);
+              isInvalid = isSameOrInside(path, folderPath);
             }
             return (
               <div
