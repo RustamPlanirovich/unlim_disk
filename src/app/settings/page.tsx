@@ -34,6 +34,17 @@ interface SettingsData {
   userCollectionsPerMonth: number;
 }
 
+/** The two settings sections that save to /api/settings, each on its own. */
+type SettingsSection = 'bot' | 'collections';
+
+interface SaveStatus {
+  saving: boolean;
+  saved: boolean;
+  error: string;
+}
+
+const IDLE_SAVE: SaveStatus = { saving: false, saved: false, error: '' };
+
 interface Group {
   id: string;
   name: string;
@@ -102,9 +113,9 @@ export default function SettingsPage() {
   const [notifyChatId, setNotifyChatId] = useState('');
   const [botReceiverEnabled, setBotReceiverEnabled] = useState(true);
   const [userCollectionsPerMonth, setUserCollectionsPerMonth] = useState('5');
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState('');
+  // Per section: one shared status showed the bot section's error under the
+  // collections button and "saved" on a section that was never sent.
+  const [saveStatus, setSaveStatus] = useState<Record<SettingsSection, SaveStatus>>({ bot: IDLE_SAVE, collections: IDLE_SAVE });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -170,7 +181,12 @@ export default function SettingsPage() {
         setBotReceiverEnabled(d.botReceiverEnabled);
         setUserCollectionsPerMonth(String(d.userCollectionsPerMonth ?? 5));
       })
-      .catch(() => setError('Failed to load settings'));
+      // Both sections, since either one saved now would write its blank
+      // defaults over the stored values.
+      .catch(() => setSaveStatus(prev => ({
+        bot: { ...prev.bot, error: 'Не удалось загрузить настройки' },
+        collections: { ...prev.collections, error: 'Не удалось загрузить настройки' },
+      })));
 
     fetch('/api/groups')
       .then(r => r.json())
@@ -547,30 +563,53 @@ export default function SettingsPage() {
     ? 5
     : Math.max(0, Math.min(100, Math.floor(Number(userCollectionsPerMonth)) || 0));
 
-  const save = async () => {
-    setSaving(true);
-    setSaved(false);
-    setError('');
+  const patchSaveStatus = (section: SettingsSection, patch: Partial<SaveStatus>) => {
+    setSaveStatus(prev => ({ ...prev, [section]: { ...prev[section], ...patch } }));
+  };
+
+  /**
+   * Sends one section's fields. The API updates only the fields present in the
+   * body, so the other section's unsaved edits are neither sent nor lost.
+   */
+  const saveSection = async (section: SettingsSection, body: Record<string, unknown>): Promise<boolean> => {
+    patchSaveStatus(section, { saving: true, saved: false, error: '' });
     try {
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ botToken, notifyChatId, botReceiverEnabled, userCollectionsPerMonth: collectionsPerMonthValue }),
+        body: JSON.stringify(body),
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(payload.error || 'Save failed');
+        throw new Error(typeof payload.error === 'string' && payload.error !== '' ? payload.error : 'Не удалось сохранить настройки');
       }
-      setSaved(true);
-      setBotToken('');
-      setData(prev => ({ ...prev, botTokenSet: prev.botTokenSet || !!botToken, notifyChatId, botReceiverEnabled, userCollectionsPerMonth: collectionsPerMonthValue }));
-      setTimeout(() => setSaved(false), 3000);
+      patchSaveStatus(section, { saving: false, saved: true });
+      setTimeout(() => patchSaveStatus(section, { saved: false }), 3000);
+      return true;
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Save failed');
-    } finally {
-      setSaving(false);
+      patchSaveStatus(section, { saving: false, error: e instanceof Error ? e.message : 'Не удалось сохранить настройки' });
+      return false;
     }
   };
+
+  const saveBotSettings = async () => {
+    const token = botToken;
+    // An empty token means "keep the stored one"; the API ignores it.
+    if (!await saveSection('bot', { botToken: token, notifyChatId, botReceiverEnabled })) return;
+    setBotToken('');
+    setData(prev => ({ ...prev, botTokenSet: prev.botTokenSet || token !== '', notifyChatId, botReceiverEnabled }));
+  };
+
+  const saveCollectionsSettings = async () => {
+    const value = collectionsPerMonthValue;
+    if (!await saveSection('collections', { userCollectionsPerMonth: value })) return;
+    // Show what was stored: a blank or out-of-range entry was normalised.
+    setUserCollectionsPerMonth(String(value));
+    setData(prev => ({ ...prev, userCollectionsPerMonth: value }));
+  };
+
+  const botSave = saveStatus.bot;
+  const collectionsSave = saveStatus.collections;
 
   return (
     <div className={styles['container']}>
@@ -856,12 +895,12 @@ export default function SettingsPage() {
               <p className={styles['hint']}>Когда включено, бот принимает входящие файлы и сохраняет их на диск.</p>
             </div>
 
-            {error && <div className={styles['errorBox']}><AlertCircle size={16} /> {error}</div>}
+            {botSave.error && <div className={styles['errorBox']}><AlertCircle size={16} /> {botSave.error}</div>}
 
             <div className={styles['actions']}>
-              <button className={styles['btnPrimary']} onClick={save} disabled={saving}>
-                {saving ? <Loader2 size={16} className={styles['spin']} /> : saved ? <CheckCircle2 size={16} /> : <Save size={16} />}
-                {saving ? 'Сохранение…' : saved ? 'Сохранено' : 'Сохранить'}
+              <button className={styles['btnPrimary']} onClick={() => { void saveBotSettings(); }} disabled={botSave.saving}>
+                {botSave.saving ? <Loader2 size={16} className={styles['spin']} /> : botSave.saved ? <CheckCircle2 size={16} /> : <Save size={16} />}
+                {botSave.saving ? 'Сохранение…' : botSave.saved ? 'Сохранено' : 'Сохранить'}
               </button>
             </div>
           </section>
@@ -886,10 +925,12 @@ export default function SettingsPage() {
               </p>
             </div>
 
+            {collectionsSave.error && <div className={styles['errorBox']}><AlertCircle size={16} /> {collectionsSave.error}</div>}
+
             <div className={styles['actions']}>
-              <button className={styles['btnPrimary']} onClick={save} disabled={saving}>
-                {saving ? <Loader2 size={16} className={styles['spin']} /> : saved ? <CheckCircle2 size={16} /> : <Save size={16} />}
-                {saving ? 'Сохранение…' : saved ? 'Сохранено' : 'Сохранить'}
+              <button className={styles['btnPrimary']} onClick={() => { void saveCollectionsSettings(); }} disabled={collectionsSave.saving}>
+                {collectionsSave.saving ? <Loader2 size={16} className={styles['spin']} /> : collectionsSave.saved ? <CheckCircle2 size={16} /> : <Save size={16} />}
+                {collectionsSave.saving ? 'Сохранение…' : collectionsSave.saved ? 'Сохранено' : 'Сохранить'}
               </button>
             </div>
           </section>

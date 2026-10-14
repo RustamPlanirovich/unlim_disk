@@ -6,6 +6,8 @@ import {
   FolderPlus, Upload, RotateCcw, ChevronRight, Home, X,
 } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
+import NameInputDialog from "@/components/common/NameInputDialog";
+import ConfirmDialog from "@/components/common/ConfirmDialog";
 import { useRequireSection } from "@/hooks/useSectionAccess";
 import { useNotification } from "@/contexts/NotificationContext";
 import { useUpload } from "@/contexts/UploadContext";
@@ -33,6 +35,47 @@ interface TrashEntry {
 
 const itemName = (item: DriveItem) => (item.type === "folder" ? item.name : item.filename) ?? "";
 
+/** A refused request. Keeps the folder's child count the server reports with `folder_not_empty`. */
+class ApiError extends Error {
+  constructor(message: string, readonly childCount: number | null) {
+    super(message);
+  }
+}
+
+type NameDialog = { kind: "create" } | { kind: "rename"; item: DriveItem };
+
+interface DeleteRequest {
+  item: DriveItem;
+  /** The server's count after it refused a plain delete of a non-empty folder. */
+  childCount: number | null;
+}
+
+/**
+ * What the delete confirmation says, and whether confirming it also covers the
+ * folder's contents. `force` is sent only when the question named them, so the
+ * server's guard against emptying a folder by accident still means something.
+ */
+function describeDelete({ item, childCount }: DeleteRequest): { text: string; force: boolean } {
+  const name = itemName(item);
+  if (item.type !== "folder") {
+    return { text: `Файл «${name}» будет перемещён в корзину.`, force: false };
+  }
+  if (childCount !== null) {
+    return {
+      text: `Папка «${name}» не пуста: в ней ${childCount} ${pluralRu(childCount, ["элемент", "элемента", "элементов"])}. Она будет перемещена в корзину вместе с содержимым.`,
+      force: true,
+    };
+  }
+  const files = item.fileCount ?? 0;
+  if (files > 0) {
+    return {
+      text: `Папка «${name}» и ${files} ${pluralRu(files, ["файл", "файла", "файлов"])} в ней будут перемещены в корзину.`,
+      force: true,
+    };
+  }
+  return { text: `Папка «${name}» будет перемещена в корзину.`, force: false };
+}
+
 export default function PersonalDrivePage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -45,6 +88,9 @@ export default function PersonalDrivePage() {
   const [showTrash, setShowTrash] = useState(false);
   const [trash, setTrash] = useState<TrashEntry[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [nameDialog, setNameDialog] = useState<NameDialog | null>(null);
+  const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
+  const [purgeEntry, setPurgeEntry] = useState<TrashEntry | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { pushNotice } = useNotification();
@@ -110,8 +156,13 @@ export default function PersonalDrivePage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Не удалось выполнить действие");
+    const data = await res.json().catch(() => ({})) as { error?: unknown; childCount?: unknown };
+    if (!res.ok) {
+      throw new ApiError(
+        typeof data.error === "string" && data.error !== "" ? data.error : "Не удалось выполнить действие",
+        typeof data.childCount === "number" ? data.childCount : null,
+      );
+    }
     return data;
   }, []);
 
@@ -131,43 +182,51 @@ export default function PersonalDrivePage() {
     enqueueFiles(files, currentPath, undefined, "personal");
   };
 
-  const handleCreateFolder = async () => {
-    const name = window.prompt("Название папки");
-    if (!name?.trim() || !currentPath) return;
+  // Both name handlers resolve to whether the dialog may close: on a refusal
+  // it stays open with the typed name, and the reason goes to a notice.
+  const handleCreateFolder = async (name: string): Promise<boolean> => {
+    if (currentPath === null) return false;
     try {
-      await post({ action: "createFolder", name: name.trim(), path: currentPath });
-      pushNotice(`Папка "${name.trim()}" создана`, "success");
+      await post({ action: "createFolder", name, path: currentPath });
+      pushNotice(`Папка "${name}" создана`, "success");
+      setNameDialog(null);
       loadFiles(currentPath);
+      return true;
     } catch (error) {
       pushNotice(error instanceof Error ? error.message : "Ошибка", "error");
+      return false;
     }
   };
 
-  const handleRename = async (item: DriveItem) => {
-    const next = window.prompt("Новое имя", itemName(item));
-    if (!next?.trim() || next.trim() === itemName(item)) return;
+  const handleRename = async (item: DriveItem, name: string): Promise<boolean> => {
+    if (name === itemName(item)) {
+      setNameDialog(null);
+      return true;
+    }
     try {
-      await post({ action: "rename", ids: [item.id], name: next.trim() });
+      await post({ action: "rename", ids: [item.id], name });
+      setNameDialog(null);
       loadFiles(currentPath ?? undefined);
+      return true;
     } catch (error) {
       pushNotice(error instanceof Error ? error.message : "Ошибка", "error");
+      return false;
     }
   };
 
-  const handleDelete = async (item: DriveItem, force = false) => {
+  const handleDelete = async (item: DriveItem, force: boolean) => {
     try {
       await post({ action: "delete", ids: [item.id], force });
       pushNotice(`"${itemName(item)}" перемещено в корзину`, "success");
       loadFiles(currentPath ?? undefined);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Ошибка";
-      if (message === "folder_not_empty") {
-        if (window.confirm(`Папка "${itemName(item)}" не пуста. Удалить вместе с содержимым?`)) {
-          handleDelete(item, true);
-        }
+      // The listing counts files only, so a folder holding nothing but
+      // subfolders was asked about as empty. Ask again with what the server saw.
+      if (error instanceof ApiError && error.message === "folder_not_empty") {
+        setDeleteRequest({ item, childCount: error.childCount ?? 0 });
         return;
       }
-      pushNotice(message, "error");
+      pushNotice(error instanceof Error ? error.message : "Ошибка", "error");
     }
   };
 
@@ -182,7 +241,6 @@ export default function PersonalDrivePage() {
   };
 
   const handlePurge = async (entry: TrashEntry) => {
-    if (!window.confirm(`Удалить "${entry.name}" безвозвратно? Место освободится сразу.`)) return;
     try {
       await post({ action: "purge", ids: [entry.id] }, "/api/my/trash");
       pushNotice(`"${entry.name}" удалено безвозвратно`, "success");
@@ -199,6 +257,7 @@ export default function PersonalDrivePage() {
   const trashPercent = quota && quota.limitBytes > 0
     ? Math.min(100, (quota.trashBytes / quota.limitBytes) * 100)
     : 0;
+  const deleteDescription = deleteRequest !== null ? describeDelete(deleteRequest) : null;
 
   return (
     <div className={styles['container']}>
@@ -230,7 +289,7 @@ export default function PersonalDrivePage() {
             </button>
             {!showTrash && (
               <>
-                <button className={styles['btn']} onClick={handleCreateFolder} disabled={!currentPath}>
+                <button className={styles['btn']} onClick={() => setNameDialog({ kind: "create" })} disabled={currentPath === null}>
                   <FolderPlus size={16} /> Папка
                 </button>
                 <button className={styles['btnPrimary']} onClick={() => fileInputRef.current?.click()} disabled={!currentPath}>
@@ -308,7 +367,7 @@ export default function PersonalDrivePage() {
                       <button className={styles['btnIcon']} title="Восстановить" onClick={() => handleRestore(entry.id)}>
                         <RotateCcw size={16} />
                       </button>
-                      <button className={styles['btnIconDanger']} title="Удалить безвозвратно" onClick={() => handlePurge(entry)}>
+                      <button className={styles['btnIconDanger']} title="Удалить безвозвратно" onClick={() => setPurgeEntry(entry)}>
                         <X size={16} />
                       </button>
                     </div>
@@ -383,10 +442,10 @@ export default function PersonalDrivePage() {
                           <Download size={16} />
                         </a>
                       )}
-                      <button className={styles['btnIcon']} title="Переименовать" onClick={() => handleRename(item)}>
+                      <button className={styles['btnIcon']} title="Переименовать" onClick={() => setNameDialog({ kind: "rename", item })}>
                         <Pencil size={16} />
                       </button>
-                      <button className={styles['btnIconDanger']} title="В корзину" onClick={() => handleDelete(item)}>
+                      <button className={styles['btnIconDanger']} title="В корзину" onClick={() => setDeleteRequest({ item, childCount: null })}>
                         <Trash2 size={16} />
                       </button>
                     </div>
@@ -397,6 +456,70 @@ export default function PersonalDrivePage() {
           </div>
         )}
       </div>
+
+      {nameDialog?.kind === "create" && (
+        <NameInputDialog
+          title="Новая папка"
+          label="Название папки"
+          submitLabel="Создать"
+          onSubmit={handleCreateFolder}
+          onClose={() => setNameDialog(null)}
+        />
+      )}
+
+      {nameDialog?.kind === "rename" && (
+        <NameInputDialog
+          key={nameDialog.item.id}
+          title="Переименовать"
+          label={nameDialog.item.type === "folder" ? "Новое название папки" : "Новое имя файла"}
+          submitLabel="Сохранить"
+          initialValue={itemName(nameDialog.item)}
+          onSubmit={name => handleRename(nameDialog.item, name)}
+          onClose={() => setNameDialog(null)}
+        />
+      )}
+
+      {deleteRequest !== null && deleteDescription !== null && (
+        <ConfirmDialog
+          title="Переместить в корзину?"
+          message={
+            <>
+              <p>{deleteDescription.text}</p>
+              <p>Восстановить можно из раздела «Корзина». Место на диске освободится только после удаления из корзины.</p>
+            </>
+          }
+          confirmLabel="В корзину"
+          danger
+          onConfirm={() => {
+            const { item } = deleteRequest;
+            setDeleteRequest(null);
+            void handleDelete(item, deleteDescription.force);
+          }}
+          onClose={() => setDeleteRequest(null)}
+        />
+      )}
+
+      {purgeEntry !== null && (
+        <ConfirmDialog
+          title="Удалить безвозвратно?"
+          message={
+            <p>
+              {purgeEntry.type === "folder"
+                ? `Папка «${purgeEntry.name}» будет удалена навсегда.`
+                : `Файл «${purgeEntry.name}» будет удалён навсегда.`}
+              {" "}Восстановить не получится, место освободится сразу.
+            </p>
+          }
+          confirmLabel="Удалить"
+          danger
+          onConfirm={() => {
+            const entry = purgeEntry;
+            setPurgeEntry(null);
+            void handlePurge(entry);
+          }}
+          onClose={() => setPurgeEntry(null)}
+        />
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import type { EpubTheme } from '@/hooks/useEpubTheme';
+import { EPUB_LOCATION_CHARS, type EpubPosition } from '@/hooks/useEpubBook';
 
 interface EpubToolbarProps {
   loading: boolean;
@@ -11,15 +12,21 @@ interface EpubToolbarProps {
   onFontSize: (size: number) => void;
   theme: EpubTheme;
   onTheme: (t: EpubTheme) => void;
-  currentPage: number;
-  totalPages: number;
+  position: EpubPosition | null;
+  locationsReady: boolean;
 }
 
 export default function EpubToolbar({
   loading, darkMode, showToc, onToggleToc,
   fontSize, onFontSize, theme, onTheme,
-  currentPage, totalPages,
+  position, locationsReady,
 }: EpubToolbarProps) {
+  // Locations are text fragments, not printed pages, so the counter says
+  // "position" and both numbers come from the same list of locations.
+  const positionText = position !== null
+    ? `Позиция ${position.current} из ${position.total}`
+    : !loading && !locationsReady ? 'Подсчёт позиций…' : '';
+
   return (
     <div style={{
       display: 'flex',
@@ -83,8 +90,11 @@ export default function EpubToolbar({
         ))}
       </div>
 
-      <div style={{ fontSize: '14px', color: darkMode ? '#9ca3af' : '#6b7280', minWidth: '100px', textAlign: 'center' }}>
-        {totalPages > 0 ? `Страница ${currentPage} из ${totalPages}` : `Позиция ${currentPage}`}
+      <div
+        style={{ fontSize: '14px', color: darkMode ? '#9ca3af' : '#6b7280', minWidth: '100px', textAlign: 'center' }}
+        title={`Позиция в книге: фрагменты примерно по ${EPUB_LOCATION_CHARS} знаков`}
+      >
+        {positionText}
       </div>
     </div>
   );
