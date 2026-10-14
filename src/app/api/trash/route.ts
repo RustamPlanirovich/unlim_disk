@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
-import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getTrash, restoreItems, listExpired, purgeByIds } from "@/lib/diskIndex/operations";
 import { collectMessageIdsForItems } from "@/lib/diskIndex/db";
 import { requireNamedGroupId, resolveGroupId } from "@/lib/groups/storage";
@@ -81,7 +80,6 @@ export async function POST(req: NextRequest) {
         // catch, leaving the files in Telegram while the index forgets them. The
         // high-level helper picks the right RPC for whichever kind the group is.
         await client.deleteMessages(groupId, telegramIds, { revoke: true });
-        invalidateMessageCache();
       }
 
       // Rows last. The other order loses them on a failed delete and leaves the

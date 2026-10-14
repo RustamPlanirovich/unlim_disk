@@ -1,6 +1,5 @@
 import { Api } from 'telegram';
 import { getTelegramClient, runAcrossSessions } from '@/lib/telegram/client';
-import { invalidateMessageCache } from '@/lib/telegram/messageCache';
 import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('message-metadata');
@@ -241,7 +240,6 @@ export async function rewriteMessageMetadata(
   if (result.frozen > 0) {
     logger.warn('Some captions could not be edited and were left as they were', { groupId, frozen: result.frozen });
   }
-  invalidateMessageCache();
   return result;
 }
 
@@ -257,7 +255,6 @@ export async function sendFolderMessage(
 ): Promise<{ messageId: number; date: number }> {
   const client = await getTelegramClient();
   const sent = await client.sendMessage(groupId, { message: JSON.stringify(metadata) });
-  invalidateMessageCache();
 
   const raw = sent as unknown as { id?: number; date?: number };
   return {

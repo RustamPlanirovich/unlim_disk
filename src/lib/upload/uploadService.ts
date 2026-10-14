@@ -5,7 +5,6 @@ import { randomUUID } from "crypto";
 import { getTelegramClient, withTelegramSession } from "@/lib/telegram/client";
 import { CustomFile } from "@/lib/telegram/gramjs";
 import { Api } from "telegram";
-import { addCachedMessages, invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
 import { addItem } from "@/lib/diskIndex/operations";
 import { dataPath } from '@/lib/paths';
@@ -203,7 +202,6 @@ async function addItemWithRetry(...args: Parameters<typeof addItem>): Promise<vo
 async function deleteUploadedMessage(client: Awaited<ReturnType<typeof getTelegramClient>>, groupId: string, msgId: number): Promise<void> {
   try {
     await client.deleteMessages(groupId, [msgId], { revoke: true });
-    invalidateMessageCache();
   } catch (error) {
     logUploadEvent('error', 'Failed to delete upload message during cancellation', {
       messageId: msgId,
@@ -492,7 +490,6 @@ export async function runUpload(req: Request, scope: UploadScope = {}): Promise<
                 await deleteUploadedMessage(client, groupId, msgId);
                 return canceledUploadResponse();
               }
-              addCachedMessages([sentMessage as any]);
               const receivedChunks = updated ? Object.keys(updated.chunkMessageIds).length : normalizedChunkIndex + 1;
               return NextResponse.json({ success: true, chunkIndex: normalizedChunkIndex, messageId: msgId, receivedChunks, totalChunks: normalizedTotalChunks });
             }
@@ -654,7 +651,6 @@ export async function runUpload(req: Request, scope: UploadScope = {}): Promise<
               return canceledUploadResponse();
             }
 
-            addCachedMessages([sentMessage as any]);
             notifyUploadCreated(finalFilename, finalPath, 'upload').catch(() => {});
             const doc = (sentMessage as any).media?.document;
             const size = parseInt(doc?.size || '0');

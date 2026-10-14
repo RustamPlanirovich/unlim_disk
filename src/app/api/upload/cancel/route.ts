@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { getTelegramClient } from "@/lib/telegram/client";
-import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import {
   deleteSession,
   getAllSessionChunkIds,
@@ -83,7 +82,6 @@ export async function POST(req: NextRequest) {
 
     await removeItems(groupId, chunkIds);
     deleteSession(uploadId);
-    invalidateMessageCache();
 
     logUploadEvent("info", "Canceled chunked upload and cleaned up chunks", {
       uploadId,

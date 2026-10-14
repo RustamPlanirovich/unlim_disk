@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
-import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { validateFolderName, validatePath, ValidationError } from "@/lib/core/validation";
 import { addFolder } from "@/lib/diskIndex/operations";
 import { resolveGroupId } from "@/lib/groups/storage";
@@ -32,7 +31,6 @@ export async function POST(req: NextRequest) {
     const sentMessage = await client.sendMessage(groupId, {
       message: metadata,
     });
-    invalidateMessageCache();
 
     const msgId = (sentMessage as any)?.id ?? 0;
     const date = (sentMessage as any)?.date || Math.floor(Date.now() / 1000);

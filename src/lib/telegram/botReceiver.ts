@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { getTelegramClient } from './client';
-import { addCachedMessages } from './messageCache';
 import { addItem } from '@/lib/diskIndex/operations';
 import { getActiveGroupId } from '@/lib/groups/storage';
 import { logUploadEvent } from '@/lib/upload/uploadLog';
@@ -227,7 +226,6 @@ class BotReceiver {
     });
 
     if (sent) {
-      addCachedMessages([sent as any]);
       const doc = (sent as any).media?.document;
       await addItem(groupId, {
         id: (sent as any).id,

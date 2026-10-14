@@ -8,7 +8,6 @@ import {
 import { invalidateDiskIndexCache } from '@/lib/diskIndex/storage';
 import { removeBookSearchIndexItems } from '@/lib/books/indexer';
 import { getTelegramClient } from '@/lib/telegram/client';
-import { invalidateMessageCache } from '@/lib/telegram/messageCache';
 import { handleApiError } from '@/lib/api-error';
 import { resolvePersonalScope } from '@/lib/userspace/guard';
 import { getQuotaSnapshot } from '@/lib/userspace/quota';
@@ -101,7 +100,6 @@ export async function POST(req: NextRequest) {
         for (let i = 0; i < messageIds.length; i += DELETE_BATCH_SIZE) {
           await client.deleteMessages(scope.groupId, messageIds.slice(i, i + DELETE_BATCH_SIZE), { revoke: true });
         }
-        invalidateMessageCache();
       }
 
       const purged = await purgeOwnedItemsByIds(scope.groupId, targets, scope.owner);
