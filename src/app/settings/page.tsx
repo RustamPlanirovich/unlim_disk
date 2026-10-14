@@ -174,7 +174,12 @@ export default function SettingsPage() {
 
   useEffect(() => {
     fetch('/api/settings')
-      .then(r => r.json())
+      // A refused or failed read is not settings: treating its error body as
+      // data left both forms blank, and saving them would write the blanks.
+      .then(async r => {
+        if (!r.ok) throw new Error(`settings ${r.status}`);
+        return r.json() as Promise<SettingsData>;
+      })
       .then((d: SettingsData) => {
         setData(d);
         setNotifyChatId(d.notifyChatId);

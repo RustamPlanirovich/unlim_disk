@@ -725,6 +725,9 @@ const server = http.createServer(async (req, res) => {
             ...(listing.groupId !== null ? { groupId: listing.groupId } : {}),
           });
           invalidateFolder(target.parentPath);
+          // The listing above can be a moment old: a folder made in between is
+          // refused by the app with 409, which is still "it already exists".
+          if (mkRes.status === 409) return 405;
           if (!mkRes.ok) {
             console.error(`[WebDAV] Create folder API error: ${mkRes.status} ${await mkRes.text().catch(() => '')}`);
             return 502;

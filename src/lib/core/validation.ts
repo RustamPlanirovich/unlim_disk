@@ -15,31 +15,31 @@ export class ValidationError extends Error {
 
 function validatePathSegments(rawPath: string, kind: 'absolute' | 'relative'): string[] {
   if (!rawPath) {
-    throw new ValidationError(kind === 'absolute' ? 'Path is required' : 'Relative path is required');
+    throw new ValidationError(kind === 'absolute' ? 'Не указан путь' : 'Не указан относительный путь');
   }
 
   if (rawPath.length > MAX_PATH_LENGTH) {
-    throw new ValidationError(`Path exceeds maximum length of ${MAX_PATH_LENGTH}`);
+    throw new ValidationError(`Путь длиннее ${MAX_PATH_LENGTH} символов`);
   }
 
   if (rawPath.includes('\\')) {
-    throw new ValidationError('Path must use forward slashes only');
+    throw new ValidationError('В пути допустим только разделитель «/»');
   }
 
   if (INVALID_PATH_CHARS.test(rawPath)) {
-    throw new ValidationError('Path contains invalid characters');
+    throw new ValidationError('Путь содержит недопустимые символы');
   }
 
   if (kind === 'absolute') {
     if (!rawPath.startsWith('/')) {
-      throw new ValidationError('Path must start with /');
+      throw new ValidationError('Путь должен начинаться с «/»');
     }
   } else if (rawPath.startsWith('/')) {
-    throw new ValidationError('Relative path must not start with /');
+    throw new ValidationError('Относительный путь не должен начинаться с «/»');
   }
 
   if (rawPath.includes('//')) {
-    throw new ValidationError('Path contains empty segments');
+    throw new ValidationError('В пути есть пустые части');
   }
 
   const normalizedPath = rawPath === '/' ? '/' : rawPath.replace(/\/+$/, '');
@@ -54,10 +54,10 @@ function validatePathSegments(rawPath: string, kind: 'absolute' | 'relative'): s
   const segments = pathWithoutPrefix.split('/');
   for (const segment of segments) {
     if (!segment) {
-      throw new ValidationError('Path contains empty segments');
+      throw new ValidationError('В пути есть пустые части');
     }
     if (segment === '.' || segment === '..') {
-      throw new ValidationError('Path contains forbidden segments');
+      throw new ValidationError('Путь содержит недопустимые части («.» или «..»)');
     }
   }
 
@@ -72,7 +72,7 @@ export function validatePath(path: string): string {
 export function validateRelativePath(path: string): string {
   const segments = validatePathSegments(path, 'relative');
   if (segments.length === 0) {
-    throw new ValidationError('Relative path is required');
+    throw new ValidationError('Не указан относительный путь');
   }
   return segments.join('/');
 }
@@ -87,25 +87,25 @@ export function joinValidatedPath(basePath: string, relativePath: string): strin
 
 export function validateFilename(filename: string): string {
   if (!filename || filename.trim().length === 0) {
-    throw new ValidationError('Filename is required');
+    throw new ValidationError('Не указано имя файла');
   }
 
   const trimmed = filename.trim();
 
   if (trimmed.length > MAX_FILENAME_LENGTH) {
-    throw new ValidationError(`Filename exceeds maximum length of ${MAX_FILENAME_LENGTH}`);
+    throw new ValidationError(`Имя файла длиннее ${MAX_FILENAME_LENGTH} символов`);
   }
 
   if (/[<>:"|?*\x00-\x1f]/.test(trimmed)) {
-    throw new ValidationError('Filename contains invalid characters');
+    throw new ValidationError('Имя файла содержит недопустимые символы');
   }
 
   if (trimmed === '.' || trimmed === '..') {
-    throw new ValidationError('Invalid filename');
+    throw new ValidationError('Недопустимое имя файла');
   }
 
   if (trimmed.includes('/') || trimmed.includes('\\')) {
-    throw new ValidationError('Filename cannot contain path separators');
+    throw new ValidationError('Имя файла не может содержать «/» или «\\»');
   }
 
   return trimmed;
@@ -113,21 +113,21 @@ export function validateFilename(filename: string): string {
 
 export function validateFolderName(name: string): string {
   if (!name || name.trim().length === 0) {
-    throw new ValidationError('Folder name is required');
+    throw new ValidationError('Не указано имя папки');
   }
 
   const trimmed = name.trim();
 
   if (trimmed.length > MAX_FILENAME_LENGTH) {
-    throw new ValidationError(`Folder name exceeds maximum length of ${MAX_FILENAME_LENGTH}`);
+    throw new ValidationError(`Имя папки длиннее ${MAX_FILENAME_LENGTH} символов`);
   }
 
   if (/[<>:"|?*\x00-\x1f/\\]/.test(trimmed)) {
-    throw new ValidationError('Folder name contains invalid characters');
+    throw new ValidationError('Имя папки содержит недопустимые символы');
   }
 
   if (trimmed === '.' || trimmed === '..') {
-    throw new ValidationError('Invalid folder name');
+    throw new ValidationError('Недопустимое имя папки');
   }
 
   return trimmed;
@@ -148,31 +148,31 @@ export function validateMetadata(metadata: {
 
   if (metadata.description !== undefined && typeof metadata.description === 'string') {
     if (metadata.description.length > MAX_DESCRIPTION_LENGTH) {
-      throw new ValidationError(`Description exceeds maximum length of ${MAX_DESCRIPTION_LENGTH}`);
+      throw new ValidationError(`Описание длиннее ${MAX_DESCRIPTION_LENGTH} символов`);
     }
   }
 
   if (metadata.author !== undefined && typeof metadata.author === 'string') {
     if (metadata.author.length > 500) {
-      throw new ValidationError('Author name exceeds maximum length of 500');
+      throw new ValidationError('Имя автора длиннее 500 символов');
     }
   }
 
   if (metadata.year !== undefined && metadata.year !== '') {
     const year = typeof metadata.year === 'string' ? parseInt(metadata.year, 10) : metadata.year;
     if (isNaN(year) || year < MIN_YEAR || year > MAX_YEAR) {
-      throw new ValidationError(`Year must be between ${MIN_YEAR} and ${MAX_YEAR}`);
+      throw new ValidationError(`Год должен быть от ${MIN_YEAR} до ${MAX_YEAR}`);
     }
   }
 
   if (metadata.coverUrl !== undefined && typeof metadata.coverUrl === 'string' && metadata.coverUrl !== '') {
     if (metadata.coverUrl.length > 2048) {
-      throw new ValidationError('Cover URL exceeds maximum length of 2048');
+      throw new ValidationError('Адрес обложки длиннее 2048 символов');
     }
     try {
       new URL(metadata.coverUrl);
     } catch {
-      throw new ValidationError('Invalid cover URL format');
+      throw new ValidationError('Неверный адрес обложки');
     }
   }
 
@@ -183,30 +183,30 @@ export function validateMetadata(metadata: {
         ? metadata.tags.split(',')
         : [];
     if (tags.length > 50) {
-      throw new ValidationError('Too many tags; maximum is 50');
+      throw new ValidationError('Слишком много тегов: не больше 50');
     }
     for (const tag of tags) {
       if (typeof tag !== 'string') {
-        throw new ValidationError('Tags must be strings');
+        throw new ValidationError('Теги должны быть строками');
       }
       if (tag.trim().length > 64) {
-        throw new ValidationError('Tag exceeds maximum length of 64');
+        throw new ValidationError('Тег длиннее 64 символов');
       }
     }
   }
 
   if (metadata.isBroken !== undefined && typeof metadata.isBroken !== 'boolean') {
-    throw new ValidationError('Broken flag must be boolean');
+    throw new ValidationError('Отметка «битый» должна быть true или false');
   }
 }
 
 export function validateFileSize(size: number): void {
   if (size < 0) {
-    throw new ValidationError('File size cannot be negative');
+    throw new ValidationError('Размер файла не может быть отрицательным');
   }
 
   if (size > MAX_FILE_SIZE) {
-    throw new ValidationError(`File size exceeds maximum of ${MAX_FILE_SIZE / (1024 * 1024 * 1024)}GB`);
+    throw new ValidationError(`Файл больше ${MAX_FILE_SIZE / (1024 * 1024 * 1024)} ГБ`);
   }
 }
 
@@ -214,7 +214,7 @@ export function validateSearchQuery(query: string): string {
   if (!query) return '';
 
   if (query.length > 500) {
-    throw new ValidationError('Search query too long');
+    throw new ValidationError('Слишком длинный поисковый запрос');
   }
 
   return query.trim();

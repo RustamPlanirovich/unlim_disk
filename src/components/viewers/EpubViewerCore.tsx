@@ -93,10 +93,10 @@ export default function EpubViewerCore({ url, darkMode = false }: EpubViewerProp
         borderTop: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
       }}>
         <button onClick={() => rendition?.prev()} disabled={navDisabled} style={btnStyle(navDisabled)}>
-          ← Previous
+          ← Назад
         </button>
         <button onClick={() => rendition?.next()} disabled={navDisabled} style={btnStyle(navDisabled)}>
-          Next →
+          Вперёд →
         </button>
       </div>
     </div>

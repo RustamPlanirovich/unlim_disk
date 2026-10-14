@@ -650,8 +650,12 @@ export default function Dashboard() {
           body: JSON.stringify({ name, path: folderPath, groupId: selectedGroupIdRef.current }),
         });
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          errors.push(data.error || `Не удалось создать папку "${name}"`);
+          const data = await res.json().catch(() => ({})) as { error?: string; code?: string };
+          // `parent/child` names the parent so the child has somewhere to go; a
+          // parent that is already there is what the user wanted, not an error.
+          const isExistingParent = data.code === 'FOLDER_EXISTS'
+            && folders.some(entry => entry.parent === (parent ? `${parent}/${name}` : name));
+          if (!isExistingParent) errors.push(data.error ?? `Не удалось создать папку "${name}"`);
         }
       } catch (e) {
         errors.push(e instanceof Error ? e.message : `Не удалось создать папку "${name}"`);

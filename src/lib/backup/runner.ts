@@ -485,17 +485,22 @@ async function runPass(sourceGroupId: string, targetGroupIds: string[], run: Bac
       return;
     }
     if (isAuthKeyError(err)) {
-      // Dead/expired session: stop immediately with a clear message instead of
-      // letting GramJS loop forever on reconnects. Drop the bad session so the
-      // user is forced to re-authenticate.
-      await handleDeadSession().catch(() => {});
-      state.status = 'failed';
-      state.errors.push('Telegram session expired or was revoked (AUTH_KEY_UNREGISTERED). Please log in again.');
+      // Dead/expired session: stop instead of letting GramJS loop on reconnects.
+      // With other accounts still in the pool only that one is dropped, and the
+      // run is resumable — it used to fail outright with "please log in again"
+      // although the remaining accounts could carry on. Only with no usable
+      // account left is it a failure that needs a new login.
+      const noSessionsLeft = await handleDeadSession().catch(() => true);
+      state.status = noSessionsLeft ? 'failed' : 'interrupted';
+      state.errors.push(noSessionsLeft
+        ? 'Сессия Telegram истекла или отозвана, других аккаунтов нет. Войдите заново в настройках.'
+        : 'Одна из сессий Telegram отозвана и отключена; бэкап можно продолжить на остальных аккаунтах.');
       writeState(state);
+      const eventType = noSessionsLeft ? 'backup_failed' : 'backup_interrupted';
       const authPayload = { sourceGroupId, targetGroupIds, status: state.status, error: 'AUTH_KEY_UNREGISTERED' };
-      logBackupEvent('error', 'backup_failed', authPayload);
-      insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType: 'backup_failed', timestamp: Date.now(), payload: authPayload });
-      notifyBackupEvent('failed', authPayload).catch(() => {});
+      logBackupEvent('error', eventType, authPayload);
+      insertBackupEvent({ id: randomUUID(), groupId: sourceGroupId, eventType, timestamp: Date.now(), payload: authPayload });
+      notifyBackupEvent(noSessionsLeft ? 'failed' : 'interrupted', authPayload).catch(() => {});
       return;
     }
     const message = messageOf(err);

@@ -119,6 +119,8 @@ npm install react-window react-window-infinite-loader
 - Поддержка grid и list режимов
 
 #### 3.2 Оптимизация кэша сообщений
+> Неактуально: модуль удалён, кэш никто не читал.
+
 **Обновить:** `src/lib/messageCache.ts`
 - Ограничение размера кэша (max 1000 сообщений в памяти)
 - LRU (Least Recently Used) стратегия

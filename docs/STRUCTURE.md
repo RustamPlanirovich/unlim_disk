@@ -79,8 +79,7 @@ components/
 ```
 lib/
 ├── telegram/       # Всё про Telegram MTProto
-│   ├── client.ts               # Singleton TelegramClient + auth
-│   └── messageCache.ts         # Кэш списка сообщений (файлы)
+│   └── client.ts               # Singleton TelegramClient + auth
 │
 ├── upload/         # Upload pipeline
 │   ├── uploadQueue.ts          # Только тип строки старой серверной очереди (нужен миграции в state/db)
