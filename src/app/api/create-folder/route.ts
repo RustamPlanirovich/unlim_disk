@@ -3,7 +3,7 @@ import { getTelegramClient } from "@/lib/telegram/client";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { validateFolderName, validatePath, ValidationError } from "@/lib/core/validation";
 import { addFolder } from "@/lib/diskIndex/operations";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { resolveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { requireAdmin } from "@/lib/auth/access";
 
@@ -11,8 +11,14 @@ export async function POST(req: NextRequest) {
   const guard = await requireAdmin(req);
   if (!guard.ok) return guard.response;
   try {
-    const { name, path = '/' } = await req.json();
-    const groupId = getActiveGroupId();
+    const { name, path = '/', groupId: requestedGroupId } = await req.json();
+    // The disk being browsed. A new folder may still default to the active
+    // disk — it touches no existing id — but the drive now always names one:
+    // without it a folder made while viewing disk B appeared on disk A.
+    const groupId = resolveGroupId(requestedGroupId);
+    if (groupId === null) {
+      return NextResponse.json({ error: "Unknown groupId" }, { status: 400 });
+    }
 
     if (!name) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });

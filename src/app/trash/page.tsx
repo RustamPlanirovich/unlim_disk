@@ -27,21 +27,34 @@ export default function TrashPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // The disk whose trash is shown. Empty until the server names its default:
+  // restore and purge act on ids, and an id means nothing without its disk.
+  const [groupId, setGroupId] = useState("");
+  const [disks, setDisks] = useState<Array<{ id: string; name: string }>>([]);
   const { pushNotice } = useNotification();
 
-  const fetchTrash = useCallback(async () => {
+  const fetchTrash = useCallback(async (disk: string) => {
     setLoading(true);
     try {
-      const res = await fetch("/api/trash");
-      const data = await res.json();
-      setItems(data.items || []);
+      const query = disk !== "" ? `?groupId=${encodeURIComponent(disk)}` : "";
+      const res = await fetch(`/api/trash${query}`);
+      if (!res.ok) throw new Error();
+      const data = await res.json() as {
+        items?: TrashItem[];
+        disks?: Array<{ id: string; name: string }>;
+        groupId?: string;
+      };
+      setItems(data.items ?? []);
+      setDisks(data.disks ?? []);
+      if (data.groupId !== undefined) setGroupId(data.groupId);
+      setSelected(new Set());
     } catch {
       pushNotice("Не удалось загрузить корзину", "error");
     }
     setLoading(false);
   }, [pushNotice]);
 
-  useEffect(() => { fetchTrash(); }, [fetchTrash]);
+  useEffect(() => { fetchTrash(""); }, [fetchTrash]);
 
   const toggleSelect = (id: number) => {
     setSelected(prev => {
@@ -56,7 +69,7 @@ export default function TrashPage() {
       const res = await fetch("/api/trash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "restore", ids }),
+        body: JSON.stringify({ action: "restore", ids, groupId }),
       });
       if (!res.ok) throw new Error();
       setItems(prev => prev.filter(i => !ids.includes(i.id)));
@@ -74,7 +87,7 @@ export default function TrashPage() {
       const res = await fetch("/api/trash", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "purge", ids }),
+        body: JSON.stringify({ action: "purge", ids, groupId }),
       });
       if (!res.ok) throw new Error();
       setItems(prev => prev.filter(i => !ids.includes(i.id)));
@@ -122,6 +135,19 @@ export default function TrashPage() {
             <span>Корзина</span>
           </div>
           <div className={styles['headerActions']}>
+            {/* Только при нескольких дисках: с одним выбирать нечего. */}
+            {disks.length > 1 && (
+              <select
+                className={styles['diskSelect']}
+                value={groupId}
+                onChange={e => { setGroupId(e.target.value); fetchTrash(e.target.value); }}
+                aria-label="Диск"
+              >
+                {disks.map(disk => (
+                  <option key={disk.id} value={disk.id}>{disk.name}</option>
+                ))}
+              </select>
+            )}
             {items.length > 0 && (
               <>
                 <button className={styles['btnSecondary']} onClick={() => restore(items.map(i => i.id))}>

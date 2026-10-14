@@ -286,9 +286,11 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
+        // The listing names each item's disk; ids mean nothing without it.
+        const diskParam = item.groupId ? `&groupId=${encodeURIComponent(item.groupId)}` : '';
         const streamUrl = item.isChunked
-          ? `${API_BASE}/stream?ids=${item.chunkIds.join(',')}`
-          : `${API_BASE}/stream?id=${item.id}`;
+          ? `${API_BASE}/stream?ids=${item.chunkIds.join(',')}${diskParam}`
+          : `${API_BASE}/stream?id=${item.id}${diskParam}`;
 
         const upstream = await fetch(streamUrl, { headers: apiHeaders() });
         if (!upstream.ok || !upstream.body) {
@@ -424,7 +426,7 @@ const server = http.createServer(async (req, res) => {
         const delRes = await fetch(`${API_BASE}/delete`, {
           method: 'POST',
           headers: apiHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ ids: idsToDelete }),
+          body: JSON.stringify({ ids: idsToDelete, groupId: item.groupId }),
         });
 
         // Invalidate parent cache
@@ -471,7 +473,7 @@ const server = http.createServer(async (req, res) => {
         const mvRes = await fetch(`${API_BASE}/move`, {
           method: 'POST',
           headers: apiHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ ids: idsToMove, filename: newFilename, newPath: newParentPath }),
+          body: JSON.stringify({ ids: idsToMove, filename: newFilename, newPath: newParentPath, groupId: item.groupId }),
         });
 
         // Invalidate caches

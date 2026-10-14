@@ -191,11 +191,20 @@ export default function Dashboard() {
       .catch(() => setCanShare(false));
   }, []);
 
+  // Stars for the disk on screen. Without a disk the list was the union of every
+  // disk's ids, so a file here lit up because a different file elsewhere shared
+  // its id — and it was never re-read when the disk changed.
   useEffect(() => {
-    fetch('/api/favorites').then(r => r.json()).then(d => {
-      setFavoriteIds(new Set((d.ids || []) as number[]));
-    }).catch(() => {});
-  }, []);
+    if (!selectedGroupId) return;
+    let cancelled = false;
+    fetch(`/api/favorites?groupId=${encodeURIComponent(selectedGroupId)}`)
+      .then(r => (r.ok ? r.json() : { ids: [] }))
+      .then(d => {
+        if (!cancelled) setFavoriteIds(new Set((d.ids || []) as number[]));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedGroupId]);
 
   const toggleFavorite = async (item: DriveItem) => {
     const isFav = favoriteIds.has(item.id);
@@ -206,11 +215,12 @@ export default function Dashboard() {
       return next;
     });
     try {
-      await fetch('/api/favorites', {
+      const res = await fetch('/api/favorites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, itemId: item.id, groupId: selectedGroupId }),
+        body: JSON.stringify({ action, itemId: item.id, groupId: item.groupId ?? selectedGroupId }),
       });
+      if (!res.ok) throw new Error();
     } catch {
       setFavoriteIds(prev => {
         const next = new Set(prev);
@@ -229,7 +239,7 @@ export default function Dashboard() {
       const res = await fetch('/api/metadata', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: idsToUpdate, path: item.path, isBroken: nextValue }),
+        body: JSON.stringify({ ids: idsToUpdate, groupId: item.groupId ?? selectedGroupIdRef.current, path: item.path, isBroken: nextValue }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -358,6 +368,7 @@ export default function Dashboard() {
   // Text editor
   const textEditor = useTextEditor({
     currentPath,
+    groupId: selectedGroupId,
     onSaved: async () => { await fetchItems(currentPath, '', true); },
     pushNotice,
   });
@@ -574,7 +585,7 @@ export default function Dashboard() {
         const res = await fetch("/api/create-folder", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, path: folderPath }),
+          body: JSON.stringify({ name, path: folderPath, groupId: selectedGroupIdRef.current }),
         });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
@@ -606,7 +617,7 @@ export default function Dashboard() {
       const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: idsToDelete, force }),
+        body: JSON.stringify({ ids: idsToDelete, force, groupId: item.groupId ?? selectedGroupIdRef.current }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -753,7 +764,7 @@ export default function Dashboard() {
       const res = await fetch("/api/metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: idsToUpdate, path: metadataContext.path, ...metaForm, tags: metaForm.tags.split(',').map(tag => tag.trim()).filter(Boolean) }),
+        body: JSON.stringify({ ids: idsToUpdate, groupId: metadataContext.groupId ?? selectedGroupIdRef.current, path: metadataContext.path, ...metaForm, tags: metaForm.tags.split(',').map(tag => tag.trim()).filter(Boolean) }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -935,7 +946,7 @@ export default function Dashboard() {
       const res = await fetch("/api/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: allIds, force }),
+        body: JSON.stringify({ ids: allIds, force, groupId: selectedGroupIdRef.current }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

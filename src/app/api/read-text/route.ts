@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { resolveGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
 import { checkItemAccess } from "@/lib/auth/access";
 import { Buffer } from "buffer";
@@ -13,7 +13,8 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
-    const groupId = searchParams.get('groupId') || getActiveGroupId();
+    // Validated, not taken as given; the editor names the disk it opened from.
+    const groupId = resolveGroupId(searchParams.get('groupId'));
 
     if (!id || !groupId) {
       return NextResponse.json({ error: "Missing params" }, { status: 400 });

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { browsableDisksFor, canAccessItem, canUseSection, defaultGroupIdFor, getAccessProfile, isAdminRequest } from '@/lib/auth/access';
 import { ensureDiskIndexReady, invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex, queueIndexBackup } from '@/lib/diskIndex/storage';
 import { countGroupFiles, listGroupFiles, updateFileMetadata } from '@/lib/diskIndex/db';
-import { getActiveGroupId, loadGroups, resolveGroupId } from '@/lib/groups/storage';
+import { getActiveGroupId, loadGroups, requireNamedGroupId } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 import { createLogger } from '@/lib/logger';
 import { syncBookSearchIndex, syncBookSearchIndexForIds } from '@/lib/books/indexer';
@@ -59,9 +59,10 @@ export async function GET(req: NextRequest) {
 
       const total = await countGroupFiles(groupId);
       const page = await listGroupFiles(groupId, { limit, offset });
-      const items = profile.role === 'admin' ? page : page.filter(item => canAccessItem(profile, item));
+      const visible = profile.role === 'admin' ? page : page.filter(item => canAccessItem(profile, item));
+      const items = visible.map(item => ({ ...item, groupId }));
 
-      return NextResponse.json({ items, offset, limit, total, hasMore: offset + page.length < total });
+      return NextResponse.json({ groupId, items, offset, limit, total, hasMore: offset + page.length < total });
     }
 
     const index = await loadDiskIndex(groupId);
@@ -69,8 +70,10 @@ export async function GET(req: NextRequest) {
     // The whole index used to go out verbatim. That was invisible while the
     // library was admin-only, but a plain user reaches this now, so their path
     // ACL has to be applied here too — not just in /api/files.
+    // The full index is tens of megabytes, so its disk is named once rather
+    // than on every row; a caller that opens an item from it stamps it on.
     if (profile.role === 'admin') {
-      return NextResponse.json(index);
+      return NextResponse.json({ ...index, groupId });
     }
 
     const items: typeof index.items = {};
@@ -79,7 +82,7 @@ export async function GET(req: NextRequest) {
       if (visible.length > 0) items[path] = visible;
     }
 
-    return NextResponse.json({ ...index, items });
+    return NextResponse.json({ ...index, groupId, items });
   } catch (error) {
     return handleApiError(error, 'disk-index GET');
   }
@@ -140,9 +143,9 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'ids required' }, { status: 400 });
     }
     // See /api/metadata: the disk is part of what identifies these items.
-    const groupId = resolveGroupId(requestedGroupId);
-    if (!groupId) {
-      return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
+    const groupId = requireNamedGroupId(requestedGroupId);
+    if (groupId === null) {
+      return NextResponse.json({ error: 'groupId is required' }, { status: 400 });
     }
 
     const ALLOWED = ['filename', 'author', 'year', 'description', 'coverUrl', 'category', 'path', 'tags', 'isBroken'];

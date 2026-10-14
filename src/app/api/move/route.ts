@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { rewriteMessageMetadata } from "@/lib/drive/messageMetadata";
 import { validatePath, validateFilename, ValidationError } from "@/lib/core/validation";
 import { moveItems } from "@/lib/diskIndex/operations";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { requireNamedGroupId } from "@/lib/groups/storage";
 import { requireAdmin } from "@/lib/auth/access";
 
 export async function POST(req: NextRequest) {
@@ -10,9 +10,10 @@ export async function POST(req: NextRequest) {
   if (!guard.ok) return guard.response;
   try {
     const { id, ids, filename, newPath, groupId: requestedGroupId } = await req.json();
-    const groupId = typeof requestedGroupId === 'string' && requestedGroupId.trim()
-      ? requestedGroupId.trim()
-      : getActiveGroupId();
+    // Named and known: the id was taken as given (any string) and otherwise
+    // replaced by the active disk — see requireNamedGroupId.
+    const groupId = requireNamedGroupId(requestedGroupId);
+    if (groupId === null) return NextResponse.json({ error: "groupId is required" }, { status: 400 });
     const idsToMove = ids || (id ? [id] : []);
 
     if (idsToMove.length === 0 || !filename || newPath === undefined) {

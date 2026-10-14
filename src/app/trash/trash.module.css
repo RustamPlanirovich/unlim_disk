@@ -64,6 +64,17 @@
   gap: 8px;
 }
 
+.diskSelect {
+  padding: 7px 10px;
+  border: 1px solid var(--neu-border);
+  border-radius: var(--neu-radius-sm);
+  background: var(--neu-surface);
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.85rem;
+  cursor: pointer;
+  max-width: 220px;
+}
+
 .content {
   flex: 1;
   overflow-y: auto;

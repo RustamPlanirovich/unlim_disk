@@ -54,6 +54,13 @@ export interface UploadQueueItem {
   lastProgressAt?: number | undefined;
   isResuming?: boolean | undefined;
   destination?: UploadDestination | undefined;
+  /**
+   * The disk this file goes to, fixed when it is queued. It used to be one value
+   * for the whole provider, overwritten by every enqueue — so switching disks and
+   * dropping one more file sent the rest of the queue, and the remaining chunks
+   * of the file in flight, to the new disk.
+   */
+  groupId?: string | undefined;
 }
 
 interface UploadContextValue {
@@ -136,7 +143,6 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
   const uploadWorkerRunningRef = useRef(false);
   const uploadQueuePausedRef = useRef(false);
   const currentPathRef = useRef('/');
-  const groupIdRef = useRef('');
   const foldersToRefreshRef = useRef<Set<string>>(new Set());
   const refreshCallbacksRef = useRef<Set<(path: string, item?: DriveItem) => void>>(new Set());
   const activeUploadControllersRef = useRef<Map<string, AbortController>>(new Map());
@@ -249,11 +255,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     const setActiveChunkUpload = (
       id: string,
       uploadId: string,
+      groupId: string | undefined,
       sessionKey?: string,
       legacySessionKey?: string,
     ) => {
       const activeUpload: ActiveChunkUpload = { uploadId };
-      if (groupIdRef.current) activeUpload.groupId = groupIdRef.current;
+      if (groupId !== undefined) activeUpload.groupId = groupId;
       if (sessionKey) activeUpload.sessionKey = sessionKey;
       if (legacySessionKey) activeUpload.legacySessionKey = legacySessionKey;
       activeChunkUploadsRef.current.set(id, activeUpload);
@@ -340,7 +347,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         if (!next) break;
 
         updateQueueItem(next.id, { status: 'uploading', progressPercent: 0, error: undefined });
-        const { file, targetPath, id } = next;
+        const { file, targetPath, id, groupId } = next;
         const endpoints = UPLOAD_ENDPOINTS[next.destination ?? 'shared'];
         let uploadedItem: DriveItem | undefined;
 
@@ -367,7 +374,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             const storedUploadId = sessionStorage.getItem(sessionKey) ?? sessionStorage.getItem(legacySessionKey);
             let uploadId = storedUploadId ?? crypto.randomUUID();
             const fileStartTime = Date.now();
-            setActiveChunkUpload(id, uploadId, sessionKey, legacySessionKey);
+            setActiveChunkUpload(id, uploadId, groupId, sessionKey, legacySessionKey);
 
             setUploadPhase(id, {
               phase: 'checking-session',
@@ -395,7 +402,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 if (sessionData.exists && sessionData.compatible === false) {
                   uploadId = crypto.randomUUID();
                   sessionStorage.setItem(sessionKey, uploadId);
-                  setActiveChunkUpload(id, uploadId, sessionKey, legacySessionKey);
+                  setActiveChunkUpload(id, uploadId, groupId, sessionKey, legacySessionKey);
                   setUploadPhase(id, {
                     phase: 'checking-session',
                     phaseLabel: 'Схема чанков изменилась, начинаем новую сессию...',
@@ -405,7 +412,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 } else if (sessionData.exists && sessionData.status !== 'completed') {
                   if (typeof sessionData.uploadId === 'string' && sessionData.uploadId) {
                     uploadId = sessionData.uploadId;
-                    setActiveChunkUpload(id, uploadId, sessionKey, legacySessionKey);
+                    setActiveChunkUpload(id, uploadId, groupId, sessionKey, legacySessionKey);
                   }
                   uploadedChunkIndexes = new Set<number>(sessionData.uploadedChunkIndexes ?? []);
                 }
@@ -466,7 +473,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               const formData = new FormData();
               formData.append('file', new File([chunkBlob], `${file.name}.part${chunkIndex}`));
               formData.append('path', targetPath);
-              if (groupIdRef.current) formData.append('groupId', groupIdRef.current);
+              if (groupId !== undefined) formData.append('groupId', groupId);
               formData.append('chunkMetadata', JSON.stringify({
                 filename: file.name, path: targetPath, uploadId,
                 chunkIndex, totalChunks, originalSize: file.size,
@@ -526,7 +533,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 uploadId,
-                groupId: groupIdRef.current || undefined,
+                groupId,
               }),
             });
             if (!finalizeRes.ok) {
@@ -552,8 +559,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             formData.append('file', file);
             formData.append('path', targetPath);
             formData.append('uploadId', uploadId);
-            if (groupIdRef.current) formData.append('groupId', groupIdRef.current);
-            setActiveChunkUpload(id, uploadId);
+            if (groupId !== undefined) formData.append('groupId', groupId);
+            setActiveChunkUpload(id, uploadId, groupId);
 
             throwIfCanceled(id);
             const controller = new AbortController();
@@ -663,7 +670,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     destination: UploadDestination = 'shared',
   ) => {
     if (files.length === 0) return;
-    if (groupId !== undefined) groupIdRef.current = groupId;
+    // A personal upload's disk is decided by the server from the account.
+    const itemGroupId = destination === 'personal' ? undefined : groupId;
 
     let filesToUpload = files;
     try {
@@ -671,9 +679,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       // A personal upload must not ask the shared endpoint: it would be answered
       // about a folder the user cannot see, and every name would look free.
       const listing = destination === 'personal' ? '/api/my/files' : '/api/files';
-      const groupParam = destination === 'personal' || !groupIdRef.current
+      const groupParam = itemGroupId === undefined
         ? ''
-        : `&groupId=${encodeURIComponent(groupIdRef.current)}`;
+        : `&groupId=${encodeURIComponent(itemGroupId)}`;
       const res = await fetch(`${listing}?path=${encodeURIComponent(targetPath)}${groupParam}`);
       const data = await res.json();
       const existingNames = new Set<string>(
@@ -703,6 +711,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       speedBps: 0,
       timeRemainingSec: 0,
       destination,
+      groupId: itemGroupId,
     }));
 
     uploadQueueRef.current = [...uploadQueueRef.current, ...newItems];

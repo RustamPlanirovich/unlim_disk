@@ -455,7 +455,11 @@ export default function BookAnalyticsPage() {
       if (!indexRes.ok || !recommendationsRes.ok) throw new Error("Не удалось загрузить данные");
       const index = await indexRes.json();
       const recommendationData = await recommendationsRes.json();
-      const allItems: DiskItem[] = Object.values(index.items as Record<string, DiskItem[]>).flat();
+      // The full index names its disk once, not per row; the reader needs it on
+      // the book itself, or its stream link falls back to the default disk.
+      const indexGroupId: string | undefined = typeof index.groupId === "string" ? index.groupId : undefined;
+      const allItems: DiskItem[] = Object.values(index.items as Record<string, DiskItem[]>).flat()
+        .map(item => item.type === "file" && indexGroupId !== undefined ? { ...item, groupId: indexGroupId } : item);
       const allBooks = allItems.filter(isBook);
       setDiskItems(allItems);
       setBooks(allBooks);

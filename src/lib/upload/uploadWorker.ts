@@ -205,10 +205,11 @@ class UploadWorker {
   }
 
   private async uploadItem(item: QueueItem): Promise<void> {
-    const groupId = process.env['TELEGRAM_GROUP_ID'];
-    if (!groupId) {
-      throw new Error('TELEGRAM_GROUP_ID not configured');
-    }
+    // One disk for both the message and its index row, resolved once. The send
+    // used to go to the env TELEGRAM_GROUP_ID while the row went to the active
+    // disk, so once those differed the row named a message id from another
+    // group — and purging it later deleted an unrelated message.
+    const groupId = getActiveGroupId();
 
     // Apply rate limiting
     const rateLimiter = getRateLimiter();
@@ -254,7 +255,6 @@ class UploadWorker {
         // Chunked files are assembled by the caller after all chunks complete
         if (item.chunkIndex === undefined) {
           try {
-            const groupId = getActiveGroupId();
             const doc = (sentMessage as any).media?.document;
             const size = parseInt(doc?.size || '0') || item.size;
             const mimeType = doc?.mimeType || item.mimeType;

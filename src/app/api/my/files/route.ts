@@ -104,10 +104,12 @@ export async function GET(req: NextRequest) {
       listScope,
     );
 
+    // The personal disk need not be the active one; the item says which it is,
+    // so its stream link reaches the right file.
     const items = pageItems.map(item => {
-      if (item.type !== 'folder') return item;
+      if (item.type !== 'folder') return { ...item, groupId: scope.groupId };
       const stats = folderStats.get(itemFullPath(item)) ?? { fileCount: 0, folderSize: 0 };
-      return { ...item, fileCount: stats.fileCount, folderSize: stats.folderSize };
+      return { ...item, groupId: scope.groupId, fileCount: stats.fileCount, folderSize: stats.folderSize };
     });
 
     const quota = await getQuotaSnapshot(scope.owner);

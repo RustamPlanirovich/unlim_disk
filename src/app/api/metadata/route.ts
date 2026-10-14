@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isAdminRequest } from "@/lib/auth/access";
 import { rewriteMessageMetadata } from "@/lib/drive/messageMetadata";
 import { validateMetadata, sanitizeMetadata, ValidationError } from "@/lib/core/validation";
-import { resolveGroupId } from "@/lib/groups/storage";
+import { requireNamedGroupId } from "@/lib/groups/storage";
 import { createLogger } from "@/lib/logger";
 import { updateFileMetadata } from "@/lib/diskIndex/db";
 import { invalidateDiskIndexCache } from "@/lib/diskIndex/storage";
@@ -21,9 +21,11 @@ export async function POST(req: NextRequest) {
     // Same reason as /api/delete: an id without its disk names a different file
     // on every other disk, so an edit to a book on the secondary disk would
     // rewrite an unrelated one on the primary.
-    const groupId = resolveGroupId(requestedGroupId);
-    if (!groupId) {
-      return NextResponse.json({ error: "Unknown groupId" }, { status: 400 });
+    // Required, not defaulted: the drive page never sent it, so the fallback
+    // to the active disk is how that rewrite actually happened.
+    const groupId = requireNamedGroupId(requestedGroupId);
+    if (groupId === null) {
+      return NextResponse.json({ error: "groupId is required" }, { status: 400 });
     }
 
     const idsToUpdate = ids || (id ? [id] : []);

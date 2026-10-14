@@ -7,9 +7,15 @@ interface UseBookUploadOptions {
   onUploadComplete: () => void;
   /** A plain user cannot upload — /api/upload is admin-only — so drag-and-drop stays off too. */
   disabled: boolean;
+  /**
+   * The disk the library is showing, or undefined for "all disks" — then the
+   * server's default. Uploads used to inherit whichever disk the drive page
+   * had last queued for.
+   */
+  groupId?: string | undefined;
 }
 
-export function useBookUpload({ onUploadComplete, disabled }: UseBookUploadOptions) {
+export function useBookUpload({ onUploadComplete, disabled, groupId }: UseBookUploadOptions) {
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
   const { enqueueFiles, registerRefresh, setCurrentPath } = useUpload();
@@ -20,9 +26,9 @@ export function useBookUpload({ onUploadComplete, disabled }: UseBookUploadOptio
     if (!files || files.length === 0) return;
 
     setCurrentPath('/');
-    await enqueueFiles(Array.from(files), '/');
+    await enqueueFiles(Array.from(files), '/', groupId);
     e.target.value = '';
-  }, [disabled, enqueueFiles, setCurrentPath]);
+  }, [disabled, enqueueFiles, groupId, setCurrentPath]);
 
   const handleDragEnter = useCallback((e: DragEvent) => {
     e.preventDefault(); e.stopPropagation();

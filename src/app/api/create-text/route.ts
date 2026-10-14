@@ -11,7 +11,7 @@ import {
   validatePath,
   ValidationError,
 } from "@/lib/core/validation";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { resolveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { addItem } from "@/lib/diskIndex/operations";
 import { requireAdmin } from "@/lib/auth/access";
@@ -20,8 +20,12 @@ export async function POST(req: NextRequest) {
   const guard = await requireAdmin(req);
   if (!guard.ok) return guard.response;
   try {
-    const { filename, path = "/", content = "" } = await req.json();
-    const groupId = getActiveGroupId();
+    const { filename, path = "/", content = "", groupId: requestedGroupId } = await req.json();
+    // See /api/create-folder: creating may default, but the editor names the disk.
+    const groupId = resolveGroupId(requestedGroupId);
+    if (groupId === null) {
+      return NextResponse.json({ error: "Unknown groupId" }, { status: 400 });
+    }
 
     const validatedFilename = validateFilename(
       String(filename).endsWith(".txt") ? String(filename) : `${String(filename)}.txt`
@@ -74,6 +78,7 @@ export async function POST(req: NextRequest) {
         path: validatedPath,
         size: buffer.byteLength,
         mimeType: "text/plain",
+        groupId,
       },
     });
   } catch (error) {

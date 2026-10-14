@@ -71,6 +71,20 @@ export function resolveGroupId(requested: unknown): string | null {
   }
 }
 
+/**
+ * A disk id the request has to name, with no fallback at all.
+ *
+ * For anything that acts on existing message ids — delete, move, rename, edit,
+ * restore, purge. `resolveGroupId` fills a missing id with the active disk, and
+ * a client that forgot to send it then edits whatever file carries the same id
+ * there: the drive did exactly that while browsing a secondary disk. Creating
+ * something new may still default; changing something that exists may not.
+ */
+export function requireNamedGroupId(requested: unknown): string | null {
+  if (typeof requested !== 'string' || !requested.trim()) return null;
+  return resolveGroupId(requested);
+}
+
 export function getActiveGroupId(): string {
   const { groups } = loadGroups();
   const active = groups.find(g => g.role === 'active');

@@ -6,11 +6,13 @@ import { getItemStreamUrl } from '@/lib/drive/types';
 
 interface UseTextEditorOptions {
   currentPath: string;
+  /** The disk being browsed: where a new note is created. */
+  groupId: string;
   onSaved: () => Promise<void> | void;
   pushNotice: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEditorOptions) {
+export function useTextEditor({ currentPath, groupId, onSaved, pushNotice }: UseTextEditorOptions) {
   const [textEditorOpen, setTextEditorOpen] = useState(false);
   const [textEditorSaving, setTextEditorSaving] = useState(false);
   const [textEditorError, setTextEditorError] = useState<string | null>(null);
@@ -63,14 +65,14 @@ export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEdito
     const res = await fetch('/api/share/file', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileId: id, ttl: '30d' }),
+      body: JSON.stringify({ fileId: id, groupId: editingTextFile?.groupId ?? groupId, ttl: '30d' }),
     });
     const data = await res.json().catch(() => ({})) as { token?: string; error?: string };
     if (!res.ok || data.token === undefined || data.token === '') {
       throw new Error(data.error ?? 'Не удалось создать ссылку');
     }
     return `${window.location.origin}/api/share/text/${id}?token=${encodeURIComponent(data.token)}`;
-  }, []);
+  }, [editingTextFile, groupId]);
 
   const shareTextFile = useCallback(async () => {
     if (!savedTextFileId) {
@@ -131,7 +133,10 @@ export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEdito
     setSavedTextFileId(item.id);
     setEditingTextFile(item);
     try {
-      const response = await fetch(`/api/read-text?id=${item.id}`);
+      // The note's own disk: read-text otherwise reads the default one, where
+      // the same id is some other file.
+      const diskParam = item.groupId ? `&groupId=${encodeURIComponent(item.groupId)}` : '';
+      const response = await fetch(`/api/read-text?id=${item.id}${diskParam}`);
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
         throw new Error(errorData.error || 'Не удалось загрузить текстовый файл.');
@@ -159,6 +164,9 @@ export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEdito
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: editingTextFile?.id,
+          // An existing note is saved on the disk it came from; a new one on
+          // the disk being browsed.
+          groupId: editingTextFile?.groupId ?? groupId,
           filename: normalizedFilename,
           path: editingTextFile?.path || currentPath,
           content: textForm.content,
@@ -175,7 +183,7 @@ export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEdito
     } finally {
       setTextEditorSaving(false);
     }
-  }, [currentPath, editingTextFile, getNormalizedTextFilename, textForm, onSaved, pushNotice]);
+  }, [currentPath, editingTextFile, getNormalizedTextFilename, groupId, textForm, onSaved, pushNotice]);
 
   return {
     textEditorOpen,

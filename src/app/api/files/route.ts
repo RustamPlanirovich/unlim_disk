@@ -154,11 +154,15 @@ export async function GET(req: NextRequest) {
       { viewerUsername },
     );
 
+    // Every item carries its disk. Ids are message ids, unique per disk only, so
+    // an item without one could only be opened or edited "on the default disk" —
+    // which is how the drive streamed and edited the wrong file while browsing a
+    // secondary one.
     const items = pageItems.map(item => {
-      if (item.type !== 'folder') return item;
+      if (item.type !== 'folder') return { ...item, groupId };
       const folderPath = getItemPath(item);
       const stats = folderStats.get(folderPath) ?? { fileCount: 0, folderSize: 0 };
-      return { ...item, fileCount: stats.fileCount, folderSize: stats.folderSize };
+      return { ...item, groupId, fileCount: stats.fileCount, folderSize: stats.folderSize };
     });
 
     const filteredPaths = restrictFolders
@@ -168,6 +172,7 @@ export async function GET(req: NextRequest) {
     const totals = await getGroupTotals(groupId, { viewerUsername });
 
     return NextResponse.json({
+      groupId,
       items,
       totalCount: totals.totalCount,
       totalFileCount: totals.totalFileCount,

@@ -229,6 +229,7 @@ export default function LibraryPage() {
   const { isDragging, handleFileUpload } = useBookUpload({
     onUploadComplete: loadBooks,
     disabled: !canUpload,
+    groupId: selectedDisk || undefined,
   });
 
   // Books live in the same index as the drive, so a favourite is just the item

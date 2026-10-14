@@ -11,20 +11,42 @@ import {
   validatePath,
   ValidationError,
 } from "@/lib/core/validation";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { requireNamedGroupId } from "@/lib/groups/storage";
 import { addItem, removeItems } from "@/lib/diskIndex/operations";
+import { getItemById } from "@/lib/diskIndex/db";
 import { requireAdmin } from "@/lib/auth/access";
 
 export async function POST(req: NextRequest) {
   const guard = await requireAdmin(req);
   if (!guard.ok) return guard.response;
   try {
-    const { id, filename, path = "/", content = "" } = await req.json();
-    const groupId = getActiveGroupId();
+    const { id, filename, path = "/", content = "", groupId: requestedGroupId } = await req.json();
+    // Saving replaces the old message, revoked, so the id must name the file on
+    // the disk it is actually on: with the active disk assumed, saving a note
+    // opened from a secondary disk deleted whatever the active one held there.
+    const groupId = requireNamedGroupId(requestedGroupId);
+    if (groupId === null) {
+      return NextResponse.json({ error: "groupId is required" }, { status: 400 });
+    }
 
-    if (!id) {
+    const previousId = Number(id);
+    if (!Number.isInteger(previousId) || previousId <= 0) {
       return NextResponse.json({ error: "Missing required params" }, { status: 400 });
     }
+
+    // Only a text file is replaced. The id used to be deleted unseen — any
+    // message, a book or another user's upload, went with a revoke.
+    const previous = await getItemById(groupId, previousId);
+    if (previous?.type !== 'file') {
+      return NextResponse.json({ error: "File not found" }, { status: 404 });
+    }
+    const isText = previous.mimeType.startsWith('text/') || previous.filename.toLowerCase().endsWith('.txt');
+    if (previous.isChunked === true || !isText) {
+      return NextResponse.json({ error: "Only text files can be edited" }, { status: 400 });
+    }
+    // A personal note stays personal: the replacement used to be written with
+    // no owner, which made it a shared file.
+    const owner = previous.owner;
 
     const validatedFilename = validateFilename(
       String(filename).endsWith(".txt") ? String(filename) : `${String(filename)}.txt`
@@ -41,6 +63,7 @@ export async function POST(req: NextRequest) {
       mimeType: "text/plain",
       size: buffer.byteLength,
       shareType: "text",
+      ...(owner !== undefined ? { owner } : {}),
     });
 
     const client = await getTelegramClient();
@@ -51,26 +74,23 @@ export async function POST(req: NextRequest) {
       forceDocument: true,
     });
 
-    await client.deleteMessages(groupId, [Number(id)], { revoke: true });
-
     invalidateMessageCache();
 
-    if (sentMessage) {
-      try {
-        addItem(groupId, {
-          id: (sentMessage as any).id,
-          type: 'file',
-          filename: validatedFilename,
-          path: validatedPath,
-          size: buffer.byteLength,
-          mimeType: "text/plain",
-          date: (sentMessage as any).date || Math.floor(Date.now() / 1000),
-        });
-        removeItems(groupId, [Number(id)]);
-      } catch (indexErr: any) {
-        logger.error('Failed to update index for text file', { message: indexErr?.message || String(indexErr) });
-      }
-    }
+    // The new row first, the old message last: a failure in between leaves two
+    // copies of the note, never none.
+    await addItem(groupId, {
+      id: (sentMessage as any).id,
+      type: 'file',
+      filename: validatedFilename,
+      path: validatedPath,
+      size: buffer.byteLength,
+      mimeType: "text/plain",
+      date: (sentMessage as any).date || Math.floor(Date.now() / 1000),
+      ...(owner !== undefined ? { owner } : {}),
+    });
+    await client.deleteMessages(groupId, [previousId], { revoke: true });
+    invalidateMessageCache();
+    await removeItems(groupId, [previousId]);
 
     return NextResponse.json({
       success: true,
@@ -80,6 +100,7 @@ export async function POST(req: NextRequest) {
         path: validatedPath,
         size: buffer.byteLength,
         mimeType: "text/plain",
+        groupId,
       },
     });
   } catch (error) {
