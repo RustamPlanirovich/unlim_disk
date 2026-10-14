@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { addFavorite, removeFavorite, getFavoriteIdsByDisk, getFavoriteItems } from "@/lib/diskIndex/db";
+import { addFavorite, removeFavorite, getFavoriteIdsByDisk, getFavoriteItems, parseChunkIdsColumn } from "@/lib/diskIndex/db";
 import {
   browsableDisksFor, canAccessItem, canUseGroup, canUseSection, defaultGroupIdFor, requireProfile,
 } from "@/lib/auth/access";
@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
       author: row.author ?? undefined, year: row.year ?? undefined,
       coverUrl: row.cover_url ?? undefined, category: row.category ?? undefined,
       isChunked: Boolean(row.is_chunked),
-      chunkIds: row.chunk_ids ? JSON.parse(row.chunk_ids) : undefined,
+      chunkIds: parseChunkIdsColumn(row.chunk_ids),
     };
   });
 

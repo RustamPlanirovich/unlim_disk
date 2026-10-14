@@ -1651,10 +1651,15 @@ export async function getFileByAnyId(groupId: string, id: number): Promise<DiskI
         id = $2
         OR ${chunkIdsContain('$2')}
       )
-      LIMIT 1
     `,
     [groupId, id]);
-  return rows[0] ? deserializeRow(rows[0]) : null;
+  // No LIMIT in the query, on purpose: with `LIMIT 1` the planner expects a
+  // quick hit from a sequential scan and skips both indexes (measured: 15 ms
+  // seq scan vs 0.2 ms BitmapOr over the primary key and idx_items_chunk_ids
+  // on 20k rows). A message id belongs to one file, so at most a couple of rows
+  // come back; the exact id wins over a chunk-list match.
+  const row = rows.find(candidate => Number(candidate.id) === id) ?? rows[0];
+  return row ? deserializeRow(row) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2448,6 +2453,33 @@ function serializeItem(groupId: string, item: DiskIndexItem): Record<string, any
   };
 }
 
+/**
+ * The `chunk_ids` column as message ids, or undefined when it holds none.
+ *
+ * Never throws. The column is written by this code as a JSON array, but a group
+ * restored from its Telegram snapshot brings back whatever the snapshot held,
+ * and a bare JSON.parse here turned one malformed row into a 500 for the whole
+ * folder it sits in. Unreadable values read as "no chunk list", the same thing
+ * the chunk-id index (CHUNK_IDS_JSONB_SQL) makes of them.
+ */
+export function parseChunkIdsColumn(raw: unknown): number[] | undefined {
+  if (typeof raw !== 'string' || raw === '') return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed)) return undefined;
+  const ids = parsed.map(Number).filter(Number.isSafeInteger);
+  return ids.length > 0 ? ids : undefined;
+}
+
+function chunkIdsField(raw: unknown): { chunkIds?: number[] } {
+  const chunkIds = parseChunkIdsColumn(raw);
+  return chunkIds !== undefined ? { chunkIds } : {};
+}
+
 function deserializeRow(row: any): DiskIndexItem {
   if (row.type === 'folder') {
     return {
@@ -2475,7 +2507,7 @@ function deserializeRow(row: any): DiskIndexItem {
     category: row.category ?? undefined,
     isBroken: Boolean(row.is_broken),
     isChunked: Boolean(row.is_chunked),
-    chunkIds: row.chunk_ids ? JSON.parse(row.chunk_ids) : undefined,
+    ...chunkIdsField(row.chunk_ids),
     sourceGroupId: row.source_group_id ?? undefined,
     sourceMessageId: row.source_message_id ?? undefined,
     owner: row.owner_username ?? undefined,
