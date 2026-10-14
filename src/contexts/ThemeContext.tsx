@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
 import { generateMaterialPalette, extractDominantColor, ColorScheme } from "@/lib/theme/colorExtractor";
 import { useThemeDetection, ThemeMode } from "@/hooks/useThemeDetection";
+import { THEME_COLOR_STORAGE_KEY, THEME_MODE_STORAGE_KEY, THEME_VARS_CACHE_KEY } from "@/contexts/themeStorage";
 
 interface ThemeContextType {
   colorScheme: ColorScheme | null;
@@ -86,16 +87,27 @@ function applyColorScheme(scheme: ColorScheme, isDark: boolean) {
 
   root.setAttribute("data-theme", isDark ? "dark" : "light");
 
+  const vars: Record<string, string> = {};
   Object.entries(scheme).forEach(([key, value]) => {
-    const cssVarName = `--md-sys-color-${key.replace(/([A-Z])/g, "-$1").toLowerCase()}`;
-    root.style.setProperty(cssVarName, value);
+    vars[`--md-sys-color-${key.replace(/([A-Z])/g, "-$1").toLowerCase()}`] = String(value);
   });
+  vars["--neu-accent"] = scheme.primary;
+  vars["--neu-accent-strong"] = isDark ? scheme.inversePrimary : scheme.primary;
+  vars["--neu-accent-soft"] = scheme.primaryContainer;
+  vars["--primary-accent"] = scheme.primary;
+  vars["--primary-accent-hover"] = isDark ? scheme.inversePrimary : scheme.primary;
 
-  root.style.setProperty("--neu-accent", scheme.primary);
-  root.style.setProperty("--neu-accent-strong", isDark ? scheme.inversePrimary : scheme.primary);
-  root.style.setProperty("--neu-accent-soft", scheme.primaryContainer);
-  root.style.setProperty("--primary-accent", scheme.primary);
-  root.style.setProperty("--primary-accent-hover", isDark ? scheme.inversePrimary : scheme.primary);
+  for (const [name, value] of Object.entries(vars)) {
+    root.style.setProperty(name, value);
+  }
+
+  // Remembered for the boot script in the root layout, which replays it before
+  // the first paint of the next page load: this function only runs after
+  // hydration, and without the cache a custom palette (or the dark one) showed
+  // up a beat after everything else. Best effort — storage may be blocked.
+  try {
+    localStorage.setItem(THEME_VARS_CACHE_KEY, JSON.stringify({ dark: isDark, vars }));
+  } catch {}
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -105,8 +117,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const { systemPreference, timeBasedTheme } = useThemeDetection();
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem("theme-color");
-    const savedMode = (localStorage.getItem("theme-mode") || "auto") as ThemeMode;
+    const savedTheme = localStorage.getItem(THEME_COLOR_STORAGE_KEY);
+    const storedMode = localStorage.getItem(THEME_MODE_STORAGE_KEY);
+    const savedMode = (storedMode !== null && storedMode !== "" ? storedMode : "auto") as ThemeMode;
 
     setThemeModeState(savedMode);
 
@@ -142,7 +155,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setColorScheme(scheme);
       applyColorScheme(scheme, isDark);
 
-      localStorage.setItem("theme-color", dominantColor);
+      localStorage.setItem(THEME_COLOR_STORAGE_KEY, dominantColor);
     } catch (error) {
       console.error("Failed to extract color from image:", error);
     }
@@ -155,7 +168,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setColorScheme(scheme);
       applyColorScheme(scheme, isDark);
 
-      localStorage.setItem("theme-color", color);
+      localStorage.setItem(THEME_COLOR_STORAGE_KEY, color);
     } catch (error) {
       console.error("Failed to generate theme from color:", error);
     }
@@ -163,13 +176,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setThemeMode = (mode: ThemeMode) => {
     setThemeModeState(mode);
-    localStorage.setItem("theme-mode", mode);
+    localStorage.setItem(THEME_MODE_STORAGE_KEY, mode);
 
     const effectiveTheme = mode === "auto" ? systemPreference : mode;
     const newIsDark = effectiveTheme === "dark";
     setIsDark(newIsDark);
 
-    const savedColor = localStorage.getItem("theme-color");
+    const savedColor = localStorage.getItem(THEME_COLOR_STORAGE_KEY);
     const scheme = savedColor
       ? generateMaterialPalette(savedColor, newIsDark)
       : (newIsDark ? defaultDarkScheme : defaultLightScheme);
@@ -188,7 +201,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setColorScheme(defaultScheme);
     applyColorScheme(defaultScheme, isDark);
 
-    localStorage.removeItem("theme-color");
+    localStorage.removeItem(THEME_COLOR_STORAGE_KEY);
   };
 
   return (

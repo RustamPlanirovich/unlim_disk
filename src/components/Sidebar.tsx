@@ -61,13 +61,17 @@ export default function Sidebar({
 
   const activeGroup = groups.find(g => g.id === activeGroupId) ?? groups.find(g => g.role === "active");
 
+  // A collapsed sidebar shows icons only, which left every link without an
+  // accessible name — a screen reader announced a row of bare "link"s.
+  const iconOnlyLabel = (label: string) => (collapsed ? { "aria-label": label, title: label } : {});
+
   return (
     <>
       {mobileOpen && (
         <div className={styles['mobileOverlay']} onClick={onMobileClose} />
       )}
       <div className={`${styles['sidebar']} ${collapsed ? styles['collapsed'] : ""} ${mobileOpen ? styles['mobileOpen'] : ""}`}>
-        <button className={styles['mobileCloseBtn']} onClick={onMobileClose}>
+        <button className={styles['mobileCloseBtn']} onClick={onMobileClose} aria-label="Закрыть меню">
           <X size={24} />
         </button>
 
@@ -83,6 +87,8 @@ export default function Sidebar({
             className={styles['collapseBtn']}
             onClick={() => onCollapse(!collapsed)}
             title={collapsed ? "Развернуть" : "Свернуть"}
+            aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}
+            aria-expanded={!collapsed}
           >
             {collapsed ? <ChevronRightIcon size={18} /> : <ChevronLeft size={18} />}
           </button>
@@ -90,7 +96,7 @@ export default function Sidebar({
 
         <div className={styles['nav']}>
           {can("drive") && (
-            <Link href="/" className={`${styles['navItem']} ${isActive("drive") ? styles['active'] : ""}`}>
+            <Link href="/" className={`${styles['navItem']} ${isActive("drive") ? styles['active'] : ""}`} {...iconOnlyLabel("Мой диск")}>
               <HardDrive size={18} />
               {!collapsed && <span>Мой диск</span>}
             </Link>
@@ -101,50 +107,50 @@ export default function Sidebar({
               the tab to an admin only leads to a page that explains it cannot
               serve them. */}
           {isAdmin === false && can("personal") && (
-            <Link href="/my" className={`${styles['navItem']} ${isActive("personal") ? styles['active'] : ""}`}>
+            <Link href="/my" className={`${styles['navItem']} ${isActive("personal") ? styles['active'] : ""}`} {...iconOnlyLabel("Мои файлы")}>
               <FolderLock size={18} />
               {!collapsed && <span>Мои файлы</span>}
             </Link>
           )}
           {can("books") && (
-            <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`}>
+            <Link href="/books" className={`${styles['navItem']} ${isActive("books") ? styles['active'] : ""}`} {...iconOnlyLabel("Библиотека")}>
               <BookOpen size={18} />
               {!collapsed && <span>Библиотека</span>}
             </Link>
           )}
           {can("books") && (
-            <Link href="/books/collections" className={`${styles['navItem']} ${isActive("collections") ? styles['active'] : ""}`}>
+            <Link href="/books/collections" className={`${styles['navItem']} ${isActive("collections") ? styles['active'] : ""}`} {...iconOnlyLabel("Подборки")}>
               <Library size={18} />
               {!collapsed && <span>Подборки</span>}
             </Link>
           )}
           {isAdmin && (
             <>
-              <Link href="/books/analytics" className={`${styles['navItem']} ${isActive("aiAnalytics") ? styles['active'] : ""}`}>
+              <Link href="/books/analytics" className={`${styles['navItem']} ${isActive("aiAnalytics") ? styles['active'] : ""}`} {...iconOnlyLabel("AI-аналитика")}>
                 <Sparkles size={18} />
                 {!collapsed && <span>AI-аналитика</span>}
               </Link>
-              <Link href="/backup" className={`${styles['navItem']} ${isActive("backup") ? styles['active'] : ""}`}>
+              <Link href="/backup" className={`${styles['navItem']} ${isActive("backup") ? styles['active'] : ""}`} {...iconOnlyLabel("Бэкап")}>
                 <Shield size={18} />
                 {!collapsed && <span>Бэкап</span>}
                 {isRunning && (
-                  <span className={styles['backupBadge']} title="Идёт резервное копирование">
+                  <span className={styles['backupBadge']} title="Идёт резервное копирование" role="img" aria-label="Идёт резервное копирование">
                     <Loader2 size={13} className={styles['spin']} />
                   </span>
                 )}
               </Link>
-              <Link href="/settings" className={`${styles['navItem']} ${isActive("settings") ? styles['active'] : ""}`}>
+              <Link href="/settings" className={`${styles['navItem']} ${isActive("settings") ? styles['active'] : ""}`} {...iconOnlyLabel("Настройки")}>
                 <Settings size={18} />
                 {!collapsed && <span>Настройки</span>}
               </Link>
-              <Link href="/trash" className={`${styles['navItem']} ${isActive("trash") ? styles['active'] : ""}`}>
+              <Link href="/trash" className={`${styles['navItem']} ${isActive("trash") ? styles['active'] : ""}`} {...iconOnlyLabel("Корзина")}>
                 <Trash2 size={18} />
                 {!collapsed && <span>Корзина</span>}
               </Link>
             </>
           )}
           {can("favorites") && (
-            <Link href="/favorites" className={`${styles['navItem']} ${isActive("favorites") ? styles['active'] : ""}`}>
+            <Link href="/favorites" className={`${styles['navItem']} ${isActive("favorites") ? styles['active'] : ""}`} {...iconOnlyLabel("Избранное")}>
               <Star size={18} />
               {!collapsed && <span>Избранное</span>}
             </Link>
@@ -152,7 +158,12 @@ export default function Sidebar({
 
           {!collapsed && groups.length > 0 && onSwitchGroup && (
             <div className={styles['groupSwitcher']}>
-              <button className={styles['groupSwitcherBtn']} onClick={() => onGroupsOpen?.(!groupsOpen)}>
+              <button
+                className={styles['groupSwitcherBtn']}
+                onClick={() => onGroupsOpen?.(!groupsOpen)}
+                aria-expanded={groupsOpen === true}
+                aria-label={`Диск: ${activeGroup?.name ?? "нет активной группы"}. Выбрать другой диск`}
+              >
                 <HardDrive size={15} />
                 <span className={styles['groupSwitcherName']}>{activeGroup?.name || "Нет активной группы"}</span>
                 <ChevronDown size={14} className={groupsOpen ? styles['groupChevronOpen'] : ""} />

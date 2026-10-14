@@ -584,7 +584,7 @@ export default function SettingsPage() {
 
       <div className={styles['main']}>
         <div className={styles['header']}>
-          <button className={styles['hamburgerBtn']} onClick={() => setMobileMenuOpen(true)}><Menu size={24} /></button>
+          <button className={styles['hamburgerBtn']} onClick={() => setMobileMenuOpen(true)} title="Открыть меню" aria-label="Открыть меню"><Menu size={24} /></button>
           <h1 className={styles['title']}><Settings size={22} /> Настройки</h1>
         </div>
 
@@ -621,7 +621,7 @@ export default function SettingsPage() {
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>Подключение аккаунта</span>
-                  <button className={styles['btnSecondary']} onClick={() => { setShowAddSession(false); resetAddForm(); }} style={{ padding: '2px 4px', border: 0 }}>
+                  <button className={styles['btnSecondary']} onClick={() => { setShowAddSession(false); resetAddForm(); }} style={{ padding: '2px 4px', border: 0 }} title="Закрыть" aria-label="Закрыть подключение аккаунта">
                     <X size={16} />
                   </button>
                 </div>
@@ -770,6 +770,7 @@ export default function SettingsPage() {
                             className={styles['btnSecondary']}
                             onClick={() => toggleSessionPause(s)}
                             title={isPaused ? "Возобновить" : "Временно отправить отдыхать"}
+                            aria-label={isPaused ? `Возобновить аккаунт ${name}` : `Поставить аккаунт ${name} на паузу`}
                             style={{ padding: '6px' }}
                           >
                             {isPaused ? <Play size={14} /> : <Pause size={14} />}
@@ -777,6 +778,8 @@ export default function SettingsPage() {
                           <button
                             className={styles['btnDanger']}
                             onClick={() => deleteSession(s)}
+                            title="Удалить из пула"
+                            aria-label={`Удалить аккаунт ${name} из пула`}
                             style={{ padding: '6px' }}
                           >
                             <Trash2 size={14} />
@@ -1123,7 +1126,12 @@ export default function SettingsPage() {
                 <div key={group.id} className={styles['groupResetRow']}>
                   <div className={styles['groupResetInfo']}>
                     <span className={styles['groupResetName']}>{group.name}</span>
-                    <span className={styles['groupResetRole']}>{group.role === 'active' ? 'активный' : 'резерв'}</span>
+                    {/* The real role, in the backup page's words: every disk that
+                        was not the active one used to read "резерв", the
+                        secondary disks users browse included. */}
+                    <span className={styles['groupResetRole']}>
+                      {group.role === 'active' ? 'Активная' : group.role === 'backup' ? 'Резервная' : 'Вторичная'}
+                    </span>
                   </div>
                   {resetConfirm === group.id ? (
                     <div className={styles['groupResetConfirm']}>

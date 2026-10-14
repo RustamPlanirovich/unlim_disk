@@ -16,18 +16,60 @@
  * Trust boundary: this process runs locally (127.0.0.1) and authenticates
  * to the Next.js API via X-WebDAV-Secret instead of user session cookies.
  * See src/lib/webdav/config.ts for the full trust-boundary documentation.
+ *
+ * Behaviour worth knowing before changing anything here:
+ *
+ *  - Disk. Listings come from /api/files without a groupId, i.e. from the
+ *    active disk, and that answer names the disk it read. Every write into a
+ *    folder (upload, new folder) goes to the disk its listing named, and every
+ *    write about an item (delete, move) to the item's own `groupId` —
+ *    /api/delete and /api/move refuse a request without one.
+ *  - Names. Request paths are decoded once per segment and compared in NFC;
+ *    of several same-name items in a folder the newest one is the one shown,
+ *    read, moved and deleted. See src/lib/webdav/names.ts.
+ *  - PUT. The body is streamed to a temporary file under data/tmp (never the
+ *    system temp dir, which is a RAM-backed tmpfs on the production host, and
+ *    never a Buffer), then uploaded from that file: in one request up to
+ *    10 MB, above that in chunks, exactly as the browser does — so files
+ *    larger than the app's 450 MB request limit go through. A PUT to an
+ *    existing name replaces it: the new file is uploaded first and only after
+ *    that succeeded are the earlier files of that name in that folder deleted.
+ *    At most MAX_SPOOLED_PUTS bodies are on disk at once; further PUTs are not
+ *    read until a slot frees up, which holds the client back through TCP.
+ *  - Writes that create Telegram messages (uploads, new folders) run one at a
+ *    time with a short pause between them, as before, so a Finder copy of a
+ *    thousand files does not hit Telegram's flood limits.
  */
 
 import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
 import { exec } from 'child_process';
 import os from 'os';
 import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
+import type { ReadableStream as NodeWebReadableStream } from 'stream/web';
 import {
   API_BASE,
   WEBDAV_PORT as PORT,
   WEBDAV_SECRET,
   WEBDAV_SECRET_HEADER,
 } from '../lib/webdav/config';
+import { dataPath } from '../lib/paths';
+import { getMimeType } from '../lib/files/fileTypes';
+import { createLimiter } from '../lib/webdav/limiter';
+import {
+  encodeHref,
+  findAllByName,
+  isJunkName,
+  itemName,
+  parseDavPath,
+  pickByName,
+  visibleItems,
+  type DavPath,
+} from '../lib/webdav/names';
+import { DIRECT_UPLOAD_MAX_BYTES, getUploadChunkSize, planChunks } from '../lib/webdav/uploadPlan';
 
 // ─── Startup guard ────────────────────────────────────────────────────────────
 if (!WEBDAV_SECRET) {
@@ -44,94 +86,158 @@ function apiHeaders(extra?: Record<string, string>): Record<string, string> {
   return { [WEBDAV_SECRET_HEADER]: WEBDAV_SECRET, ...extra };
 }
 
-const UPLOAD_DELAY_MS = 500;  // delay between sequential uploads
+const UPLOAD_DELAY_MS = 500;  // pause between Telegram writes while more are waiting
 const WEBDAV_UPLOAD_RETRIES = 2;
+const FINALIZE_RETRIES = 3;
+/** PUT bodies that may sit on disk at the same time (being received or waiting to upload). */
+const MAX_SPOOLED_PUTS = 4;
 
-// ─── Upload Queue (serializes concurrent PUTs to avoid overwhelming Telegram) ──
-interface QueuedUpload {
-  execute: () => Promise<boolean>;
-  resolve: (ok: boolean) => void;
-}
-const uploadQueue: QueuedUpload[] = [];
-let isProcessingQueue = false;
+/**
+ * Where PUT bodies are spooled. Under the app's data dir on purpose: os.tmpdir()
+ * is a tmpfs on the production host, so a "temporary file" there is RAM again.
+ */
+const SPOOL_DIR = dataPath('tmp');
+const SPOOL_PREFIX = 'webdav-put-';
 
-async function enqueueUpload(execute: () => Promise<boolean>): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    uploadQueue.push({ execute, resolve });
-    processQueue();
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+// ─── Concurrency ───────────────────────────────────────────────────────────────
+// The old upload queue was an unbounded array of closures, each holding the
+// whole request body and a second, multipart copy of it: a Finder copy of a
+// folder of videos held all of them in memory at once.
+const putSlots = createLimiter(MAX_SPOOLED_PUTS);
+const telegramWrites = createLimiter(1);
+
+/** Runs a write that creates Telegram messages, one at a time, with a pause between them. */
+function runTelegramWrite<T>(task: () => Promise<T>): Promise<T> {
+  return telegramWrites.run(async () => {
+    try {
+      return await task();
+    } finally {
+      if (telegramWrites.waiting > 0) await sleep(UPLOAD_DELAY_MS);
+    }
   });
 }
 
-async function processQueue() {
-  if (isProcessingQueue) return;
-  isProcessingQueue = true;
-
-  while (uploadQueue.length > 0) {
-    const job = uploadQueue.shift()!;
-    try {
-      const result = await job.execute();
-      job.resolve(result);
-    } catch (err) {
-      console.error('[WebDAV] Queue job error:', err);
-      job.resolve(false);
-    }
-    // Breathing room between uploads
-    if (uploadQueue.length > 0) {
-      await new Promise(r => setTimeout(r, UPLOAD_DELAY_MS));
-    }
-  }
-
-  isProcessingQueue = false;
+// ─── Listings ──────────────────────────────────────────────────────────────────
+/** A listing item from /api/files, reduced to what the bridge uses. */
+interface DavItem {
+  id: number;
+  type: 'file' | 'folder';
+  name?: string;
+  filename?: string;
+  size?: number;
+  date?: number;
+  mimeType?: string;
+  isChunked?: boolean;
+  chunkIds?: number[];
+  groupId?: string;
 }
 
-// ─── Caching ───────────────────────────────────────────────────────────────────
-interface CacheEntry { items: any[]; time: number; }
-const itemsCache = new Map<string, CacheEntry>();
+interface FolderListing {
+  items: DavItem[];
+  /** The disk the folder was read from; writes into the folder go there. */
+  groupId: string | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function toDavItem(raw: unknown): DavItem | null {
+  if (!isRecord(raw)) return null;
+  const { id, type } = raw;
+  if (typeof id !== 'number' || (type !== 'file' && type !== 'folder')) return null;
+  const item: DavItem = { id, type };
+  if (typeof raw['name'] === 'string') item.name = raw['name'];
+  if (typeof raw['filename'] === 'string') item.filename = raw['filename'];
+  if (typeof raw['size'] === 'number') item.size = raw['size'];
+  if (typeof raw['date'] === 'number') item.date = raw['date'];
+  if (typeof raw['mimeType'] === 'string') item.mimeType = raw['mimeType'];
+  if (raw['isChunked'] === true) item.isChunked = true;
+  const chunkIds = raw['chunkIds'];
+  if (Array.isArray(chunkIds) && chunkIds.every((x): x is number => typeof x === 'number')) item.chunkIds = chunkIds;
+  if (typeof raw['groupId'] === 'string' && raw['groupId'] !== '') item.groupId = raw['groupId'];
+  return item;
+}
+
+function parseListing(data: unknown): FolderListing {
+  if (!isRecord(data)) return { items: [], groupId: null };
+  const rawItems = Array.isArray(data['items']) ? data['items'] : [];
+  const items: DavItem[] = [];
+  for (const raw of rawItems) {
+    const item = toDavItem(raw);
+    if (item !== null) items.push(item);
+  }
+  const groupId = typeof data['groupId'] === 'string' && data['groupId'] !== '' ? data['groupId'] : null;
+  return { items, groupId };
+}
+
+interface CacheEntry { listing: FolderListing; time: number; }
+const listingCache = new Map<string, CacheEntry>();
 const CACHE_TTL = 30_000; // 30 seconds – match server-side Telegram message cache TTL
 
-async function fetchItems(targetPath: string): Promise<any[]> {
+/**
+ * The items of one folder. `fresh` skips the cache: a write that decides what
+ * to replace must not decide it from a listing up to 30 s old.
+ *
+ * Null when the API could not be asked and nothing usable is cached — callers
+ * answer 502 rather than pretend the folder is empty.
+ */
+async function fetchFolder(folderPath: string, fresh = false): Promise<FolderListing | null> {
   const now = Date.now();
-  const cached = itemsCache.get(targetPath);
-  if (cached && now - cached.time < CACHE_TTL) return cached.items;
+  const cached = listingCache.get(folderPath);
+  if (!fresh && cached !== undefined && now - cached.time < CACHE_TTL) return cached.listing;
 
   try {
-    const res = await fetch(`${API_BASE}/files?path=${encodeURIComponent(targetPath)}`, {
+    // `limit=0` is the whole folder. Without it /api/files answers its default
+    // page of 100, and a bigger folder showed only its first hundred entries.
+    const res = await fetch(`${API_BASE}/files?path=${encodeURIComponent(folderPath)}&limit=0`, {
       headers: apiHeaders(),
     });
     if (!res.ok) throw new Error(`API ${res.status}`);
-    const data = await res.json();
-    const items = data.items || [];
-    itemsCache.set(targetPath, { items, time: now });
-    return items;
+    const listing = parseListing(await res.json());
+    listingCache.set(folderPath, { listing, time: now });
+    return listing;
   } catch (e) {
-    console.error('[fetchItems]', e);
-    return cached ? cached.items : [];
+    console.error('[fetchFolder]', folderPath, e);
+    if (fresh) return null;
+    return cached !== undefined ? cached.listing : null;
   }
 }
 
-function getItemName(item: any): string {
-  return item.type === 'folder' ? item.name : item.filename;
+function invalidateFolder(folderPath: string): void {
+  listingCache.delete(folderPath);
 }
 
-async function resolveItem(reqPath: string): Promise<any | null> {
-  if (reqPath === '/' || reqPath === '') return { type: 'folder', path: '/', name: 'root', _isRoot: true };
+/** After a folder moved or went away, every cached listing below it is wrong too. */
+function invalidateAllFolders(): void {
+  listingCache.clear();
+}
 
-  const segments = reqPath.replace(/^\//, '').split('/');
-  const itemName = segments[segments.length - 1];
-  if (!itemName) return null;
-  const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
+type Resolution =
+  | { kind: 'root' }
+  | { kind: 'found'; item: DavItem; listing: FolderListing }
+  | { kind: 'missing' }
+  | { kind: 'unavailable' };
 
-  // Ignore macOS junk
-  if (itemName === '.DS_Store' || itemName.startsWith('._') || itemName === '.Trash' || itemName === '.Trashes' || itemName === '.ql_disablethumbnails' || itemName === '.ql_disablecache' || itemName === '.hidden' || itemName === '.Spotlight-V100' || itemName === '.fseventsd' || itemName === 'Icon\r') {
-    return null;
-  }
+async function resolvePath(target: DavPath): Promise<Resolution> {
+  if (target.name === null) return { kind: 'root' };
+  // macOS junk never exists here (see isJunkName).
+  if (isJunkName(target.name)) return { kind: 'missing' };
+  const listing = await fetchFolder(target.parentPath);
+  if (listing === null) return { kind: 'unavailable' };
+  const item = pickByName(listing.items, target.name, target.trailingSlash);
+  return item === null ? { kind: 'missing' } : { kind: 'found', item, listing };
+}
 
-  const items = await fetchItems(parentPath);
-  for (const item of items) {
-    const name = getItemName(item);
-    if (name === decodeURIComponent(itemName)) return item;
-  }
-  return null;
+/** The message ids that make up an item: every chunk of a chunked file. */
+function itemIds(item: DavItem): number[] {
+  return item.isChunked === true && item.chunkIds !== undefined && item.chunkIds.length > 0 ? item.chunkIds : [item.id];
+}
+
+function itemDisk(item: DavItem, listing: FolderListing): string | null {
+  return item.groupId ?? listing.groupId;
 }
 
 // ─── XML Helpers ───────────────────────────────────────────────────────────────
@@ -140,17 +246,16 @@ function escapeXml(s: string): string {
 }
 
 function toISO(epochSec?: number): string {
-  if (!epochSec) return new Date().toISOString();
+  if (epochSec === undefined || epochSec === 0) return new Date().toISOString();
   return new Date(epochSec * 1000).toISOString();
 }
 
 function toHTTPDate(epochSec?: number): string {
-  if (!epochSec) return new Date().toUTCString();
+  if (epochSec === undefined || epochSec === 0) return new Date().toUTCString();
   return new Date(epochSec * 1000).toUTCString();
 }
 
-function buildPropfindEntry(href: string, isCollection: boolean, size: number, lastModified: number | undefined): string {
-  const displayName = decodeURIComponent(href.split('/').filter(Boolean).pop() || '');
+function buildPropfindEntry(href: string, displayName: string, isCollection: boolean, size: number, lastModified: number | undefined): string {
   const resourcetype = isCollection ? '<D:collection/>' : '';
   const contentLength = isCollection ? '' : `<D:getcontentlength>${size || 0}</D:getcontentlength>`;
   const lastMod = `<D:getlastmodified>${toHTTPDate(lastModified)}</D:getlastmodified>`;
@@ -178,332 +283,559 @@ ${entries.join('\n')}
 </D:multistatus>`;
 }
 
-// ─── Request body reader ───────────────────────────────────────────────────────
-function readBody(req: http.IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+// ─── Responses ─────────────────────────────────────────────────────────────────
+/**
+ * Ends the response with a bare status, unless something already answered.
+ * A PUT whose client went away mid-body, or a GET whose stream failed after
+ * the headers, must not throw ERR_HTTP_HEADERS_SENT from the error path.
+ */
+function sendStatus(res: http.ServerResponse, status: number, body?: string): void {
+  if (res.headersSent) {
+    if (!res.writableEnded) res.end();
+    return;
+  }
+  if (body !== undefined) {
+    res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(body);
+  } else {
+    res.writeHead(status);
+    res.end();
+  }
+}
+
+function sendXml(res: http.ServerResponse, status: number, xml: string, extra?: Record<string, string>): void {
+  const buf = Buffer.from(xml, 'utf-8');
+  res.writeHead(status, {
+    'Content-Type': 'application/xml; charset=utf-8',
+    'Content-Length': buf.length.toString(),
+    ...extra,
+  });
+  res.end(buf);
+}
+
+// ─── API calls ─────────────────────────────────────────────────────────────────
+async function postJson(endpoint: string, body: Record<string, unknown>): Promise<Response> {
+  return fetch(`${API_BASE}${endpoint}`, {
+    method: 'POST',
+    headers: apiHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
   });
 }
 
-// ─── Multipart builder (bypasses unreliable Node.js FormData/Blob) ─────────────
-function buildMultipart(fields: Record<string, string>, fileFieldName: string, fileBuffer: Buffer, filename: string): { body: Buffer; contentType: string } {
-  const boundary = '----WebDAVUpload' + crypto.randomUUID().replace(/-/g, '');
-  const parts: Buffer[] = [];
+/** Moves items to the trash, one request per disk. False if any request failed. */
+async function deleteItems(items: DavItem[], fallbackGroupId: string | null, force = false): Promise<boolean> {
+  const byDisk = new Map<string, number[]>();
+  for (const item of items) {
+    const groupId = item.groupId ?? fallbackGroupId;
+    if (groupId === null) {
+      console.error(`[WebDAV] Cannot delete item ${item.id}: its disk is unknown`);
+      return false;
+    }
+    byDisk.set(groupId, [...(byDisk.get(groupId) ?? []), ...itemIds(item)]);
+  }
+  let ok = true;
+  for (const [groupId, ids] of byDisk) {
+    try {
+      const res = await postJson('/delete', { ids, groupId, force });
+      if (!res.ok) {
+        ok = false;
+        console.error(`[WebDAV] Delete API error: ${res.status} ${await res.text().catch(() => '')}`);
+      }
+    } catch (err) {
+      ok = false;
+      console.error('[WebDAV] Delete fetch error:', err);
+    }
+  }
+  return ok;
+}
 
-  for (const [key, value] of Object.entries(fields)) {
-    parts.push(Buffer.from(
-      `--${boundary}\r\n` +
-      `Content-Disposition: form-data; name="${key}"\r\n\r\n` +
-      `${value}\r\n`
-    ));
+/** Outcome of an upload: the stored item's id when the API returned it, or the status to answer with. */
+type UploadOutcome = { ok: true; id: number | null } | { ok: false; status: number };
+
+/** What a failed API answer becomes for the WebDAV client. */
+function failureStatus(apiStatus: number | null): number {
+  // 503 is "backup in progress, uploads disabled": temporary, and the client
+  // may retry. 413/507 tell it the file cannot be stored at all.
+  if (apiStatus === 503 || apiStatus === 413 || apiStatus === 507) return apiStatus;
+  return 502;
+}
+
+/** A 4xx other than 408/429 will not change on retry. */
+function isFinalStatus(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+async function readUploadedId(res: Response): Promise<number | null> {
+  const data: unknown = await res.json().catch(() => null);
+  if (!isRecord(data) || !isRecord(data['item'])) return null;
+  const id = data['item']['id'];
+  return typeof id === 'number' ? id : null;
+}
+
+/** Small file: one multipart request, streamed from the spool file. */
+async function uploadDirect(spoolPath: string, filename: string, folderPath: string, groupId: string | null): Promise<UploadOutcome> {
+  const blob = await fs.openAsBlob(spoolPath, { type: getMimeType(filename) });
+  let lastStatus: number | null = null;
+  for (let attempt = 1; attempt <= WEBDAV_UPLOAD_RETRIES; attempt++) {
+    try {
+      const form = new FormData();
+      form.append('path', folderPath);
+      if (groupId !== null) form.append('groupId', groupId);
+      // A file-backed Blob: undici streams it from disk while sending.
+      form.append('file', blob as unknown as Blob, filename);
+      const res = await fetch(`${API_BASE}/upload`, { method: 'POST', headers: apiHeaders(), body: form });
+      if (res.ok) return { ok: true, id: await readUploadedId(res) };
+      lastStatus = res.status;
+      console.error(`[WebDAV] Upload API error (attempt ${attempt}): ${res.status} ${await res.text().catch(() => '')}`);
+      if (isFinalStatus(res.status)) break;
+    } catch (err) {
+      console.error(`[WebDAV] Upload fetch error (attempt ${attempt}):`, err);
+    }
+    if (attempt < WEBDAV_UPLOAD_RETRIES) await sleep(1000 * attempt);
+  }
+  return { ok: false, status: failureStatus(lastStatus) };
+}
+
+/**
+ * Large file: the browser's chunked protocol. Each chunk is its own POST to
+ * /api/upload with `chunkMetadata`; /api/upload/finalize then records one
+ * logical file. Chunks are slices of a file-backed Blob, so no chunk is ever
+ * read into memory as a whole either.
+ */
+async function uploadChunked(spoolPath: string, size: number, filename: string, folderPath: string, groupId: string | null): Promise<UploadOutcome> {
+  const chunkSize = getUploadChunkSize();
+  const chunks = planChunks(size, chunkSize);
+  const uploadId = randomUUID();
+  const mimeType = getMimeType(filename);
+  const blob = await fs.openAsBlob(spoolPath);
+  // Identifies this version of the file to the session store. Each PUT is a
+  // new upload with nothing to resume, so the upload id itself is enough.
+  const fingerprint = `webdav-${uploadId}`;
+  let lastStatus: number | null = null;
+
+  for (const chunk of chunks) {
+    let stored = false;
+    for (let attempt = 1; attempt <= WEBDAV_UPLOAD_RETRIES && !stored; attempt++) {
+      try {
+        const form = new FormData();
+        form.append('path', folderPath);
+        if (groupId !== null) form.append('groupId', groupId);
+        form.append('chunkMetadata', JSON.stringify({
+          filename,
+          path: folderPath,
+          uploadId,
+          chunkIndex: chunk.index,
+          totalChunks: chunks.length,
+          originalSize: size,
+          mimeType,
+          chunkSize,
+          fingerprint,
+        }));
+        form.append('file', blob.slice(chunk.start, chunk.end) as unknown as Blob, `${filename}.part${chunk.index}`);
+        const res = await fetch(`${API_BASE}/upload`, { method: 'POST', headers: apiHeaders(), body: form });
+        if (res.ok) {
+          stored = true;
+          break;
+        }
+        lastStatus = res.status;
+        console.error(`[WebDAV] Chunk ${chunk.index + 1}/${chunks.length} of "${filename}" failed (attempt ${attempt}): ${res.status} ${await res.text().catch(() => '')}`);
+        if (isFinalStatus(res.status)) break;
+      } catch (err) {
+        console.error(`[WebDAV] Chunk ${chunk.index + 1}/${chunks.length} of "${filename}" fetch error (attempt ${attempt}):`, err);
+      }
+      if (attempt < WEBDAV_UPLOAD_RETRIES) await sleep(1000 * attempt);
+    }
+    if (!stored) {
+      // Nothing was recorded as a file yet, so the chunks already sent are
+      // only orphaned messages: ask the app to delete them.
+      await postJson('/upload/cancel', { uploadId, ...(groupId !== null ? { groupId } : {}) }).catch(() => undefined);
+      return { ok: false, status: failureStatus(lastStatus) };
+    }
+    console.log(`[WebDAV]   chunk ${chunk.index + 1}/${chunks.length} of "${filename}" stored`);
   }
 
-  parts.push(Buffer.from(
-    `--${boundary}\r\n` +
-    `Content-Disposition: form-data; name="${fileFieldName}"; filename="${filename}"\r\n` +
-    `Content-Type: application/octet-stream\r\n\r\n`
-  ));
-  parts.push(fileBuffer);
-  parts.push(Buffer.from(`\r\n--${boundary}--\r\n`));
+  // Finalize is idempotent (an already finalized upload answers success), so
+  // it is retried; it is never followed by a cancel, which could delete the
+  // chunks of a file the app did record before its answer was lost.
+  for (let attempt = 1; attempt <= FINALIZE_RETRIES; attempt++) {
+    try {
+      const res = await postJson('/upload/finalize', { uploadId, ...(groupId !== null ? { groupId } : {}) });
+      if (res.ok) return { ok: true, id: await readUploadedId(res) };
+      lastStatus = res.status;
+      console.error(`[WebDAV] Finalize of "${filename}" failed (attempt ${attempt}): ${res.status} ${await res.text().catch(() => '')}`);
+      if (isFinalStatus(res.status)) break;
+    } catch (err) {
+      console.error(`[WebDAV] Finalize of "${filename}" fetch error (attempt ${attempt}):`, err);
+    }
+    if (attempt < FINALIZE_RETRIES) await sleep(2000 * attempt);
+  }
+  return { ok: false, status: failureStatus(lastStatus) };
+}
 
-  return {
-    body: Buffer.concat(parts),
-    contentType: `multipart/form-data; boundary=${boundary}`,
-  };
+/**
+ * Stores a spooled PUT body as `target`, replacing what was there.
+ *
+ * The folder is listed fresh first: it names the disk to write to and the
+ * files this upload replaces. Those are deleted only after the new file is
+ * stored, so a failed upload never costs the old copy — at worst a failed
+ * delete leaves a duplicate, which WebDAV hides by showing the newest.
+ */
+async function storeUpload(target: DavPath, filename: string, spoolPath: string, size: number): Promise<{ ok: true; replaced: boolean } | { ok: false; status: number }> {
+  const folderPath = target.parentPath;
+  const listing = await fetchFolder(folderPath, true);
+  if (listing === null) return { ok: false, status: 502 };
+  const previous = findAllByName(listing.items, filename, 'file');
+
+  console.log(`[WebDAV] Uploading "${filename}" (${size} bytes) → "${folderPath}"${previous.length > 0 ? ` replacing ${previous.length}` : ''}`);
+  const outcome = size <= DIRECT_UPLOAD_MAX_BYTES
+    ? await uploadDirect(spoolPath, filename, folderPath, listing.groupId)
+    : await uploadChunked(spoolPath, size, filename, folderPath, listing.groupId);
+  invalidateFolder(folderPath);
+  if (!outcome.ok) return outcome;
+  console.log(`[WebDAV] ✓ Uploaded "${filename}"`);
+
+  const stale = previous.filter(item => item.id !== outcome.id);
+  if (stale.length > 0) {
+    const deleted = await deleteItems(stale, listing.groupId);
+    if (deleted) console.log(`[WebDAV] ✓ Replaced ${stale.length} earlier "${filename}"`);
+    else console.error(`[WebDAV] New "${filename}" stored, but the earlier copies could not be removed`);
+    invalidateFolder(folderPath);
+  }
+  return { ok: true, replaced: previous.length > 0 };
+}
+
+/**
+ * Streams a request body into a fresh file under SPOOL_DIR. The caller owns
+ * the file and must delete it; on failure it is deleted here.
+ */
+async function spoolBody(req: http.IncomingMessage): Promise<{ spoolPath: string; size: number }> {
+  await fs.promises.mkdir(SPOOL_DIR, { recursive: true });
+  const spoolPath = path.join(SPOOL_DIR, `${SPOOL_PREFIX}${Date.now()}-${randomUUID()}.tmp`);
+  try {
+    await pipeline(req, fs.createWriteStream(spoolPath, { flags: 'wx' }));
+    const { size } = await fs.promises.stat(spoolPath);
+    return { spoolPath, size };
+  } catch (err) {
+    await fs.promises.rm(spoolPath, { force: true });
+    throw err;
+  }
+}
+
+/** Spool files a previous run left behind when it was killed mid-upload. */
+function removeStaleSpoolFiles(): void {
+  try {
+    for (const entry of fs.readdirSync(SPOOL_DIR)) {
+      if (entry.startsWith(SPOOL_PREFIX)) fs.rmSync(path.join(SPOOL_DIR, entry), { force: true });
+    }
+  } catch {
+    // No spool dir yet: nothing to clean.
+  }
 }
 
 // ─── HTTP Server ───────────────────────────────────────────────────────────────
-const server = http.createServer(async (req, res) => {
-  const method = req.method?.toUpperCase() || 'GET';
-  const url = decodeURIComponent(req.url || '/');
-  const reqPath = url.endsWith('/') && url !== '/' ? url.slice(0, -1) : url;
+const ALLOWED_METHODS = 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK';
 
-  console.log(`[WebDAV] ${method} ${url}`);
+const server = http.createServer(async (req, res) => {
+  const method = req.method?.toUpperCase() ?? 'GET';
+  const rawUrl = req.url ?? '/';
+
+  console.log(`[WebDAV] ${method} ${rawUrl}`);
 
   try {
-    switch (method) {
+    if (method === 'OPTIONS') {
+      res.writeHead(200, {
+        'DAV': '1, 2',
+        'Allow': ALLOWED_METHODS,
+        'Content-Length': '0',
+        'MS-Author-Via': 'DAV',
+      });
+      res.end();
+      return;
+    }
 
-      // ── OPTIONS ──────────────────────────────────────────────────────────
-      case 'OPTIONS': {
-        res.writeHead(200, {
-          'DAV': '1, 2',
-          'Allow': 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, COPY, LOCK, UNLOCK',
-          'Content-Length': '0',
-          'MS-Author-Via': 'DAV',
-        });
-        res.end();
-        break;
-      }
+    const target = parseDavPath(rawUrl);
+    if (target === null) {
+      req.resume();
+      sendStatus(res, 400, 'Bad Request');
+      return;
+    }
+
+    switch (method) {
 
       // ── PROPFIND ─────────────────────────────────────────────────────────
       case 'PROPFIND': {
-        const depth = req.headers['depth'] || '1';
-        const item = await resolveItem(reqPath);
+        const depth = req.headers['depth'] ?? '1';
+        const resolved = await resolvePath(target);
+        if (resolved.kind === 'unavailable') { sendStatus(res, 502, 'Upstream error'); return; }
+        if (resolved.kind === 'missing') { sendStatus(res, 404, 'Not Found'); return; }
 
-        if (!item) {
-          res.writeHead(404, { 'Content-Type': 'text/plain' });
-          res.end('Not Found');
-          return;
+        const isDir = resolved.kind === 'root' || resolved.item.type === 'folder';
+        const entries: string[] = [];
+        if (resolved.kind === 'root') {
+          entries.push(buildPropfindEntry('/', '', true, 0, undefined));
+        } else {
+          entries.push(buildPropfindEntry(
+            encodeHref(target.segments, isDir),
+            itemName(resolved.item),
+            isDir,
+            resolved.item.size ?? 0,
+            resolved.item.date,
+          ));
         }
 
-        const entries: string[] = [];
-        const isDir = item.type === 'folder';
-        const selfHref = reqPath === '/' ? '/' : reqPath + (isDir ? '/' : '');
-        entries.push(buildPropfindEntry(selfHref, isDir, item.size || 0, item.date));
-
         if (isDir && depth !== '0') {
-          // List children
-          const childPath = item._isRoot ? '/' : reqPath;
-          const children = await fetchItems(childPath);
-          for (const child of children) {
-            const name = getItemName(child);
-            if (!name) continue;
-            const childHref = (reqPath === '/' ? '/' : reqPath + '/') + encodeURIComponent(name) + (child.type === 'folder' ? '/' : '');
-            entries.push(buildPropfindEntry(childHref, child.type === 'folder', child.size || 0, child.date));
+          const children = await fetchFolder(target.path);
+          if (children === null) { sendStatus(res, 502, 'Upstream error'); return; }
+          for (const child of visibleItems(children.items)) {
+            const name = itemName(child);
+            const isFolder = child.type === 'folder';
+            entries.push(buildPropfindEntry(
+              encodeHref([...target.segments, name], isFolder),
+              name,
+              isFolder,
+              child.size ?? 0,
+              child.date,
+            ));
           }
         }
 
-        const xml = wrapMultistatus(entries);
-        const buf = Buffer.from(xml, 'utf-8');
-        res.writeHead(207, {
-          'Content-Type': 'application/xml; charset=utf-8',
-          'Content-Length': buf.length.toString(),
-        });
-        res.end(buf);
+        sendXml(res, 207, wrapMultistatus(entries));
         break;
       }
 
       // ── GET / HEAD ───────────────────────────────────────────────────────
       case 'GET':
       case 'HEAD': {
-        const item = await resolveItem(reqPath);
-        if (!item || item.type === 'folder') {
-          res.writeHead(404, { 'Content-Type': 'text/plain' });
-          res.end('Not Found');
+        const resolved = await resolvePath(target);
+        if (resolved.kind === 'unavailable') { sendStatus(res, 502, 'Upstream error'); return; }
+        if (resolved.kind !== 'found' || resolved.item.type === 'folder') {
+          sendStatus(res, 404, 'Not Found');
+          return;
+        }
+        const { item, listing } = resolved;
+
+        const headers: Record<string, string> = {
+          'Content-Type': item.mimeType !== undefined && item.mimeType !== '' ? item.mimeType : 'application/octet-stream',
+        };
+        if (item.size !== undefined && item.size > 0) headers['Content-Length'] = item.size.toString();
+        if (item.date !== undefined && item.date > 0) headers['Last-Modified'] = toHTTPDate(item.date);
+
+        // HEAD is answered from the listing. It used to open the Telegram
+        // stream as well and then abandon it unread.
+        if (method === 'HEAD') {
+          res.writeHead(200, headers);
+          res.end();
           return;
         }
 
         // The listing names each item's disk; ids mean nothing without it.
-        const diskParam = item.groupId ? `&groupId=${encodeURIComponent(item.groupId)}` : '';
-        const streamUrl = item.isChunked
-          ? `${API_BASE}/stream?ids=${item.chunkIds.join(',')}${diskParam}`
+        const groupId = itemDisk(item, listing);
+        const diskParam = groupId !== null ? `&groupId=${encodeURIComponent(groupId)}` : '';
+        // A chunked file by its id, as the browser asks for it: the app looks
+        // the chunks up itself instead of taking hundreds of ids in the URL.
+        const streamUrl = item.isChunked === true
+          ? `${API_BASE}/stream?fileId=${item.id}${diskParam}`
           : `${API_BASE}/stream?id=${item.id}${diskParam}`;
 
         const upstream = await fetch(streamUrl, { headers: apiHeaders() });
         if (!upstream.ok || !upstream.body) {
-          res.writeHead(502);
-          res.end('Upstream error');
+          sendStatus(res, 502, 'Upstream error');
           return;
         }
 
-        const headers: Record<string, string> = {
-          'Content-Type': item.mimeType || 'application/octet-stream',
-        };
-        if (item.size) headers['Content-Length'] = item.size.toString();
-        if (item.date) headers['Last-Modified'] = toHTTPDate(item.date);
-
-        if (method === 'HEAD') {
-          res.writeHead(200, headers);
-          res.end();
-        } else {
-          res.writeHead(200, headers);
-          const readable = Readable.fromWeb(upstream.body as any);
-          readable.pipe(res);
-        }
+        res.writeHead(200, headers);
+        // pipeline() tears the upstream down when the client goes away, so
+        // an abandoned download stops pulling from Telegram.
+        await pipeline(Readable.fromWeb(upstream.body as unknown as NodeWebReadableStream), res).catch((err: unknown) => {
+          console.error(`[WebDAV] GET ${target.path} stream ended early:`, err instanceof Error ? err.message : err);
+        });
         break;
       }
 
       // ── PUT (upload) ─────────────────────────────────────────────────────
       case 'PUT': {
-        const body = await readBody(req);
-        const segments = reqPath.replace(/^\//, '').split('/');
-        const filename = segments[segments.length - 1];
-        if (!filename) {
-          res.writeHead(400);
-          res.end('Bad Request');
+        const filename = target.name;
+        if (filename === null) {
+          req.resume();
+          sendStatus(res, 400, 'Bad Request');
           return;
         }
-        const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
 
         // Ignore macOS junk writes
-        if (filename === '.DS_Store' || filename.startsWith('._')) {
-          res.writeHead(201);
-          res.end();
+        if (isJunkName(filename)) {
+          req.resume();
+          sendStatus(res, 201);
           return;
         }
 
-        // Skip empty PUTs (Finder sometimes creates 0-byte placeholders)
-        if (body.length === 0) {
-          res.writeHead(201);
-          res.end();
-          return;
+        // A slot is taken before the body is read: past MAX_SPOOLED_PUTS the
+        // client waits on a full socket instead of filling the disk.
+        if (putSlots.active >= MAX_SPOOLED_PUTS) {
+          console.log(`[WebDAV] "${filename}" waits for an upload slot [${putSlots.waiting + 1} waiting]`);
         }
-
-        const queueDepth = uploadQueue.length;
-        console.log(`[WebDAV] Queuing "${filename}" (${body.length} bytes) → "${parentPath}" [queue: ${queueDepth} pending]`);
-
-        const ok = await enqueueUpload(async () => {
-          const { body: multipartBody, contentType } = buildMultipart(
-            { path: parentPath },
-            'file',
-            body,
-            filename
-          );
-
-          // Retry at the WebDAV layer too
-          for (let attempt = 1; attempt <= WEBDAV_UPLOAD_RETRIES; attempt++) {
-            try {
-              const upRes = await fetch(`${API_BASE}/upload`, {
-                method: 'POST',
-                headers: apiHeaders({ 'Content-Type': contentType }),
-                body: multipartBody as any,
-              });
-
-              if (upRes.ok) {
-                itemsCache.delete(parentPath);
-                console.log(`[WebDAV] ✓ Uploaded "${filename}"`);
-                return true;
-              }
-
-              const errText = await upRes.text();
-              console.error(`[WebDAV] Upload API error (attempt ${attempt}): ${upRes.status} ${errText}`);
-            } catch (err: any) {
-              console.error(`[WebDAV] Upload fetch error (attempt ${attempt}): ${err.message}`);
-            }
-
-            if (attempt < WEBDAV_UPLOAD_RETRIES) {
-              await new Promise(r => setTimeout(r, 1000 * attempt));
-            }
+        await putSlots.run(async () => {
+          let spool: { spoolPath: string; size: number };
+          try {
+            spool = await spoolBody(req);
+          } catch (err) {
+            console.error(`[WebDAV] PUT "${filename}" body not received:`, err instanceof Error ? err.message : err);
+            sendStatus(res, 400, 'Incomplete body');
+            return;
           }
-          return false;
+          try {
+            // Finder creates a 0-byte placeholder before the real PUT. It must
+            // not replace an existing file, and the app rejects empty files.
+            if (spool.size === 0) {
+              sendStatus(res, 201);
+              return;
+            }
+            const result = await runTelegramWrite(() => storeUpload(target, filename, spool.spoolPath, spool.size));
+            if (result.ok) sendStatus(res, result.replaced ? 204 : 201);
+            else sendStatus(res, result.status);
+          } finally {
+            await fs.promises.rm(spool.spoolPath, { force: true }).catch(() => undefined);
+          }
         });
-
-        res.writeHead(ok ? 201 : 500);
-        res.end();
         break;
       }
 
       // ── MKCOL (create folder) ────────────────────────────────────────────
       case 'MKCOL': {
-        const segments = reqPath.replace(/^\//, '').split('/');
-        const folderName = segments[segments.length - 1];
-        const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
+        req.resume();
+        const folderName = target.name;
+        if (folderName === null) {
+          sendStatus(res, 405);
+          return;
+        }
 
-        console.log(`[WebDAV] Queuing MKCOL "${folderName}" in "${parentPath}"`);
+        console.log(`[WebDAV] Queuing MKCOL "${folderName}" in "${target.parentPath}"`);
 
-        const ok = await enqueueUpload(async () => {
-          const mkRes = await fetch(`${API_BASE}/create-folder`, {
-            method: 'POST',
-            headers: apiHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ name: folderName, parentPath }),
+        const status = await runTelegramWrite(async () => {
+          const listing = await fetchFolder(target.parentPath, true);
+          if (listing === null) return 502;
+          // An existing collection is 405 (RFC 4918 §9.3.1). The app would
+          // otherwise create a second folder of the same name.
+          if (findAllByName(listing.items, folderName, 'folder').length > 0) return 405;
+
+          // `path`, not `parentPath`: the route never read the latter, so
+          // every folder made through WebDAV landed in the root.
+          const mkRes = await postJson('/create-folder', {
+            name: folderName,
+            path: target.parentPath,
+            ...(listing.groupId !== null ? { groupId: listing.groupId } : {}),
           });
-
-          itemsCache.delete(parentPath);
-          if (mkRes.ok) {
-            console.log(`[WebDAV] ✓ Created folder "${folderName}"`);
+          invalidateFolder(target.parentPath);
+          if (!mkRes.ok) {
+            console.error(`[WebDAV] Create folder API error: ${mkRes.status} ${await mkRes.text().catch(() => '')}`);
+            return 502;
           }
-          return mkRes.ok;
+          console.log(`[WebDAV] ✓ Created folder "${folderName}"`);
+          return 201;
         });
 
-        res.writeHead(ok ? 201 : 500);
-        res.end();
+        sendStatus(res, status);
         break;
       }
 
       // ── DELETE ───────────────────────────────────────────────────────────
       case 'DELETE': {
-        const item = await resolveItem(reqPath);
-        if (!item || item._isRoot) {
-          res.writeHead(404);
-          res.end();
-          return;
-        }
+        req.resume();
+        const resolved = await resolvePath(target);
+        if (resolved.kind === 'unavailable') { sendStatus(res, 502); return; }
+        if (resolved.kind === 'root') { sendStatus(res, 403); return; }
+        if (resolved.kind === 'missing') { sendStatus(res, 404); return; }
+        const { item, listing } = resolved;
 
-        const idsToDelete = item.isChunked ? item.chunkIds : [item.id];
-        const delRes = await fetch(`${API_BASE}/delete`, {
-          method: 'POST',
-          headers: apiHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ ids: idsToDelete, groupId: item.groupId }),
-        });
+        // A collection goes with everything in it (RFC 4918 §9.6.1): `force`,
+        // or the app answers folder_not_empty and Finder reports an error.
+        // Like every delete here it is a move to the app's trash.
+        const isFolder = item.type === 'folder';
+        const ok = await deleteItems([item], listing.groupId, isFolder);
+        invalidateFolder(target.parentPath);
+        if (isFolder) invalidateAllFolders();
 
-        // Invalidate parent cache
-        const segments = reqPath.replace(/^\//, '').split('/');
-        const parentPath = segments.length > 1 ? '/' + segments.slice(0, -1).join('/') : '/';
-        itemsCache.delete(parentPath);
-
-        res.writeHead(delRes.ok ? 204 : 500);
-        res.end();
+        sendStatus(res, ok ? 204 : 502);
         break;
       }
 
       // ── MOVE ─────────────────────────────────────────────────────────────
       case 'MOVE': {
-        const item = await resolveItem(reqPath);
-        if (!item || item._isRoot) {
-          res.writeHead(404);
-          res.end();
+        req.resume();
+        const resolved = await resolvePath(target);
+        if (resolved.kind === 'unavailable') { sendStatus(res, 502); return; }
+        if (resolved.kind === 'root') { sendStatus(res, 403); return; }
+        if (resolved.kind === 'missing') { sendStatus(res, 404); return; }
+        const { item, listing } = resolved;
+
+        const destinationHeader = req.headers['destination'];
+        const destination = typeof destinationHeader === 'string' ? parseDavPath(destinationHeader) : null;
+        if (destination?.name == null) {
+          sendStatus(res, 400);
+          return;
+        }
+        if (destination.path === target.path) {
+          sendStatus(res, 403);
           return;
         }
 
-        const destination = req.headers['destination'] as string;
-        if (!destination) {
-          res.writeHead(400);
-          res.end();
+        const groupId = itemDisk(item, listing);
+        if (groupId === null) {
+          console.error(`[WebDAV] MOVE ${target.path}: the item's disk is unknown`);
+          sendStatus(res, 502);
           return;
         }
 
-        // Parse destination path from full URL
-        let destPath: string;
-        try {
-          const destUrl = new URL(destination);
-          destPath = decodeURIComponent(destUrl.pathname);
-        } catch {
-          destPath = decodeURIComponent(destination);
+        // What already carries the new name. Overwrite: F forbids replacing it
+        // (RFC 4918 §10.6); otherwise files of that name are replaced, after
+        // the move succeeded, like a PUT. A folder over a folder is refused
+        // rather than silently deleting a whole tree.
+        const destListing = await fetchFolder(destination.parentPath, true);
+        if (destListing === null) { sendStatus(res, 502); return; }
+        const occupying = findAllByName(destListing.items, destination.name, item.type)
+          .filter(existing => existing.id !== item.id);
+        const overwrite = String(req.headers['overwrite'] ?? 'T').toUpperCase() !== 'F';
+        if (occupying.length > 0 && (!overwrite || item.type === 'folder')) {
+          sendStatus(res, 412);
+          return;
         }
-        if (destPath.endsWith('/')) destPath = destPath.slice(0, -1);
 
-        const destSegments = destPath.replace(/^\//, '').split('/');
-        const newFilename = destSegments[destSegments.length - 1];
-        const newParentPath = destSegments.length > 1 ? '/' + destSegments.slice(0, -1).join('/') : '/';
-
-        const idsToMove = item.isChunked ? item.chunkIds : [item.id];
-        const mvRes = await fetch(`${API_BASE}/move`, {
-          method: 'POST',
-          headers: apiHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ ids: idsToMove, filename: newFilename, newPath: newParentPath, groupId: item.groupId }),
+        const mvRes = await postJson('/move', {
+          ids: itemIds(item),
+          filename: destination.name,
+          newPath: destination.parentPath,
+          groupId,
         });
+        invalidateFolder(target.parentPath);
+        invalidateFolder(destination.parentPath);
+        if (item.type === 'folder') invalidateAllFolders();
+        if (!mvRes.ok) {
+          console.error(`[WebDAV] Move API error: ${mvRes.status} ${await mvRes.text().catch(() => '')}`);
+          sendStatus(res, 502);
+          return;
+        }
 
-        // Invalidate caches
-        const srcSegments = reqPath.replace(/^\//, '').split('/');
-        const srcParent = srcSegments.length > 1 ? '/' + srcSegments.slice(0, -1).join('/') : '/';
-        itemsCache.delete(srcParent);
-        itemsCache.delete(newParentPath);
-
-        res.writeHead(mvRes.ok ? 201 : 500);
-        res.end();
+        if (occupying.length > 0) {
+          const replaced = await deleteItems(occupying, destListing.groupId);
+          if (!replaced) console.error(`[WebDAV] Moved to "${destination.path}", but the file it replaced could not be removed`);
+          invalidateFolder(destination.parentPath);
+        }
+        sendStatus(res, occupying.length > 0 ? 204 : 201);
         break;
       }
 
       // ── PROPPATCH (stub – Finder sends these) ───────────────────────────
       case 'PROPPATCH': {
-        const xml = wrapMultistatus([
-          `<D:response><D:href>${escapeXml(reqPath)}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`
-        ]);
-        const buf = Buffer.from(xml, 'utf-8');
-        res.writeHead(207, {
-          'Content-Type': 'application/xml; charset=utf-8',
-          'Content-Length': buf.length.toString(),
-        });
-        res.end(buf);
+        req.resume();
+        sendXml(res, 207, wrapMultistatus([
+          `<D:response><D:href>${escapeXml(encodeHref(target.segments, target.trailingSlash))}</D:href><D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>`,
+        ]));
         break;
       }
 
       // ── LOCK (stub – Finder sends these for file writes) ────────────────
       case 'LOCK': {
-        const lockToken = `opaquelocktoken:${crypto.randomUUID()}`;
+        req.resume();
+        const lockToken = `opaquelocktoken:${randomUUID()}`;
         const xml = `<?xml version="1.0" encoding="utf-8"?>
 <D:prop xmlns:D="DAV:">
 <D:lockdiscovery>
@@ -516,42 +848,46 @@ const server = http.createServer(async (req, res) => {
 </D:activelock>
 </D:lockdiscovery>
 </D:prop>`;
-        const buf = Buffer.from(xml, 'utf-8');
-        res.writeHead(200, {
-          'Content-Type': 'application/xml; charset=utf-8',
-          'Content-Length': buf.length.toString(),
-          'Lock-Token': `<${lockToken}>`,
-        });
-        res.end(buf);
+        sendXml(res, 200, xml, { 'Lock-Token': `<${lockToken}>` });
         break;
       }
 
       // ── UNLOCK ───────────────────────────────────────────────────────────
       case 'UNLOCK': {
-        res.writeHead(204);
-        res.end();
+        req.resume();
+        sendStatus(res, 204);
         break;
       }
 
       // ── Fallback ─────────────────────────────────────────────────────────
       default: {
+        req.resume();
         console.log(`[WebDAV] Unhandled method: ${method}`);
         res.writeHead(405, { 'Allow': 'OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, PROPFIND, PROPPATCH, MOVE, LOCK, UNLOCK' });
         res.end();
       }
     }
   } catch (err) {
-    console.error(`[WebDAV] Error handling ${method} ${url}:`, err);
-    res.writeHead(500);
-    res.end('Internal Server Error');
+    console.error(`[WebDAV] Error handling ${method} ${rawUrl}:`, err);
+    sendStatus(res, 500, 'Internal Server Error');
   }
 });
 
+// Node closes a request whose body has not fully arrived within 5 minutes by
+// default. A large PUT over a slow link takes longer than that, and so can one
+// waiting for an upload slot before its body is read. The server only listens
+// on 127.0.0.1, so there is no slow-client attack to defend against here.
+server.requestTimeout = 0;
+
 process.on('uncaughtException', (err) => console.error('[uncaughtException]', err));
+process.on('unhandledRejection', (reason) => console.error('[unhandledRejection]', reason));
+
+removeStaleSpoolFiles();
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`WebDAV Server running on http://127.0.0.1:${PORT}`);
   console.log(`  → proxying to ${API_BASE}`);
+  console.log(`  → spooling uploads in ${SPOOL_DIR}`);
 
   // Auto-mount on macOS
   if (os.platform() === 'darwin') {

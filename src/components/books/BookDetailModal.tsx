@@ -120,7 +120,7 @@ export default function BookDetailModal({
                 <AlertTriangle size={16} fill={book.isBroken ? 'currentColor' : 'none'} />
               </button>
             )}
-            <button className={styles['closeBtn']} onClick={onClose}><X size={24} /></button>
+            <button className={styles['closeBtn']} onClick={onClose} title="Закрыть" aria-label="Закрыть карточку книги"><X size={24} /></button>
           </div>
         </div>
         {aiError && <div className={styles['bookDetailError']}>{aiError}</div>}

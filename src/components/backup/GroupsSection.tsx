@@ -35,6 +35,17 @@ export default function GroupsSection({
   error, onAdd, onDelete, onStartEdit, onSaveEdit, roleLabel, roleBadgeClass,
   onOpenMembers, memberCounts,
 }: GroupsSectionProps) {
+  // One click on the bin used to drop the disk from the configuration at once —
+  // right next to the edit button. The active disk is refused by the handler
+  // itself with its own message, so it is not asked about.
+  const confirmDelete = (group: GroupConfig) => {
+    if (group.role !== 'active' && !confirm(
+      `Удалить группу «${group.name}» (${group.id}) из настроек?\n\n`
+      + 'Сам Telegram-чат и сообщения в нём останутся — группу можно будет добавить снова по её ID.',
+    )) return;
+    onDelete(group.id);
+  };
+
   const usagePercent = (group: GroupConfig) => {
     if (!group.limitBytes) return 0;
     return Math.min(100, Math.max(0, ((group.usageBytes || 0) / group.limitBytes) * 100));
@@ -87,8 +98,8 @@ export default function GroupsSection({
                   <option value="backup">Резервная</option>
                   <option value="secondary">Вторичная</option>
                 </select>
-                <button className={styles['iconBtn']} onClick={onSaveEdit} disabled={saving}><Check size={16} /></button>
-                <button className={styles['iconBtn']} onClick={() => setEditingGroup(null)}><X size={16} /></button>
+                <button className={styles['iconBtn']} onClick={onSaveEdit} disabled={saving} title="Сохранить" aria-label="Сохранить изменения группы"><Check size={16} /></button>
+                <button className={styles['iconBtn']} onClick={() => setEditingGroup(null)} title="Отмена" aria-label="Отменить изменения группы"><X size={16} /></button>
               </>
             ) : (
               <>
@@ -118,10 +129,11 @@ export default function GroupsSection({
                   target="_blank"
                   rel="noopener noreferrer"
                   title="Открыть группу"
+                  aria-label={`Открыть группу ${g.name} в Telegram`}
                 ><ExternalLink size={15} /></a>
-                <button className={styles['iconBtn']} onClick={() => onOpenMembers(g)} title="Участники"><Users size={15} /></button>
-                <button className={styles['iconBtn']} onClick={() => onStartEdit(g)} title="Редактировать"><Edit2 size={15} /></button>
-                <button className={styles['iconBtn']} onClick={() => onDelete(g.id)} title="Удалить"><Trash2 size={15} /></button>
+                <button className={styles['iconBtn']} onClick={() => onOpenMembers(g)} title="Участники" aria-label={`Участники группы ${g.name}`}><Users size={15} /></button>
+                <button className={styles['iconBtn']} onClick={() => onStartEdit(g)} title="Редактировать" aria-label={`Редактировать группу ${g.name}`}><Edit2 size={15} /></button>
+                <button className={styles['iconBtn']} onClick={() => confirmDelete(g)} title="Удалить" aria-label={`Удалить группу ${g.name}`}><Trash2 size={15} /></button>
               </>
             )}
             {editingGroup !== g.id && g.limitBytes !== undefined && (
