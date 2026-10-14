@@ -4,7 +4,13 @@ import { loadDiskIndex, backupCurrentDiskDb, invalidateDiskIndexCache } from '@/
 import { logBackupEvent } from '@/lib/backupLogger';
 import { notifyBackupEvent } from '@/lib/backupNotifications';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
-import { countLiveFiles, getBackupCandidateItems, getBackupMetadataDriftItems } from '@/lib/diskIndex/db';
+import {
+  countLiveFiles,
+  ensureFolderRowsForPaths,
+  getBackupCandidateItems,
+  getBackupMetadataDriftItems,
+  listRequiredFolderPaths,
+} from '@/lib/diskIndex/db';
 import { createLogger } from '@/lib/logger';
 import { getFloodWaitSeconds } from '@/lib/telegram/floodWait';
 import { readState, writeState, isPaused, type TargetProgress } from './state';
@@ -33,11 +39,22 @@ export function normalizeGroupId(id: string): string {
 
 import { telegramPriorityStorage } from '@/lib/telegram/queue';
 
-export async function runBackup(sourceGroupId: string, targetGroupIds: string[], resumeFrom: number = 0) {
+/**
+ * Copy everything the targets are missing, then reconcile what drifted.
+ *
+ * `isResume` is a flag and not an offset on purpose. The candidate list is not a
+ * fixed queue — it is recomputed from the index on every pass and holds only
+ * what is still missing, so it shrinks as the run copies. Resuming a paused run
+ * at the index it stopped on therefore skips that many files off the *front of a
+ * different list*: a run paused at 84 and resumed copied 1332 of 1416 remaining
+ * files and reported itself complete, while 84 files it had never touched stayed
+ * missing from the target for good. Every pass now starts at the beginning of a
+ * freshly computed list; the files already copied are simply no longer in it.
+ */
+export async function runBackup(sourceGroupId: string, targetGroupIds: string[], isResume: boolean = false) {
   return telegramPriorityStorage.run('low', async () => {
     sourceGroupId = normalizeGroupId(sourceGroupId);
     targetGroupIds = targetGroupIds.map(normalizeGroupId);
-    const isResume = resumeFrom > 0;
 
   const state = readState()!;
   // Whether captions turned out to be editable is a fact about the accounts
@@ -122,30 +139,15 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     const totalSourceFiles = await countLiveFiles(sourceGroupId);
     const backupCandidates: DiskIndexFileItem[] = (await getBackupCandidateItems(sourceGroupId, targetGroupIds))
       .map(item => ({ ...item, sourceGroupId, sourceMessageId: item.id }));
-    let effectiveResumeFrom = resumeFrom;
 
-    if (isResume && state.failedFiles.length > 0) {
-      const retryableFailures = state.failedFiles.filter(file => isRetryableFailureText(file.reason));
-      if (retryableFailures.length > 0) {
-        const retryKeys = new Set(retryableFailures.map(file => `${file.path}\0${file.filename}`));
-        const retryIndexes = backupCandidates
-          .map((file, index) => retryKeys.has(`${file.path}\0${file.filename}`) ? index : -1)
-          .filter(index => index >= 0);
-
-        if (retryIndexes.length > 0) {
-          effectiveResumeFrom = Math.min(effectiveResumeFrom, ...retryIndexes);
-          state.lastProcessedIndex = effectiveResumeFrom;
-        }
-
-        state.failedFiles = state.failedFiles.filter(file => !isRetryableFailureText(file.reason));
-        state.errors = state.errors.filter(error => !isRetryableFailureText(error));
-        state.failed = Math.max(0, state.failed - retryableFailures.length);
-        state.targets = state.targets.map(target => ({
-          ...target,
-          failed: Math.max(0, target.failed - retryableFailures.length),
-        }));
-        writeState(state);
-      }
+    // A flood-wait or a stale file reference says nothing about the file, so it
+    // does not belong in the report a resumed run starts from. Nothing has to be
+    // re-queued for it: the file is still missing from the target, so it is
+    // already in the list above.
+    if (isResume && state.failedFiles.some(file => isRetryableFailureText(file.reason))) {
+      state.failedFiles = state.failedFiles.filter(file => !isRetryableFailureText(file.reason));
+      state.errors = state.errors.filter(error => !isRetryableFailureText(error));
+      writeState(state);
     }
 
     state.currentFile = '5/5. Анализ целевых индексов и подготовка ключей...';
@@ -168,6 +170,22 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     if (isPaused()) {
       pauseRun(state.lastProcessedIndex);
       return;
+    }
+
+    // A backup is a copy of a structure, not of a file list. Copies were being
+    // written straight into `/Учебники/Химия` while no folder row for that path
+    // existed in the target, and the drive lists a directory as `path = ?` — so
+    // the folder was not in its parent's listing and none of the files under it
+    // could be reached. Mirroring the source's folders first is what makes the
+    // copies visible; it runs before the short-circuit below because a target
+    // that needs no files may still be missing its folders.
+    const sourceFolderPaths = await listRequiredFolderPaths(sourceGroupId);
+    for (const tgId of targetGroupIds) {
+      const created = await ensureFolderRowsForPaths(tgId, sourceFolderPaths);
+      if (created > 0) {
+        logger.info('Created missing folder rows in the backup target', { targetGroupId: tgId, created });
+        invalidateDiskIndexCache(tgId);
+      }
     }
 
     // Nothing to copy still leaves metadata drift to reconcile, and that stage
@@ -197,21 +215,27 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       targetData.push({ keys, progress });
     }
 
+    // Counters describe this pass, and are recomputed from the index rather than
+    // carried over. A resumed pass finds the files an earlier pass copied already
+    // present in the target, so they are counted as skipped — which keeps
+    // copied + skipped + failed within `total` instead of double-counting them.
     state.total = totalSourceFiles;
-    if (!isResume) {
-      const alreadyCurrent = Math.max(0, totalSourceFiles - backupCandidates.length);
-      state.skipped = alreadyCurrent;
-      state.targets = targetData.map(td => {
-        td.progress.skipped = alreadyCurrent;
-        return td.progress;
-      });
-    }
+    const alreadyCurrent = Math.max(0, totalSourceFiles - backupCandidates.length);
+    state.copied = 0;
+    state.failed = 0;
+    state.skipped = alreadyCurrent;
+    state.targets = targetData.map(td => {
+      td.progress.copied = 0;
+      td.progress.failed = 0;
+      td.progress.skipped = alreadyCurrent;
+      return td.progress;
+    });
     writeState(state);
 
     let lastHeartbeat = Date.now();
     const HEARTBEAT_INTERVAL_MS = 60_000;
 
-    for (let i = effectiveResumeFrom; i < backupCandidates.length; i++) {
+    for (let i = 0; i < backupCandidates.length; i++) {
       if (isPaused()) {
         pauseRun(i);
         const payload = {
@@ -271,7 +295,7 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
         }
       }
 
-      if ((i - effectiveResumeFrom) % 10 === 0 || i === backupCandidates.length - 1) {
+      if (i % 10 === 0 || i === backupCandidates.length - 1) {
         writeState(state);
         lastHeartbeat = Date.now();
       } else if (Date.now() - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
@@ -346,6 +370,13 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
       // rows immediately (no forced re-index needed), then upload a fresh
       // disk.db snapshot into the target group itself so a later restore of
       // that group reflects the completed backup.
+      // Second pass over the folders, this time from the target's own rows: a
+      // copy can land under a path the source no longer has (a file renamed or
+      // moved between passes), and that folder is just as unreachable as the
+      // ones mirrored above. This is also what repairs a target left folderless
+      // by an earlier run — nothing has to be re-indexed by hand.
+      await ensureFolderRowsForPaths(td.progress.groupId, await listRequiredFolderPaths(td.progress.groupId));
+
       invalidateDiskIndexCache(td.progress.groupId);
       await backupCurrentDiskDb(td.progress.groupId);
       td.progress.status = 'completed';

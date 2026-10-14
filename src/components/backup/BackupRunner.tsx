@@ -117,7 +117,7 @@ export default function BackupRunner({
         <div className={styles['progressBox']}>
           <div className={styles['progressHeader']}>
             {backupState.status === 'running' && <><Loader2 size={16} className={styles['spin']} /> Резервное копирование выполняется</>}
-            {backupState.status === 'paused' && <><Pause size={16} /> Приостановлено — обработано {backupState.lastProcessedIndex ?? 0} из {backupState.total}</>}
+            {backupState.status === 'paused' && <><Pause size={16} /> Приостановлено — обработано {backupState.copied + backupState.skipped + backupState.failed} из {backupState.total}</>}
             {backupState.status === 'interrupted' && <><AlertCircle size={16} className={styles['iconError']} /> Прервано — нажмите «Продолжить»</>}
             {backupState.status === 'completed' && <><CheckCircle2 size={16} className={styles['iconSuccess']} /> Резервное копирование завершено</>}
             {backupState.status === 'failed' && <><XCircle size={16} className={styles['iconError']} /> Резервное копирование не удалось</>}

@@ -1433,6 +1433,84 @@ export async function findBackupTargetItem(
   return item.type === 'file' ? item : null;
 }
 
+/**
+ * Every folder path a group's rows imply: the paths its items sit in, plus the
+ * paths its own folder rows name.
+ *
+ * A backup mirrors a structure, not just a pile of files, and this is the
+ * structure — read from the rows themselves so it stays true whether the
+ * folders were created by hand, by an upload or by a rebuild.
+ */
+export async function listRequiredFolderPaths(groupId: string): Promise<string[]> {
+  await ensureDiskDb();
+  const rows = await query<{ full_path: string }>(
+    `
+      SELECT DISTINCT path AS full_path
+        FROM items
+       WHERE group_id = $1 AND deleted_at IS NULL AND path <> '/'
+      UNION
+      SELECT DISTINCT CASE WHEN path = '/' THEN '/' || name ELSE path || '/' || name END AS full_path
+        FROM items
+       WHERE group_id = $1 AND type = 'folder' AND deleted_at IS NULL
+    `,
+    [groupId]);
+  return rows.map(row => row.full_path).filter(Boolean);
+}
+
+/**
+ * Give every ancestor of `paths` a folder row of its own, and report how many
+ * had to be created.
+ *
+ * A file's `path` column is a string, not a link: writing a row at
+ * `/Учебники/Химия` does not bring `/Учебники/Химия` into being. The drive lists
+ * a directory as `WHERE path = $2`, so a folder nobody wrote a row for is a
+ * folder nobody can open — and every file under it is unreachable even though
+ * its row is right there. That is exactly what a backup produced: 1416 copies
+ * landed in twenty folders, two folder rows existed, and eighteen folders'
+ * worth of files were invisible in the target.
+ *
+ * The in-memory index has always papered over this in `synthesizeMissingFolders`,
+ * which is why a rebuild "fixed" it and the next copy broke it again. The ids
+ * here are the same `makeVirtualFolderId` values that function invents, so a row
+ * written now and a folder synthesized later are one folder, never two.
+ */
+export async function ensureFolderRowsForPaths(groupId: string, paths: string[]): Promise<number> {
+  await ensureDiskDb();
+
+  const wanted = new Set<string>();
+  for (const raw of paths) {
+    const normalized = normalizeFolderPath(raw);
+    if (normalized === '/') continue;
+    const parts = normalized.split('/').filter(Boolean);
+    for (let i = 0; i < parts.length; i++) wanted.add(`/${parts.slice(0, i + 1).join('/')}`);
+  }
+  if (wanted.size === 0) return 0;
+
+  // Matched by full path rather than by id: a folder created by hand carries a
+  // real Telegram message id, and re-adding it under a synthetic one would put
+  // the same name in the listing twice.
+  const existingRows = await query<{ path: string; name: string }>(
+    `SELECT path, name FROM items WHERE group_id = $1 AND type = 'folder' AND deleted_at IS NULL`,
+    [groupId]);
+  const existing = new Set(existingRows.map(row => {
+    const parent = normalizeFolderPath(row.path);
+    return parent === '/' ? `/${row.name}` : `${parent}/${row.name}`;
+  }));
+
+  const missing: DiskIndexFolderItem[] = [];
+  for (const fullPath of wanted) {
+    if (existing.has(fullPath)) continue;
+    const parts = fullPath.split('/').filter(Boolean);
+    const name = parts[parts.length - 1];
+    if (name === undefined) continue;
+    const parent = parts.length === 1 ? '/' : `/${parts.slice(0, -1).join('/')}`;
+    missing.push({ id: makeVirtualFolderId(groupId, fullPath), type: 'folder', name, path: parent, date: 0 });
+  }
+
+  if (missing.length > 0) await upsertItems(groupId, missing);
+  return missing.length;
+}
+
 // ---------------------------------------------------------------------------
 // Chunked uploads recovered during a rebuild
 // ---------------------------------------------------------------------------

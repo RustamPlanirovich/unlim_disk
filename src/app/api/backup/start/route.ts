@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
         if (!resumed) {
           return NextResponse.json({ error: 'Backup already in progress' }, { status: 409 });
         }
-        runBackup(normSource, normTargets, existing.lastProcessedIndex).catch(err => logger.error('runBackup failed', { message: err?.message }));
+        runBackup(normSource, normTargets, true).catch(err => logger.error('runBackup failed', { message: err?.message }));
         return NextResponse.json({ ok: true, resumed: true });
       }
     }
@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Backup already in progress' }, { status: 409 });
     }
 
-    runBackup(normSource, normTargets, 0).catch(err => logger.error('runBackup failed', { message: err?.message }));
+    runBackup(normSource, normTargets, false).catch(err => logger.error('runBackup failed', { message: err?.message }));
     return NextResponse.json({ ok: true });
   } catch (e) {
     return handleApiError(e, 'backup/start POST');
