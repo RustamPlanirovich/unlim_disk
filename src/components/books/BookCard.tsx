@@ -12,7 +12,8 @@ interface BookCardProps {
   onDetail: (book: BookItem) => void;
   onReader: (book: BookItem) => void;
   onDownload: (book: BookItem) => void;
-  onDelete: (book: BookItem) => void;
+  /** Omitted when the session may not delete — then no button is drawn. */
+  onDelete?: ((book: BookItem) => void) | undefined;
   /** Omitted when the session has no favourites section — then no star is drawn. */
   onToggleFavorite?: ((book: BookItem) => void) | undefined;
   isFavorite?: boolean | undefined;
@@ -83,7 +84,9 @@ export default function BookCard({ book, viewMode, coverSizeClass, onDetail, onR
             <Star size={16} fill={favorite ? 'currentColor' : 'none'} />
           </button>
         )}
-        <button className={`${styles['actionBtn']} ${styles['deleteBtn']}`} onClick={() => onDelete(book)} title="Удалить" aria-label="Удалить"><Trash2 size={16} /></button>
+        {onDelete && (
+          <button className={`${styles['actionBtn']} ${styles['deleteBtn']}`} onClick={() => onDelete(book)} title="Удалить" aria-label="Удалить"><Trash2 size={16} /></button>
+        )}
       </div>
     </div>
   );

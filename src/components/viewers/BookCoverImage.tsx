@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { fetchCover } from '@/lib/coverQueue';
 
 /**
@@ -18,6 +18,11 @@ export default function BookCoverImage({ url, className, onError }: BookCoverIma
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  // Read through a ref so the effect does not depend on it: callers pass an
+  // inline `() => {}`, a new function every render, and every render then
+  // aborted the request and started it again.
+  const onErrorRef = useRef(onError);
+  useEffect(() => { onErrorRef.current = onError; }, [onError]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -30,12 +35,12 @@ export default function BookCoverImage({ url, className, onError }: BookCoverIma
       } else {
         setError(true);
         setLoading(false);
-        onError?.();
+        onErrorRef.current?.();
       }
     });
 
     return () => { controller.abort(); };
-  }, [url, onError]);
+  }, [url]);
 
   if (error) {
     return null;
@@ -64,7 +69,7 @@ export default function BookCoverImage({ url, className, onError }: BookCoverIma
           onError={() => {
             setError(true);
             setLoading(false);
-            onError?.();
+            onErrorRef.current?.();
           }}
         />
       )}

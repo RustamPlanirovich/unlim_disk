@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { matchesDiskIndexSearch } from "@/lib/search/search";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { formatSize, pluralRu } from "@/lib/files/formatters";
 import dynamic from "next/dynamic";
 import styles from "./page.module.css";
 import {
@@ -74,6 +75,12 @@ function getPositiveIntegerEnv(name: string, defaultValue: number): number {
   return Math.floor(parsed);
 }
 
+/** Whether a key event belongs to a text field rather than to the page. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement
+    && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+}
+
 export default function Dashboard() {
   const router = useRouter();
   const [items, setItems] = useState<DriveItem[]>([]);
@@ -125,15 +132,32 @@ export default function Dashboard() {
       const g: GroupConfig[] = d.groups || [];
       setGroups(g);
       if (!selectedGroupId) {
-        // The active disk when it is in the list, and otherwise the first disk
-        // that is — a user may have been granted only a secondary one, and the
-        // selector must not point at a disk they cannot read.
-        const preferred = g.find(x => x.id === d.activeGroupId)
+        // A disk named in the link (favourites open folders this way) when the
+        // caller may open it; otherwise the active disk when it is in the list,
+        // and otherwise the first disk that is — a user may have been granted
+        // only a secondary one, and the selector must not point at a disk they
+        // cannot read.
+        const linked = new URLSearchParams(window.location.search).get('groupId');
+        const fromLink = linked !== null ? g.find(x => x.id === linked) : undefined;
+        const preferred = fromLink
+          ?? g.find(x => x.id === d.activeGroupId)
           ?? g.find(x => x.role === 'active')
           ?? g[0];
         if (preferred) setSelectedGroupId(preferred.id);
+        if (fromLink !== undefined) {
+          const linkedPath = new URLSearchParams(window.location.search).get('path');
+          void fetchItems(linkedPath?.startsWith('/') === true ? linkedPath : '/', '', true, fromLink.id);
+        }
       }
     }).catch(() => {});
+  }, []);
+
+  // A folder named in the link (`/?path=…`, from favourites) opens there rather
+  // than at the root. Read after mount: the URL is not known while rendering on
+  // the server, and reading it during render would not hydrate.
+  useEffect(() => {
+    const linkedPath = new URLSearchParams(window.location.search).get('path');
+    if (linkedPath?.startsWith('/') === true) setCurrentPath(linkedPath);
   }, []);
 
   // Bounces a user without the drive section to whichever tab they do have.
@@ -186,7 +210,7 @@ export default function Dashboard() {
     fetch('/api/auth')
       .then(r => r.json())
       .then(data => {
-        setCanShare(data.canShare ?? (data.role === 'admin' || data.role === undefined));
+        setCanShare(data.canShare === true);
       })
       .catch(() => setCanShare(false));
   }, []);
@@ -259,16 +283,25 @@ export default function Dashboard() {
 
   // Everything needed to ask for the next page of the folder currently shown.
   const pageCursor = useRef({ path: '/', search: '', groupId: '', offset: 0, hasMore: false });
+  // Which listing request is current. A slower answer for a folder or disk the
+  // user has already left used to land last and replace the newer one — under
+  // the new breadcrumb, with the page cursor, uploads and new folders now
+  // pointing at the wrong place.
+  const listRequestRef = useRef(0);
 
   const fetchItems = useCallback(async (targetPath: string, search: string = '', bustCache: boolean = false, groupId?: string) => {
+    const requestId = ++listRequestRef.current;
     setLoading(true);
     try {
       const bustParam = bustCache ? '&bust=true' : '';
       const gid = groupId ?? selectedGroupIdRef.current;
       const groupParam = gid ? `&groupId=${encodeURIComponent(gid)}` : '';
       const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent(search)}&limit=${PAGE_SIZE}&offset=0${bustParam}${groupParam}`);
+      if (requestId !== listRequestRef.current) return;
       if (res.status === 401) { router.push('/setup'); return; }
       const data = await res.json();
+      if (requestId !== listRequestRef.current) return;
+      if (!res.ok) throw new Error(data.error);
       if (data.items) {
         setItems(data.items);
         pageCursor.current = {
@@ -285,6 +318,7 @@ export default function Dashboard() {
         if (data.allPaths) setAllPaths(data.allPaths);
       }
     } catch {
+      if (requestId !== listRequestRef.current) return;
       pushNotice('Не удалось загрузить файлы', 'error');
     }
     setLoading(false);
@@ -296,13 +330,18 @@ export default function Dashboard() {
   const loadMoreItems = useCallback(async () => {
     const cursor = pageCursor.current;
     if (!cursor.hasMore || loadingMoreRef.current) return;
+    // A page for the listing on screen only: if the folder changes meanwhile,
+    // this answer belongs to the one the user left.
+    const requestId = listRequestRef.current;
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
       const groupParam = cursor.groupId ? `&groupId=${encodeURIComponent(cursor.groupId)}` : '';
       const res = await fetch(`/api/files?path=${encodeURIComponent(cursor.path)}&search=${encodeURIComponent(cursor.search)}&limit=${PAGE_SIZE}&offset=${cursor.offset}${groupParam}`);
+      if (requestId !== listRequestRef.current) return;
       if (res.status === 401) { router.push('/setup'); return; }
       const data = await res.json();
+      if (requestId !== listRequestRef.current) return;
       if (data.items?.length) {
         setItems(prev => [...prev, ...data.items]);
         pageCursor.current = { ...cursor, offset: cursor.offset + data.items.length, hasMore: Boolean(data.hasMore) };
@@ -324,7 +363,9 @@ export default function Dashboard() {
       const bustParam = bustCache ? '&bust=true' : '';
       const gid = groupId ?? selectedGroupIdRef.current;
       const groupParam = gid ? `&groupId=${encodeURIComponent(gid)}` : '';
-      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent('')}${bustParam}${groupParam}`);
+      // `limit=0`: the whole folder. Without it the server's default page of 100
+      // applied, and a column silently showed only the first hundred entries.
+      const res = await fetch(`/api/files?path=${encodeURIComponent(targetPath)}&search=${encodeURIComponent('')}&limit=0${bustParam}${groupParam}`);
       if (res.status === 401) { router.push('/setup'); return; }
       const data = await res.json();
       setColumnPanes(prev => prev.map((pane, idx) => idx === columnIndex ? {
@@ -388,6 +429,7 @@ export default function Dashboard() {
   }, [audio]);
 
   // Keyboard shortcuts
+  const modalOpen = Boolean(moveContext || metadataContext || shareFolderContext || createFolderOpen || textEditor.textEditorOpen);
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -395,18 +437,22 @@ export default function Dashboard() {
         else if (selectionMode) clearSelection();
         else if (mobileMenuOpen) setMobileMenuOpen(false);
       }
+      // Select-all and Delete act on the file list, so not while the user is
+      // typing or working in a dialog: Delete in the metadata form used to offer
+      // to delete the selected files, and Enter confirmed it.
+      if (isTypingTarget(e.target) || modalOpen) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'a' && !searchQuery) {
         e.preventDefault();
         selectAll();
       }
-      if (e.key === 'Delete' && selectedIds.size > 0) {
+      if (e.key === 'Delete' && selectedIds.size > 0 && isAdmin) {
         e.preventDefault();
         handleBulkDelete();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [viewerContext, closeViewer, mobileMenuOpen, selectionMode, selectedIds, searchQuery, selectAll, clearSelection]);
+  }, [viewerContext, closeViewer, mobileMenuOpen, selectionMode, selectedIds, searchQuery, selectAll, clearSelection, modalOpen, isAdmin]);
 
   useEffect(() => {
     if (viewMode === 'columns') return;
@@ -622,7 +668,7 @@ export default function Dashboard() {
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         if (data.error === 'folder_not_empty') {
-          if (confirm(`Папка содержит ${data.childCount} элемент${data.childCount === 1 ? '' : 'ов'}. Удалить всё содержимое?`)) {
+          if (confirm(`Папка содержит ${data.childCount} ${pluralRu(data.childCount, ['элемент', 'элемента', 'элементов'])}. Удалить всё содержимое?`)) {
             await handleDelete(item, true);
           }
           return;
@@ -694,7 +740,7 @@ export default function Dashboard() {
         setItems(prev => prev.filter(i => !movedIds.has(i.id)));
       }
       await refreshVisibleColumnsForPaths([...sourcePaths, newPath]);
-      pushNotice(`${itemsToMove.length} элемент${itemsToMove.length === 1 ? '' : 'ов'} перемещено в ${newPath}`, 'success');
+      pushNotice(`${itemsToMove.length} ${pluralRu(itemsToMove.length, ['элемент', 'элемента', 'элементов'])} перемещено в ${newPath}`, 'success');
       return true;
     } catch (e) {
       pushNotice(e instanceof Error ? e.message : 'Не удалось переместить некоторые элементы. Попробуйте снова.', 'error');
@@ -778,9 +824,14 @@ export default function Dashboard() {
     }
   };
 
-  const navigateTo = (folderName: string) => {
+  /**
+   * Opens a folder. `parentPath` is the folder's own location: search results
+   * come from anywhere on the disk, and building the path from the folder being
+   * viewed sent `/a/b/docs`, clicked from the root, to an empty `/docs`.
+   */
+  const navigateTo = (folderName: string, parentPath: string = currentPath) => {
     setSearchQuery('');
-    const newPath = currentPath === '/' ? `/${folderName}` : `${currentPath}/${folderName}`;
+    const newPath = parentPath === '/' ? `/${folderName}` : `${parentPath}/${folderName}`;
     setCurrentPath(newPath);
   };
 
@@ -794,14 +845,6 @@ export default function Dashboard() {
   const handleDownload = (item: DriveItem) => {
     if (item.type === 'folder') return;
     startDownload(item, selectedGroupId || undefined);
-  };
-
-  const formatSize = (bytes: number) => {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
   };
 
   const formatDate = (timestamp: number) => {
@@ -951,7 +994,7 @@ export default function Dashboard() {
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         if (data.error === 'folder_not_empty') {
-          if (confirm(`Выбранные папки содержат ${data.childCount} элемент${data.childCount === 1 ? '' : 'ов'}. Удалить всё содержимое?`)) {
+          if (confirm(`Выбранные папки содержат ${data.childCount} ${pluralRu(data.childCount, ['элемент', 'элемента', 'элементов'])}. Удалить всё содержимое?`)) {
             await handleBulkDelete(true);
           }
           return;
@@ -960,7 +1003,7 @@ export default function Dashboard() {
       }
       setItems(prev => prev.filter(i => !selectedIds.has(i.id)));
       clearSelection();
-      pushNotice(`${count} элемент${count === 1 ? '' : 'ов'} перемещено в корзину`, 'success');
+      pushNotice(`${count} ${pluralRu(count, ['элемент', 'элемента', 'элементов'])} перемещено в корзину`, 'success');
     } catch (e) {
       pushNotice(e instanceof Error ? e.message : 'Не удалось удалить некоторые элементы. Попробуйте снова.', 'error');
     }
@@ -1138,7 +1181,7 @@ export default function Dashboard() {
                 <div className={styles['columnItemName']}>{item.type === 'folder' ? item.name : item.filename}</div>
                 <div className={styles['columnItemMeta']}>
                   {item.type === 'folder'
-                    ? `${item.fileCount ?? 0} файл${(item.fileCount ?? 0) === 1 ? '' : 'ов'} · ${formatSize(item.folderSize ?? 0)}`
+                    ? `${item.fileCount ?? 0} ${pluralRu((item.fileCount ?? 0), ['файл', 'файла', 'файлов'])} · ${formatSize(item.folderSize ?? 0)}`
                     : `${formatSize(item.size || 0)} · ${formatDate(item.date)}`}
                 </div>
               </div>
@@ -1307,7 +1350,7 @@ export default function Dashboard() {
                     if (handleItemClick(item.id, e)) return;
                     if (selectionMode) { e.stopPropagation(); toggleSelection(item.id); }
                     else {
-                      if (item.type === 'folder') navigateTo(item.name!);
+                      if (item.type === 'folder') navigateTo(item.name!, item.path);
                       else if (item.mimeType?.startsWith('text/')) textEditor.openTextFileEditor(item);
                       else setViewerContext(item);
                     }
@@ -1463,7 +1506,11 @@ export default function Dashboard() {
           setTextForm={textEditor.setTextForm}
           setSavedTextFileId={textEditor.setSavedTextFileId}
           setTextEditorError={textEditor.setTextEditorError}
-          onClose={textEditor.resetTextEditor}
+          onClose={() => {
+            // Closing — the backdrop, Escape, the X — throws away what was typed.
+            if (textEditor.isDirty && !confirm('Закрыть без сохранения? Изменения будут потеряны.')) return;
+            textEditor.resetTextEditor();
+          }}
           onSave={textEditor.saveTextFile}
           onDownload={textEditor.downloadTextDraft}
           onShare={textEditor.shareTextFile}

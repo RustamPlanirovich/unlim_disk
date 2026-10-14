@@ -3,6 +3,8 @@
 import { createContext, useContext, useRef, useState, useCallback, useEffect } from 'react';
 import { uploadWithProgress } from '@/lib/http/uploadWithProgress';
 import type { DriveItem } from '@/lib/drive/types';
+import { useNotification } from '@/contexts/NotificationContext';
+import { pluralRu } from '@/lib/files/formatters';
 
 export type UploadStatus = 'pending' | 'uploading' | 'completed' | 'failed' | 'canceled';
 
@@ -133,6 +135,7 @@ export function useUpload() {
 }
 
 export function UploadProvider({ children }: { children: React.ReactNode }) {
+  const { pushNotice } = useNotification();
   const [uploadQueue, setUploadQueue] = useState<UploadQueueItem[]>([]);
   const [uploadPanelHidden, setUploadPanelHidden] = useState(true);
   const [uploadPanelMinimized, setUploadPanelMinimized] = useState(false);
@@ -686,7 +689,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       const groupParam = itemGroupId === undefined
         ? ''
         : `&groupId=${encodeURIComponent(itemGroupId)}`;
-      const res = await fetch(`${listing}?path=${encodeURIComponent(targetPath)}${groupParam}`);
+      // `limit=0`: every name in the folder, not the first page of 100.
+      const res = await fetch(`${listing}?path=${encodeURIComponent(targetPath)}&limit=0${groupParam}`);
       const data = await res.json();
       const existingNames = new Set<string>(
         (data.items || [])
@@ -700,6 +704,16 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       });
     } catch {
       // If check fails, upload all files
+    }
+
+    // Said out loud. Same-name files were dropped here without a word, so
+    // re-uploading an edited "report.pdf" looked like it had worked.
+    const skipped = files.length - filesToUpload.length;
+    if (skipped > 0) {
+      pushNotice(
+        `Пропущено ${skipped} ${pluralRu(skipped, ['файл', 'файла', 'файлов'])}: в папке уже есть файлы с такими именами`,
+        'info',
+      );
     }
 
     if (filesToUpload.length === 0) return;
@@ -723,7 +737,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     setUploadPanelHidden(false);
     setUploadPanelMinimized(prev => uploadWorkerRunningRef.current ? prev : false);
     runUploadWorker();
-  }, [runUploadWorker]);
+  }, [pushNotice, runUploadWorker]);
 
   const cancelUpload = useCallback(async (id: string) => {
     const item = uploadQueueRef.current.find(it => it.id === id);

@@ -3,14 +3,7 @@
 import { CheckCircle2, XCircle, Loader2, Minimize2, X, Download, Pause, Play } from 'lucide-react';
 import { useDownload } from '@/contexts/DownloadContext';
 import styles from '@/app/page.module.css';
-
-function formatSize(bytes: number) {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-}
+import { formatSize } from '@/lib/files/formatters';
 
 function formatSpeed(bytesPerSecond: number) {
   if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '';

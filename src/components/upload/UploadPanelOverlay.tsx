@@ -3,14 +3,7 @@
 import { CheckCircle2, XCircle, Clock, Loader2, Minimize2, X, Pause, Play, Square } from 'lucide-react';
 import { useUpload } from '@/contexts/UploadContext';
 import styles from '@/app/page.module.css';
-
-function formatSize(bytes: number) {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-}
+import { formatSize } from '@/lib/files/formatters';
 
 function formatSpeed(bps: number) {
   if (bps === 0) return '0 B/s';

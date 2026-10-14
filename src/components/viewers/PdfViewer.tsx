@@ -18,13 +18,16 @@ export default function PdfViewer({ url }: PdfViewerProps) {
 
   useEffect(() => {
     let mounted = true;
+    // Destroyed on unmount: the document and its worker held the whole file,
+    // and closing a large scan left all of it behind.
+    let loadingTask: { promise: Promise<any>; destroy: () => Promise<void> } | null = null;
 
     async function loadPdf() {
       try {
         const pdfjsLib = await import('pdfjs-dist');
         pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf/pdf.worker.min.mjs';
 
-        const loadingTask = pdfjsLib.getDocument({ url, withCredentials: true });
+        loadingTask = pdfjsLib.getDocument({ url, withCredentials: true });
         const pdf = await loadingTask.promise;
 
         if (!mounted) return;
@@ -45,6 +48,7 @@ export default function PdfViewer({ url }: PdfViewerProps) {
 
     return () => {
       mounted = false;
+      void loadingTask?.destroy().catch(() => {});
     };
   }, [url]);
 
@@ -52,6 +56,11 @@ export default function PdfViewer({ url }: PdfViewerProps) {
     if (!pdfDoc || !canvasRef.current) return;
 
     let mounted = true;
+    // The render in flight, cancelled when the page or zoom changes before it
+    // finishes. Two renders on one canvas make pdf.js throw "Cannot use the same
+    // canvas during multiple render() operations", which replaced the viewer
+    // with an error after a few quick clicks on Next.
+    let renderTask: { promise: Promise<void>; cancel: () => void } | null = null;
 
     async function renderPage() {
       try {
@@ -75,8 +84,11 @@ export default function PdfViewer({ url }: PdfViewerProps) {
           viewport: viewport,
         };
 
-        await page.render(renderContext).promise;
+        const task = page.render(renderContext);
+        renderTask = task;
+        await task.promise;
       } catch (err) {
+        if (err instanceof Error && err.name === 'RenderingCancelledException') return;
         console.error('[PdfViewer] Error rendering page:', err);
         if (mounted) {
           setError(err instanceof Error ? err.message : 'Failed to render page');
@@ -88,6 +100,7 @@ export default function PdfViewer({ url }: PdfViewerProps) {
 
     return () => {
       mounted = false;
+      renderTask?.cancel();
     };
   }, [pdfDoc, currentPage, scale]);
 

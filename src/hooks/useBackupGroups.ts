@@ -17,21 +17,34 @@ export function useBackupGroups() {
 
   const fetchGroups = async () => {
     const res = await fetch('/api/groups');
-    const data: GroupsConfig = await res.json();
-    setGroups(data.groups || []);
+    const data = await res.json() as Partial<GroupsConfig>;
+    setGroups(data.groups ?? []);
   };
 
-  const saveGroups = async (updated: GroupConfig[]) => {
+  /**
+   * Shows the change only once the server has taken it. A refused save — "exactly
+   * one group must be active", say — used to be shown as saved anyway.
+   */
+  const saveGroups = async (updated: GroupConfig[]): Promise<boolean> => {
     setSaving(true);
+    setError('');
     try {
-      await fetch('/api/groups', {
+      const res = await fetch('/api/groups', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ groups: updated }),
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        setError(body.error ?? `Не удалось сохранить диски (${res.status})`);
+        await fetchGroups().catch(() => {});
+        return false;
+      }
       setGroups(updated);
-    } catch (e: any) {
-      setError(e.message);
+      return true;
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить диски');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -42,7 +55,7 @@ export function useBackupGroups() {
     let updated = [...groups];
     if (newGroupRole === 'active') updated = updated.map(g => g.role === 'active' ? { ...g, role: 'secondary' as const } : g);
     updated.push({ id: newGroupId.trim(), name: newGroupName.trim(), role: newGroupRole });
-    await saveGroups(updated);
+    if (!await saveGroups(updated)) return;
     setNewGroupId(''); setNewGroupName(''); setNewGroupRole('secondary'); setShowAddGroup(false);
   };
 

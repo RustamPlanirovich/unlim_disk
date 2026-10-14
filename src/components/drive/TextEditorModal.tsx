@@ -3,6 +3,7 @@
 import { X, Copy, Download, Share2, Save } from 'lucide-react';
 import type { DriveItem } from '@/lib/drive/types';
 import styles from '@/app/page.module.css';
+import ModalOverlay from '@/components/common/ModalOverlay';
 
 interface TextForm { filename: string; content: string; }
 
@@ -32,12 +33,12 @@ export default function TextEditorModal({
   onClose, onSave, onDownload, onShare, onCopyLink, isAdmin = true, canShare = true,
 }: TextEditorModalProps) {
   return (
-    <div className={styles['uploadOverlay']} onClick={onClose}>
-      <div className={styles['textEditorModal']} onClick={e => e.stopPropagation()}>
+    <ModalOverlay className={styles['uploadOverlay']} onClose={onClose}>
+      <div className={styles['textEditorModal']} role="dialog" aria-modal="true">
         <div className={styles['textEditorHeader']}>
           <div>
             <h2 style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>{editingTextFile ? (isAdmin ? 'Редактировать файл' : 'Просмотр файла') : 'Новый текстовый файл'}</h2>
-            <p style={{ color: '#888', fontSize: '0.9rem', marginTop: '4px' }}>
+            <p style={{ color: 'var(--md-sys-color-on-surface-variant)', fontSize: '0.9rem', marginTop: '4px' }}>
               {editingTextFile
                 ? `${isAdmin ? 'Редактирование' : 'Просмотр'}: ${editingTextFile.filename || 'текстовый файл'}`
                 : `Создать .txt файл в ${currentPath === '/' ? 'корне' : currentPath}`}
@@ -48,7 +49,7 @@ export default function TextEditorModal({
 
         <div className={styles['textEditorBody']}>
           <div>
-            <label style={{ display: 'block', marginBottom: '8px', color: '#ccc', fontSize: '0.9rem', fontWeight: 500 }}>Имя файла</label>
+            <label style={{ display: 'block', marginBottom: '8px', color: 'var(--md-sys-color-on-surface)', fontSize: '0.9rem', fontWeight: 500 }}>Имя файла</label>
             <input
               className={styles['inputField']}
               placeholder="заметка.txt"
@@ -112,6 +113,6 @@ export default function TextEditorModal({
           )}
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

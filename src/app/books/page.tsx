@@ -20,6 +20,7 @@ import CategorySidebar from "@/components/books/CategorySidebar";
 import BookCard from "@/components/books/BookCard";
 import BookDetailModal from "@/components/books/BookDetailModal";
 import BookReaderModal from "@/components/books/BookReaderModal";
+import { useNotification } from "@/contexts/NotificationContext";
 
 const BOOKS_PER_PAGE = 50;
 // Typing is not a reason to hit the server on every keystroke.
@@ -69,6 +70,7 @@ function cleanAiString(value: unknown): string {
 export default function LibraryPage() {
   const router = useRouter();
   const { can: canSection, isAdmin } = useRequireSection('books');
+  const { pushNotice } = useNotification();
   // Uploading goes through the admin-only /api/upload, so a plain user gets no
   // upload affordances at all — `null` (auth not answered yet) counts as "no",
   // otherwise the buttons flash for everyone on every load.
@@ -376,12 +378,22 @@ export default function LibraryPage() {
     // The disk travels with every write: without it the server falls back to the
     // default disk, where this id names a different book entirely.
     const metaPayload = { ids: [bookId], ...(book.groupId ? { groupId: book.groupId } : {}), path: book.path, category, filename: book.filename || '', author: book.author || '', year: book.year || '', description: book.description || '', coverUrl: book.coverUrl || '', tags: book.tags || [], isBroken: Boolean(book.isBroken) };
+    // Both writes are checked: the card used to change even when both failed,
+    // and the index and the Telegram caption could drift apart unnoticed.
     try {
-      await Promise.all([
+      const [captionRes, indexRes] = await Promise.all([
         fetch('/api/metadata', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metaPayload) }),
         fetch('/api/disk-index', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(metaPayload) }),
       ]);
-    } catch {}
+      if (!indexRes.ok) {
+        const data = await indexRes.json().catch(() => ({})) as { error?: string };
+        throw new Error(data.error ?? 'Не удалось сменить категорию');
+      }
+      if (!captionRes.ok) pushNotice('Категория сохранена, но подпись файла в Telegram не обновилась', 'info');
+    } catch (error) {
+      pushNotice(error instanceof Error ? error.message : 'Не удалось сменить категорию', 'error');
+      return;
+    }
     setBooks(prev => prev.map(b => b.id === bookId ? { ...b, category } : b));
     if (bookDetail?.id === bookId) setBookDetail(prev => prev ? { ...prev, category } : null);
     // The card is already updated; this brings the category counters — and, when
@@ -392,14 +404,22 @@ export default function LibraryPage() {
   const handleDelete = async (book: BookItem) => {
     if (!confirm('Вы уверены, что хотите удалить эту книгу?')) return;
     try {
-      await fetch('/api/delete', {
+      const res = await fetch('/api/delete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: [book.id], ...(book.groupId ? { groupId: book.groupId } : {}) }),
       });
+      // The card goes only when the server agrees; a refusal used to remove it
+      // anyway, until the next reload brought the book back.
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string };
+        throw new Error(data.error ?? 'Не удалось удалить книгу');
+      }
       setBooks(prev => prev.filter(b => !(b.id === book.id && b.groupId === book.groupId)));
       void loadBooks();
-    } catch {}
+    } catch (error) {
+      pushNotice(error instanceof Error ? error.message : 'Не удалось удалить книгу', 'error');
+    }
   };
 
   const saveMetadata = async () => {
@@ -427,12 +447,10 @@ export default function LibraryPage() {
       // have changed under the edit.
       void loadBooks();
 
-      fetch('/api/metadata', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }).catch(() => {});
-    } catch {}
+      void syncCaption(payload);
+    } catch (error) {
+      pushNotice(error instanceof Error ? error.message : 'Не удалось сохранить сведения о книге', 'error');
+    }
     finally {
       setMetadataSaving(false);
     }
@@ -456,14 +474,30 @@ export default function LibraryPage() {
       setBooks(prev => prev.map(b => b.id === book.id && b.groupId === book.groupId ? { ...b, isBroken: nextValue } : b));
       setBookDetail(prev => prev?.id === book.id ? { ...prev, isBroken: nextValue } : prev);
 
-      fetch('/api/metadata', {
+      void syncCaption(payload);
+    } catch (error) {
+      pushNotice(error instanceof Error ? error.message : 'Не удалось обновить отметку', 'error');
+    }
+    finally {
+      setMetadataSaving(false);
+    }
+  };
+
+  /**
+   * The Telegram caption, written after the index. Its failure is reported
+   * rather than dropped: until it succeeds a rebuild would bring the old
+   * values back.
+   */
+  const syncCaption = async (payload: Record<string, unknown>) => {
+    try {
+      const res = await fetch('/api/metadata', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-      }).catch(() => {});
-    } catch {}
-    finally {
-      setMetadataSaving(false);
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      pushNotice('Сведения сохранены, но подпись файла в Telegram не обновилась', 'info');
     }
   };
 
@@ -749,7 +783,7 @@ export default function LibraryPage() {
                     onDetail={openBookDetail}
                     onReader={b => { setReaderContext(b); setBookDetail(null); }}
                     onDownload={handleDownload}
-                    onDelete={handleDelete}
+                    onDelete={canUpload ? handleDelete : undefined}
                     onToggleFavorite={canFavorite ? toggleFavorite : undefined}
                     isFavorite={favoriteKeys.has(`${book.groupId ?? ''}:${book.id}`)}
                     cover={getBookCover(book)}

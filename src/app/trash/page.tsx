@@ -8,6 +8,7 @@ import Link from "next/link";
 import Sidebar from "@/components/Sidebar";
 import { useNotification } from "@/contexts/NotificationContext";
 import styles from "./trash.module.css";
+import { formatSize as formatBytes, pluralRu } from "@/lib/files/formatters";
 
 interface TrashItem {
   id: number;
@@ -74,14 +75,14 @@ export default function TrashPage() {
       if (!res.ok) throw new Error();
       setItems(prev => prev.filter(i => !ids.includes(i.id)));
       setSelected(prev => { const n = new Set(prev); ids.forEach(id => n.delete(id)); return n; });
-      pushNotice(`${ids.length} элемент${ids.length === 1 ? "" : "ов"} восстановлено`, "success");
+      pushNotice(`${ids.length} ${pluralRu(ids.length, ['элемент', 'элемента', 'элементов'])} восстановлено`, "success");
     } catch {
       pushNotice("Не удалось восстановить", "error");
     }
   };
 
   const purge = async (ids: number[]) => {
-    const label = ids.length === items.length ? "всю корзину" : `${ids.length} элемент${ids.length === 1 ? "" : "ов"}`;
+    const label = ids.length === items.length ? "всю корзину" : `${ids.length} ${pluralRu(ids.length, ['элемент', 'элемента', 'элементов'])}`;
     if (!confirm(`Удалить ${label} навсегда? Это действие необратимо.`)) return;
     try {
       const res = await fetch("/api/trash", {
@@ -92,7 +93,7 @@ export default function TrashPage() {
       if (!res.ok) throw new Error();
       setItems(prev => prev.filter(i => !ids.includes(i.id)));
       setSelected(prev => { const n = new Set(prev); ids.forEach(id => n.delete(id)); return n; });
-      pushNotice(`${ids.length} элемент${ids.length === 1 ? "" : "ов"} удалено навсегда`, "success");
+      pushNotice(`${ids.length} ${pluralRu(ids.length, ['элемент', 'элемента', 'элементов'])} удалено навсегда`, "success");
     } catch {
       pushNotice("Не удалось удалить", "error");
     }
@@ -103,13 +104,8 @@ export default function TrashPage() {
     return d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   };
 
-  const formatSize = (bytes: number | null) => {
-    if (!bytes) return "";
-    const k = 1024;
-    const sizes = ["B", "KB", "MB", "GB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
-  };
+  // Blank for folders, which have no size of their own.
+  const formatSize = (bytes: number | null) => (bytes ? formatBytes(bytes) : "");
 
   const selectedIds = Array.from(selected);
   const allSelected = items.length > 0 && selected.size === items.length;

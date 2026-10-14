@@ -11,7 +11,7 @@ import { useNotification } from "@/contexts/NotificationContext";
 import { useUpload } from "@/contexts/UploadContext";
 import { getItemStreamUrl } from "@/lib/drive/types";
 import type { DriveItem } from "@/lib/drive/types";
-import { formatSize } from "@/lib/files/formatters";
+import { formatSize, pluralRu } from "@/lib/files/formatters";
 import styles from "./my.module.css";
 
 interface Quota {
@@ -51,12 +51,19 @@ export default function PersonalDrivePage() {
   const { enqueueFiles, registerRefresh } = useUpload();
   useRequireSection("personal");
 
+  // The newest listing request; an older answer arriving late is dropped.
+  const loadRequestRef = useRef(0);
+
   const loadFiles = useCallback(async (path?: string) => {
+    const requestId = ++loadRequestRef.current;
     setLoading(true);
     try {
-      const query = path ? `?path=${encodeURIComponent(path)}` : "";
+      // `limit=0`: the whole folder. The server pages by 100 otherwise, and this
+      // screen never asked for a second page — larger folders were cut short.
+      const query = path ? `?path=${encodeURIComponent(path)}&limit=0` : "?limit=0";
       const res = await fetch(`/api/my/files${query}`);
       const data = await res.json();
+      if (requestId !== loadRequestRef.current) return;
 
       if (!res.ok) {
         // 403 without the section, 507 when no group has room left. Both are
@@ -361,7 +368,7 @@ export default function PersonalDrivePage() {
                       <div className={styles['name']}>{itemName(item)}</div>
                       <div className={styles['meta']}>
                         {item.type === "folder"
-                          ? `${item.fileCount ?? 0} файлов · ${formatSize(item.folderSize ?? 0)}`
+                          ? `${item.fileCount ?? 0} ${pluralRu(item.fileCount ?? 0, ['файл', 'файла', 'файлов'])} · ${formatSize(item.folderSize ?? 0)}`
                           : formatSize(item.size ?? 0)}
                       </div>
                     </div>

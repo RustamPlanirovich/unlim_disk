@@ -20,6 +20,9 @@ export function useTextEditor({ currentPath, groupId, onSaved, pushNotice }: Use
   const [editingTextFile, setEditingTextFile] = useState<DriveItem | null>(null);
   const [textEditorLoading, setTextEditorLoading] = useState(false);
   const [textForm, setTextForm] = useState({ filename: '', content: '' });
+  // What the form held when the note was opened or last saved, so closing can
+  // tell whether anything would be lost.
+  const [savedForm, setSavedForm] = useState({ filename: '', content: '' });
 
   const getNormalizedTextFilename = useCallback((filename: string) => {
     const trimmed = filename.trim();
@@ -35,6 +38,7 @@ export function useTextEditor({ currentPath, groupId, onSaved, pushNotice }: Use
     setSavedTextFileId(null);
     setEditingTextFile(null);
     setTextForm({ filename: '', content: '' });
+    setSavedForm({ filename: '', content: '' });
   }, []);
 
   const openTextEditor = useCallback(() => {
@@ -42,6 +46,7 @@ export function useTextEditor({ currentPath, groupId, onSaved, pushNotice }: Use
     setSavedTextFileId(null);
     setEditingTextFile(null);
     setTextForm({ filename: '', content: '' });
+    setSavedForm({ filename: '', content: '' });
     setTextEditorOpen(true);
   }, []);
 
@@ -142,7 +147,9 @@ export function useTextEditor({ currentPath, groupId, onSaved, pushNotice }: Use
         throw new Error(errorData.error || 'Не удалось загрузить текстовый файл.');
       }
       const text = await response.text();
-      setTextForm({ filename: item.filename || 'untitled.txt', content: text });
+      const loaded = { filename: item.filename || 'untitled.txt', content: text };
+      setTextForm(loaded);
+      setSavedForm(loaded);
     } catch (error) {
       setTextEditorError(error instanceof Error ? error.message : 'Не удалось загрузить текстовый файл.');
     } finally {
@@ -176,6 +183,7 @@ export function useTextEditor({ currentPath, groupId, onSaved, pushNotice }: Use
       if (!response.ok) throw new Error(data.error || 'Не удалось сохранить текстовый файл.');
       setSavedTextFileId(data.file?.id ?? null);
       setEditingTextFile(data.file ?? editingTextFile);
+      setSavedForm(textForm);
       await onSaved();
       pushNotice('Файл сохранён', 'success');
     } catch (error) {
@@ -185,7 +193,10 @@ export function useTextEditor({ currentPath, groupId, onSaved, pushNotice }: Use
     }
   }, [currentPath, editingTextFile, getNormalizedTextFilename, groupId, textForm, onSaved, pushNotice]);
 
+  const isDirty = textForm.content !== savedForm.content || textForm.filename !== savedForm.filename;
+
   return {
+    isDirty,
     textEditorOpen,
     textEditorSaving,
     textEditorError,

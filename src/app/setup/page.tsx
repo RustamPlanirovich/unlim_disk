@@ -119,11 +119,14 @@ export default function SetupPage() {
     }).catch(() => {});
   }, [router]);
 
+  // Only on the Telegram tab. It used to start on mount whatever tab was shown,
+  // so on a configured server every visitor got the 403 of an admin-only call —
+  // "Forbidden" — above the user sign-in form.
   useEffect(() => {
-    if (authMode !== "qr" || step !== "phone") return;
+    if (authType !== "admin" || authMode !== "qr" || step !== "phone") return;
     void requestQrCode();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authMode, step]);
+  }, [authType, authMode, step]);
 
   useEffect(() => {
     if (!qrLink) {

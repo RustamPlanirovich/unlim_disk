@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FolderPlus } from 'lucide-react';
 import styles from '@/app/page.module.css';
+import ModalOverlay from '@/components/common/ModalOverlay';
 
 interface CreateFolderModalProps {
   onConfirm: (input: string) => void;
@@ -32,8 +33,8 @@ export default function CreateFolderModal({ onConfirm, onClose }: CreateFolderMo
   const hasSlash = name.includes('/');
 
   return (
-    <div className={styles['uploadOverlay']} onClick={onClose}>
-      <div className={styles['metadataModal']} onClick={e => e.stopPropagation()} style={{ textAlign: 'left' }}>
+    <ModalOverlay className={styles['uploadOverlay']} onClose={onClose}>
+      <div className={styles['metadataModal']} role="dialog" aria-modal="true" style={{ textAlign: 'left' }}>
         <div style={{ borderBottom: '1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 20%, transparent)', paddingBottom: '16px', marginBottom: '4px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <FolderPlus size={22} style={{ color: 'var(--md-sys-color-primary)', flexShrink: 0 }} />
@@ -78,7 +79,7 @@ export default function CreateFolderModal({ onConfirm, onClose }: CreateFolderMo
           </button>
         </div>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }
 

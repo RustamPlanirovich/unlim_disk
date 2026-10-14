@@ -10,6 +10,7 @@ import { useNotification } from "@/contexts/NotificationContext";
 import { getItemStreamUrl } from "@/lib/drive/types";
 import type { DriveItem } from "@/lib/drive/types";
 import styles from "./favorites.module.css";
+import { formatSize as formatBytes } from "@/lib/files/formatters";
 
 export default function FavoritesPage() {
   const [items, setItems] = useState<DriveItem[]>([]);
@@ -57,7 +58,10 @@ export default function FavoritesPage() {
   const handleItemClick = (item: DriveItem) => {
     if (item.type === "folder") {
       const folderPath = item.path === "/" ? `/${item.name}` : `${item.path}/${item.name}`;
-      router.push(`/?path=${encodeURIComponent(folderPath)}`);
+      // The disk too: the drive opens the default disk otherwise, where this
+      // path may not exist.
+      const diskParam = item.groupId !== undefined ? `&groupId=${encodeURIComponent(item.groupId)}` : "";
+      router.push(`/?path=${encodeURIComponent(folderPath)}${diskParam}`);
     }
   };
 
@@ -67,13 +71,8 @@ export default function FavoritesPage() {
     return d.toLocaleDateString() + " " + d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   };
 
-  const formatSize = (bytes: number | null | undefined) => {
-    if (!bytes) return "";
-    const k = 1024;
-    const sizes = ["B", "KB", "MB", "GB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
-  };
+  // Blank for folders, which have no size of their own.
+  const formatSize = (bytes: number | null | undefined) => (bytes ? formatBytes(bytes) : "");
 
   return (
     <div className={styles['container']}>

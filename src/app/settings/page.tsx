@@ -174,7 +174,9 @@ export default function SettingsPage() {
 
     fetch('/api/groups')
       .then(r => r.json())
-      .then((d: { groups: Group[] }) => setGroups(d.groups))
+      // `?? []`: on a 403 or 500 the body has no `groups`, and an undefined list
+      // took the whole settings page down at the first `groups.find`.
+      .then((d: { groups?: Group[] }) => setGroups(d.groups ?? []))
       .catch(() => {});
 
     fetch('/api/admin/users')
