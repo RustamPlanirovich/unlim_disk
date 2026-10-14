@@ -181,9 +181,9 @@ export async function runBackup(sourceGroupId: string, targetGroupIds: string[],
     // that needs no files may still be missing its folders.
     const sourceFolderPaths = await listRequiredFolderPaths(sourceGroupId);
     for (const tgId of targetGroupIds) {
-      const created = await ensureFolderRowsForPaths(tgId, sourceFolderPaths);
-      if (created > 0) {
-        logger.info('Created missing folder rows in the backup target', { targetGroupId: tgId, created });
+      const folders = await ensureFolderRowsForPaths(tgId, sourceFolderPaths);
+      if (folders.created > 0 || folders.revived > 0) {
+        logger.info('Mirrored missing folder rows into the backup target', { targetGroupId: tgId, ...folders });
         invalidateDiskIndexCache(tgId);
       }
     }

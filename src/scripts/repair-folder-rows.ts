@@ -1,5 +1,5 @@
 import "@/lib/env";
-import { ensureFolderRowsForPaths, listRequiredFolderPaths } from "@/lib/diskIndex/db";
+import { ensureGroupFolderRows } from "@/lib/diskIndex/db";
 import { invalidateDiskIndexCache } from "@/lib/diskIndex/storage";
 
 /**
@@ -11,8 +11,10 @@ import { invalidateDiskIndexCache } from "@/lib/diskIndex/storage";
  * легли в двадцать папок, строк-папок было две, и восемнадцать папок файлов
  * пропали из вида в целевой группе.
  *
- * Раннер теперь создаёт эти строки сам, так что следующий запуск бэкапа починит
- * группу и без скрипта. Скрипт — чтобы не ждать запуска.
+ * Теперь каждая запись в индекс сама создаёт недостающие папки, а раннер бэкапа
+ * ещё и чинит целевую группу целиком. Скрипт — для групп, испорченных раньше,
+ * чтобы не ждать запуска. Папка из корзины, под которой лежат живые файлы,
+ * возвращается из корзины, а не создаётся рядом второй.
  *
  * Запуск: npx tsx src/scripts/repair-folder-rows.ts -1005299108690 [ещё группы...]
  */
@@ -24,10 +26,9 @@ async function main(): Promise<void> {
   }
 
   for (const groupId of groupIds) {
-    const paths = await listRequiredFolderPaths(groupId);
-    const created = await ensureFolderRowsForPaths(groupId, paths);
-    if (created > 0) invalidateDiskIndexCache(groupId);
-    console.log(`${groupId}: путей ${paths.length}, создано строк-папок ${created}`);
+    const { created, revived } = await ensureGroupFolderRows(groupId);
+    if (created > 0 || revived > 0) invalidateDiskIndexCache(groupId);
+    console.log(`${groupId}: создано строк-папок ${created}, возвращено из корзины ${revived}`);
   }
 }
 

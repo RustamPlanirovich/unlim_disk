@@ -1,9 +1,17 @@
 import type { DiskIndex, DiskIndexFileItem, DiskIndexFolderItem, DiskIndexItem } from './types';
 import { BOOK_EXTENSIONS, BOOK_MIME_TYPES, type BookFacets } from '@/lib/books/types';
-import type { PoolClient } from 'pg';
+import type { PoolClient, QueryResultRow } from 'pg';
 import { query, withTransaction } from '@/lib/pg/client';
-import { ensureDiskIndexSchema } from './pgSchema';
-import { USER_HOME_ROOT } from '@/lib/userspace/paths';
+import { createLogger } from '@/lib/logger';
+import {
+  ensureDiskIndexSchema,
+  SYNC_VIRTUAL_FOLDER_SEQUENCE_SQL,
+  VIRTUAL_FOLDER_ID_SEQUENCE,
+  VIRTUAL_FOLDER_ID_START,
+} from './pgSchema';
+import { ownerFromPath, USER_HOME_ROOT } from '@/lib/userspace/paths';
+
+const logger = createLogger('disk-index-db');
 
 /**
  * The library index, in Postgres.
@@ -77,7 +85,45 @@ const ITEM_UPSERT_SET = ITEM_COLUMNS
   .map(column => `${column} = EXCLUDED.${column}`)
   .join(', ');
 
+/**
+ * Writes rows and keeps the folder invariant: every path a row sits at has a
+ * live folder row of its own, ancestors included.
+ *
+ * The drive lists a directory as `WHERE path = $2` and never invents folders, so
+ * a file written under a path no folder row answers to is unreachable even
+ * though its row is right there. Every writer that could do that — a nested
+ * upload, a backup copy, a reindex — comes through here, so this is where the
+ * invariant is kept instead of in each of them. It costs one lookup of the
+ * batch's distinct parent paths when they all exist, which is the usual case.
+ *
+ * Folder ids no message and no sequence handed out (a hash synthesized for
+ * display, or the 0 a failed send leaves behind) are never written as given:
+ * the row is replaced by its path, and the path gets a sequence id below.
+ */
 async function insertItemRows(client: PoolClient, groupId: string, items: DiskIndexItem[]): Promise<void> {
+  const rows: DiskIndexItem[] = [];
+  const folders: DiskIndexFolderItem[] = [];
+  const pathsToEnsure: string[] = [];
+  for (const item of items) {
+    pathsToEnsure.push(item.path);
+    if (item.type === 'file') rows.push(item);
+    else if (isWritableFolderId(item.id)) folders.push(item);
+    else pathsToEnsure.push(getFolderFullPath(item));
+  }
+
+  if (folders.length > 0) rows.push(...await placeFolderRows(client, groupId, folders));
+  await writeItemRows(client, groupId, rows);
+  await ensureFolderRowsTx(client, groupId, pathsToEnsure);
+}
+
+/**
+ * The plain upsert by id, one statement per SQL_PARAM_BATCH rows.
+ *
+ * Deduplicated by id first: one statement may not touch a row twice, and
+ * Postgres answers a batch that tries with an error for the whole batch.
+ */
+async function writeItemRows(client: PoolClient, groupId: string, input: DiskIndexItem[]): Promise<void> {
+  const items = [...new Map(input.map(item => [item.id, item])).values()];
   for (let offset = 0; offset < items.length; offset += SQL_PARAM_BATCH) {
     const chunk = items.slice(offset, offset + SQL_PARAM_BATCH);
     const values: unknown[] = [];
@@ -129,6 +175,372 @@ export async function replaceGroupItems(groupId: string, items: DiskIndexItem[])
   });
 }
 
+// ---------------------------------------------------------------------------
+// Folder rows
+//
+// A folder is a row like any other, and the drive finds a directory's contents
+// by `path` alone. So the rule everything below keeps is: one live folder row
+// per place (parent path + name), and one for every path any live row sits at.
+// Folders no Telegram message stands behind get their id from a sequence (see
+// VIRTUAL_FOLDER_ID_SEQUENCE in pgSchema.ts), never from a hash of the path.
+// ---------------------------------------------------------------------------
+
+/** 'FOLD' — the advisory lock class this module uses, next to the group's hash. */
+const FOLDER_LOCK_CLASS = 0x464f4c44;
+
+/**
+ * Serialises everything that writes folder rows in one group, until the end of
+ * the transaction.
+ *
+ * Looking for a folder and then inserting it is a race — two uploads into the
+ * same new folder each find it missing — and the unique index that would settle
+ * the race may be absent (see ensureFolderUniqueIndex). The lock settles it
+ * either way, and COMMIT or ROLLBACK releases it, so there is nothing to forget.
+ * Taking it a second time in the same transaction returns at once.
+ */
+async function lockGroupFolders(client: PoolClient, groupId: string): Promise<void> {
+  await client.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [FOLDER_LOCK_CLASS, groupId]);
+}
+
+/** A real message id, or one the sequence handed out. Anything else is never written. */
+function isWritableFolderId(id: number): boolean {
+  return id > 0 || id <= VIRTUAL_FOLDER_ID_START;
+}
+
+/** Real folders over virtual ones, then the lower id — the migration's choice too. */
+function prefersFolder(candidate: number, held: number): boolean {
+  if ((candidate > 0) !== (held > 0)) return candidate > 0;
+  return candidate < held;
+}
+
+async function rowsOf<T extends QueryResultRow>(client: PoolClient, text: string, params: unknown[]): Promise<T[]> {
+  return (await client.query<T>(text, params)).rows;
+}
+
+function placeKey(parentPath: string, name: string): string {
+  return `${parentPath}\u0000${name}`;
+}
+
+function joinFolderPath(parentPath: string, name: string): string {
+  const parent = normalizeFolderPath(parentPath);
+  return parent === '/' ? `/${name}` : `${parent}/${name}`;
+}
+
+/** `/a/b` as its parent `/a` and name `b`; null for the root. */
+export function splitFolderPath(fullPath: string): { parent: string; name: string } | null {
+  const parts = normalizeFolderPath(fullPath).split('/').filter(Boolean);
+  const name = parts[parts.length - 1];
+  if (name === undefined) return null;
+  return { parent: parts.length === 1 ? '/' : `/${parts.slice(0, -1).join('/')}`, name };
+}
+
+/**
+ * Every folder the given paths need — each of them and all of its ancestors,
+ * never the root — shallowest first, without repeats.
+ */
+export function folderPathsWithAncestors(paths: Iterable<string>): string[] {
+  const wanted = new Set<string>();
+  for (const raw of paths) {
+    const parts = normalizeFolderPath(raw).split('/').filter(Boolean);
+    for (let depth = 1; depth <= parts.length; depth++) wanted.add(`/${parts.slice(0, depth).join('/')}`);
+  }
+  const depthOf = (fullPath: string) => fullPath.split('/').length;
+  return [...wanted].sort((a, b) => depthOf(a) - depthOf(b) || (a < b ? -1 : a > b ? 1 : 0));
+}
+
+function splitAll(fullPaths: string[]): { fullPaths: string[]; parents: string[]; names: string[] } {
+  const result = { fullPaths: [] as string[], parents: [] as string[], names: [] as string[] };
+  for (const fullPath of fullPaths) {
+    const split = splitFolderPath(fullPath);
+    if (split === null) continue;
+    result.fullPaths.push(fullPath);
+    result.parents.push(split.parent);
+    result.names.push(split.name);
+  }
+  return result;
+}
+
+/** Which of these full paths have a live folder row. */
+async function findLiveFolderPaths(client: PoolClient, groupId: string, fullPaths: string[]): Promise<Set<string>> {
+  const { parents, names } = splitAll(fullPaths);
+  if (names.length === 0) return new Set();
+  const rows = await rowsOf<{ path: string; name: string }>(client, `
+    SELECT DISTINCT f.path, f.name
+    FROM items f
+    JOIN unnest($2::text[], $3::text[]) AS wanted(path, name)
+      ON f.path = wanted.path AND f.name = wanted.name
+    WHERE f.group_id = $1 AND f.type = 'folder' AND f.deleted_at IS NULL
+  `, [groupId, parents, names]);
+  return new Set(rows.map(row => joinFolderPath(row.path, row.name)));
+}
+
+/**
+ * Brings a trashed folder back where live content needs one, instead of adding
+ * a second row next to it.
+ *
+ * Without this, a folder that was trashed while something under it stayed (or
+ * came back) live was "created" on every run and stayed invisible: the upsert
+ * that was meant to recreate it landed on the trashed row by id and never
+ * touched `deleted_at`. Where several trashed rows share the place, a real
+ * folder message wins over a placeholder, then the most recently deleted.
+ */
+async function reviveFolderRows(client: PoolClient, groupId: string, fullPaths: string[]): Promise<Set<string>> {
+  const { parents, names } = splitAll(fullPaths);
+  if (names.length === 0) return new Set();
+  const rows = await rowsOf<{ path: string; name: string }>(client, `
+    UPDATE items i SET deleted_at = NULL
+    FROM (
+      SELECT DISTINCT ON (f.path, f.name) f.id
+      FROM items f
+      JOIN unnest($2::text[], $3::text[]) AS wanted(path, name)
+        ON f.path = wanted.path AND f.name = wanted.name
+      WHERE f.group_id = $1 AND f.type = 'folder' AND f.deleted_at IS NOT NULL
+      ORDER BY f.path, f.name, (f.id > 0) DESC, f.deleted_at DESC, f.id ASC
+    ) pick
+    WHERE i.group_id = $1 AND i.id = pick.id
+    RETURNING i.path, i.name
+  `, [groupId, parents, names]);
+  return new Set(rows.map(row => joinFolderPath(row.path, row.name)));
+}
+
+/**
+ * Inserts placeholder folders with ids from the sequence. `ON CONFLICT DO
+ * NOTHING` names no target on purpose: it then covers the folder uniqueness
+ * index when it exists and does not fail when it does not, and it can never
+ * turn into an update of somebody else's row — which is how the hash-id upsert
+ * renamed folders it collided with.
+ *
+ * A folder under `/home/<user>` belongs to that user, exactly as one created
+ * from their personal drive would; left without an owner it would sit in the
+ * shared space, visible to everyone and charged to nobody.
+ */
+async function insertVirtualFolderRows(client: PoolClient, groupId: string, fullPaths: string[]): Promise<Set<string>> {
+  const { fullPaths: kept, parents, names } = splitAll(fullPaths);
+  if (names.length === 0) return new Set();
+  const owners = kept.map(fullPath => ownerFromPath(fullPath));
+  const rows = await rowsOf<{ path: string; name: string }>(client, `
+    INSERT INTO items (id, group_id, type, name, path, date, is_chunked, is_broken, owner_username)
+    SELECT nextval('${VIRTUAL_FOLDER_ID_SEQUENCE}'), $1::text, 'folder', wanted.name, wanted.path, $4::bigint, 0, 0, wanted.owner
+    FROM unnest($2::text[], $3::text[], $5::text[]) AS wanted(path, name, owner)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM items f
+      WHERE f.group_id = $1 AND f.type = 'folder' AND f.deleted_at IS NULL
+        AND f.path = wanted.path AND f.name = wanted.name
+    )
+    ON CONFLICT DO NOTHING
+    RETURNING path, name
+  `, [groupId, parents, names, Math.floor(Date.now() / 1000), owners]);
+  return new Set(rows.map(row => joinFolderPath(row.path, row.name)));
+}
+
+/**
+ * Gives every folder `paths` need a live row, inside the caller's transaction.
+ *
+ * When they all exist this is one query and takes no lock — the case every
+ * upload into an existing folder hits. Otherwise, under the group's folder lock:
+ * revive trashed rows where they exist, insert the rest with sequence ids.
+ */
+async function ensureFolderRowsTx(
+  client: PoolClient,
+  groupId: string,
+  paths: Iterable<string>,
+): Promise<{ created: number; revived: number }> {
+  const wanted = folderPathsWithAncestors(paths);
+  if (wanted.length === 0) return { created: 0, revived: 0 };
+
+  const present = await findLiveFolderPaths(client, groupId, wanted);
+  let missing = wanted.filter(fullPath => !present.has(fullPath));
+  if (missing.length === 0) return { created: 0, revived: 0 };
+
+  await lockGroupFolders(client, groupId);
+  // Asked again under the lock: whoever held it may have just made some of them.
+  const madeMeanwhile = await findLiveFolderPaths(client, groupId, missing);
+  missing = missing.filter(fullPath => !madeMeanwhile.has(fullPath));
+  if (missing.length === 0) return { created: 0, revived: 0 };
+
+  const revived = await reviveFolderRows(client, groupId, missing);
+  missing = missing.filter(fullPath => !revived.has(fullPath));
+
+  let created = 0;
+  for (let attempt = 0; attempt < 2 && missing.length > 0; attempt++) {
+    // A path still missing after an insert lost to the primary key: the
+    // sequence is behind ids restored from elsewhere. Move it past them, once.
+    if (attempt > 0) await client.query(SYNC_VIRTUAL_FOLDER_SEQUENCE_SQL);
+    const inserted = await insertVirtualFolderRows(client, groupId, missing);
+    created += inserted.size;
+    missing = missing.filter(fullPath => !inserted.has(fullPath));
+    if (missing.length === 0) break;
+    const appeared = await findLiveFolderPaths(client, groupId, missing);
+    missing = missing.filter(fullPath => !appeared.has(fullPath));
+  }
+  if (missing.length > 0) {
+    // Not thrown: the rows that needed these folders are already written in
+    // this transaction, and losing them — an upload whose bytes are in Telegram
+    // — is worse than a folder the next write or backup pass will create.
+    logger.warn('Folder rows could not be created', { groupId, missing: missing.slice(0, 20) });
+  }
+  return { created, revived: revived.size };
+}
+
+/**
+ * Decides which incoming folder rows may be written, against the batch itself
+ * and against the live folders already in their places.
+ *
+ * A real folder message takes over from a placeholder (the placeholder is
+ * deleted — nothing stands behind it); otherwise whoever holds a place keeps it
+ * and the incoming row is dropped. That is what a rebuild needs when a group
+ * holds the same folder message twice, and what an upsert of a folder that
+ * already exists needs, without either one failing on the unique index.
+ */
+async function placeFolderRows(
+  client: PoolClient,
+  groupId: string,
+  folders: DiskIndexFolderItem[],
+): Promise<DiskIndexFolderItem[]> {
+  await lockGroupFolders(client, groupId);
+
+  const byPlace = new Map<string, DiskIndexFolderItem>();
+  for (const folder of folders) {
+    const key = placeKey(folder.path, folder.name);
+    const held = byPlace.get(key);
+    if (held === undefined || prefersFolder(folder.id, held.id)) byPlace.set(key, folder);
+  }
+  const candidates = [...byPlace.values()];
+
+  const occupants = await rowsOf<{ id: number; path: string; name: string }>(client, `
+    SELECT f.id, f.path, f.name
+    FROM items f
+    JOIN unnest($2::text[], $3::text[]) AS wanted(path, name)
+      ON f.path = wanted.path AND f.name = wanted.name
+    WHERE f.group_id = $1 AND f.type = 'folder' AND f.deleted_at IS NULL
+  `, [groupId, candidates.map(folder => folder.path), candidates.map(folder => folder.name)]);
+  const occupantsByPlace = new Map<string, number[]>();
+  for (const row of occupants) {
+    const key = placeKey(row.path, row.name);
+    occupantsByPlace.set(key, [...(occupantsByPlace.get(key) ?? []), Number(row.id)]);
+  }
+
+  const placed: DiskIndexFolderItem[] = [];
+  const displaced: number[] = [];
+  for (const folder of candidates) {
+    const others = (occupantsByPlace.get(placeKey(folder.path, folder.name)) ?? []).filter(id => id !== folder.id);
+    if (others.length === 0) {
+      placed.push(folder);
+    } else if (folder.id > 0 && others.every(id => id <= 0)) {
+      displaced.push(...others);
+      placed.push(folder);
+    }
+  }
+
+  if (displaced.length > 0) {
+    await client.query(`DELETE FROM items WHERE group_id = $1 AND type = 'folder' AND id = ANY($2::bigint[])`, [groupId, displaced]);
+  }
+  const dropped = folders.length - placed.length;
+  if (dropped > 0) {
+    logger.info('Folder rows not written: their place is already taken', { groupId, dropped });
+  }
+  return placed;
+}
+
+/**
+ * Clears the place a folder row is about to move to, and says whether the row
+ * still has a place to go.
+ *
+ * Contents follow paths, not folder ids, so moving a folder onto one that is
+ * already there is a merge: both folders' contents end up under one path. Of
+ * the two rows a real folder message beats a placeholder, and the one already
+ * there beats the arrival. The loser is deleted; if it is the arriving row and
+ * a real message, that message stays in the group with a caption naming the
+ * place, which a rebuild reads as the duplicate it is (see placeFolderRows).
+ * Two live rows in one place is what the unique index refuses, and the refusal
+ * would come after the captions already say the move happened.
+ */
+async function makeRoomForFolder(
+  client: PoolClient,
+  groupId: string,
+  folderId: number,
+  parentPath: string,
+  name: string,
+): Promise<boolean> {
+  const occupants = (await rowsOf<{ id: number }>(client, `
+    SELECT id FROM items
+    WHERE group_id = $1 AND type = 'folder' AND deleted_at IS NULL AND path = $2 AND name = $3 AND id <> $4
+  `, [groupId, parentPath, name, folderId])).map(row => Number(row.id));
+  if (occupants.length === 0) return true;
+
+  if (folderId > 0 && occupants.every(id => id <= 0)) {
+    await client.query(`DELETE FROM items WHERE group_id = $1 AND type = 'folder' AND id = ANY($2::bigint[])`, [groupId, occupants]);
+    return true;
+  }
+  await client.query(`DELETE FROM items WHERE group_id = $1 AND type = 'folder' AND id = $2`, [groupId, folderId]);
+  return false;
+}
+
+/**
+ * makeRoomForFolder for every folder inside a subtree about to be re-pathed
+ * from `oldFullPath` to `newFullPath`: moving `/a/x` onto an existing `/b/x`
+ * meets `/b/x/sub` with `/a/x/sub` as well.
+ */
+async function mergeSubtreeFolders(
+  client: PoolClient,
+  groupId: string,
+  oldFullPath: string,
+  newFullPath: string,
+  owner: string | undefined,
+): Promise<void> {
+  const params: unknown[] = [groupId, oldFullPath, newFullPath];
+  let ownerSql = '';
+  if (owner !== undefined) {
+    params.push(owner);
+    ownerSql = `AND m.owner_username = $${params.length}`;
+  }
+  const movingFolder = `
+    m.group_id = $1 AND m.type = 'folder' AND m.deleted_at IS NULL ${ownerSql}
+    AND (m.path = $2 OR starts_with(m.path, $2 || '/'))`;
+  const occupantOfDestination = `
+    d.group_id = $1 AND d.type = 'folder' AND d.deleted_at IS NULL
+    AND d.path = $3 || substring(m.path from length($2) + 1) AND d.name = m.name
+    AND NOT (d.path = $2 OR starts_with(d.path, $2 || '/'))`;
+
+  // Placeholders a real arriving folder takes over from.
+  await client.query(`
+    DELETE FROM items d
+    WHERE d.group_id = $1 AND d.type = 'folder' AND d.deleted_at IS NULL AND d.id <= 0
+      AND EXISTS (SELECT 1 FROM items m WHERE ${movingFolder} AND m.id > 0 AND ${occupantOfDestination})
+  `, params);
+  // Whatever still occupies a destination now beats the arrival.
+  await client.query(`
+    DELETE FROM items m
+    WHERE ${movingFolder}
+      AND EXISTS (SELECT 1 FROM items d WHERE ${occupantOfDestination})
+  `, params);
+}
+
+/**
+ * Gives every ancestor of `paths` a live folder row of its own, and reports how
+ * many had to be created and how many were brought back from the trash.
+ *
+ * A file's `path` column is a string, not a link: writing a row at
+ * `/Учебники/Химия` does not bring `/Учебники/Химия` into being, and a folder
+ * nobody wrote a row for is a folder nobody can open. A backup produced exactly
+ * that — 1416 copies landed in twenty folders, two folder rows existed, and
+ * eighteen folders' worth of files were invisible in the target. The write
+ * layer now keeps this on its own (insertItemRows); this is for whole-group
+ * passes such as the backup's mirror of the source's folders.
+ */
+export async function ensureFolderRowsForPaths(
+  groupId: string,
+  paths: string[],
+): Promise<{ created: number; revived: number }> {
+  await ensureDiskDb();
+  return withTransaction(client => ensureFolderRowsTx(client, groupId, paths));
+}
+
+/** ensureFolderRowsForPaths for every path the group's own live rows imply. */
+export async function ensureGroupFolderRows(groupId: string): Promise<{ created: number; revived: number }> {
+  return ensureFolderRowsForPaths(groupId, await listRequiredFolderPaths(groupId));
+}
+
 /**
  * Removes rows outright, together with any chunked file that owned one of the
  * removed ids as a part — a file missing a chunk is not a file.
@@ -165,7 +577,73 @@ export async function softDeleteItems(groupId: string, ids: number[], deletedAt:
 export async function restoreItemsDb(groupId: string, ids: number[]): Promise<void> {
   if (ids.length === 0) return;
   await ensureDiskDb();
-  await query('UPDATE items SET deleted_at = NULL WHERE group_id = $1 AND id = ANY($2::bigint[])', [groupId, ids]);
+  await withTransaction(client => restoreRows(client, groupId, ids, undefined));
+}
+
+/**
+ * Takes rows out of the trash, keeping both folder rules. Returns the ids
+ * restored.
+ *
+ * A trashed folder whose place has since been taken (the backup or an upload
+ * recreated it, or the same name was made again) cannot simply come back — that
+ * would be two live folders in one place. A real folder message takes over from
+ * a placeholder; otherwise the folder row stays in the trash and its contents
+ * come back into the folder already there, which is what they are filed under
+ * anyway. And a file restored into a folder that is still in the trash brings
+ * that folder back with it: before, the file returned to a path nothing listed.
+ */
+async function restoreRows(
+  client: PoolClient,
+  groupId: string,
+  ids: number[],
+  owner: string | undefined,
+): Promise<number[]> {
+  await lockGroupFolders(client, groupId);
+  const params: unknown[] = [groupId, ids];
+  let ownerSql = '';
+  let pickOwnerSql = '';
+  if (owner !== undefined) {
+    params.push(owner);
+    ownerSql = `AND r.owner_username = $${params.length}`;
+    pickOwnerSql = `AND c.owner_username = $${params.length}`;
+  }
+
+  await client.query(`
+    DELETE FROM items l
+    WHERE l.group_id = $1 AND l.type = 'folder' AND l.deleted_at IS NULL AND l.id <= 0
+      AND EXISTS (
+        SELECT 1 FROM items r
+        WHERE r.group_id = $1 AND r.id = ANY($2::bigint[]) AND r.type = 'folder'
+          AND r.deleted_at IS NOT NULL AND r.id > 0 ${ownerSql}
+          AND r.path = l.path AND r.name = l.name
+      )
+  `, params);
+
+  const restored = await rowsOf<{ id: number; path: string }>(client, `
+    UPDATE items r SET deleted_at = NULL
+    WHERE r.group_id = $1 AND r.id = ANY($2::bigint[]) AND r.deleted_at IS NOT NULL ${ownerSql}
+      AND (
+        r.type <> 'folder'
+        OR (
+          r.id IN (
+            SELECT DISTINCT ON (c.path, c.name) c.id
+            FROM items c
+            WHERE c.group_id = $1 AND c.id = ANY($2::bigint[]) AND c.type = 'folder'
+              AND c.deleted_at IS NOT NULL ${pickOwnerSql}
+            ORDER BY c.path, c.name, (c.id > 0) DESC, c.id ASC
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM items l
+            WHERE l.group_id = $1 AND l.type = 'folder' AND l.deleted_at IS NULL
+              AND l.path = r.path AND l.name = r.name
+          )
+        )
+      )
+    RETURNING r.id, r.path
+  `, params);
+
+  await ensureFolderRowsTx(client, groupId, restored.map(row => row.path));
+  return restored.map(row => Number(row.id));
 }
 
 export async function getTrashedItems(groupId: string): Promise<any[]> {
@@ -258,12 +736,7 @@ export async function collectMessageIdsForItems(groupId: string, ids: number[]):
 export async function restoreOwnedItems(groupId: string, ids: number[], owner: string): Promise<number[]> {
   if (ids.length === 0) return [];
   await ensureDiskDb();
-  const rows = await query<{ id: number }>(
-    `UPDATE items SET deleted_at = NULL
-     WHERE group_id = $1 AND id = ANY($2::bigint[]) AND owner_username = $3 AND deleted_at IS NOT NULL
-     RETURNING id`,
-    [groupId, ids, owner]);
-  return rows.map(row => Number(row.id));
+  return withTransaction(client => restoreRows(client, groupId, ids, owner));
 }
 
 /**
@@ -382,12 +855,22 @@ export async function moveOwnedSubtree(
   const newFullPath = newParentPath === '/' ? `/${folderName}` : `${newParentPath}/${folderName}`;
 
   return withTransaction(async client => {
-    const folder = await client.query(
-      `UPDATE items SET path = $5
+    await lockGroupFolders(client, groupId);
+    const folders = await rowsOf<{ id: number }>(client,
+      `SELECT id FROM items
        WHERE group_id = $1 AND owner_username = $2 AND deleted_at IS NULL
          AND type = 'folder' AND path = $3 AND name = $4
-       RETURNING id`,
-      [groupId, owner, oldParent, folderName, newParentPath]);
+       ORDER BY id`,
+      [groupId, owner, oldParent, folderName]);
+
+    // One at a time: a second row in the same place (possible while the unique
+    // index is missing) has to find the first already moved and merge into it.
+    for (const folder of folders) {
+      if (await makeRoomForFolder(client, groupId, Number(folder.id), newParentPath, folderName)) {
+        await client.query(`UPDATE items SET path = $3 WHERE group_id = $1 AND id = $2`, [groupId, folder.id, newParentPath]);
+      }
+    }
+    await mergeSubtreeFolders(client, groupId, folderFullPath, newFullPath, owner);
 
     const descendants = await client.query(
       `UPDATE items SET path = $4 || substring(path from length($3) + 1)
@@ -396,7 +879,8 @@ export async function moveOwnedSubtree(
        RETURNING id`,
       [groupId, owner, folderFullPath, newFullPath]);
 
-    return folder.rowCount ?? 0 ? descendants.rows.length + 1 : 0;
+    await ensureFolderRowsTx(client, groupId, [newParentPath]);
+    return folders.length > 0 ? descendants.rows.length + 1 : 0;
   });
 }
 
@@ -460,15 +944,22 @@ export async function reRootFolder(
   }
 
   return withTransaction(async client => {
-    await client.query(
-      `UPDATE items SET path = $3, name = $4 WHERE group_id = $1 AND id = $2 AND type = 'folder'`,
-      [groupId, folderId, newParentPath, newName]);
+    await lockGroupFolders(client, groupId);
+    if (await makeRoomForFolder(client, groupId, folderId, newParentPath, newName)) {
+      await client.query(
+        `UPDATE items SET path = $3, name = $4 WHERE group_id = $1 AND id = $2 AND type = 'folder'`,
+        [groupId, folderId, newParentPath, newName]);
+    }
+    await mergeSubtreeFolders(client, groupId, oldFullPath, newFullPath, options.owner);
     const descendants = await client.query(
       `UPDATE items SET path = $3 || substring(path from length($2) + 1)
        WHERE group_id = $1 ${ownerSql}
          AND (path = $2 OR starts_with(path, $2 || '/'))
        RETURNING id`,
       params);
+    // The destination itself may never have had a row: /api/move accepts any
+    // path, and a folder moved under one nobody created was unreachable.
+    await ensureFolderRowsTx(client, groupId, [newParentPath]);
     return descendants.rows.length + 1;
   });
 }
@@ -483,15 +974,57 @@ export async function reRootFolder(
 export async function moveItemsToPath(groupId: string, ids: number[], newPath: string): Promise<void> {
   if (ids.length === 0) return;
   await ensureDiskDb();
-  await query('UPDATE items SET path = $3 WHERE group_id = $1 AND id = ANY($2::bigint[])',
-    [groupId, ids, newPath]);
+  await withTransaction(client => moveRows(client, groupId, ids, newPath, null));
 }
 
 export async function moveItems(groupId: string, ids: number[], newPath: string, newFilename: string): Promise<void> {
   if (ids.length === 0) return;
   await ensureDiskDb();
-  await query('UPDATE items SET path = $3, name = $4 WHERE group_id = $1 AND id = ANY($2::bigint[])',
-    [groupId, ids, newPath, newFilename]);
+  await withTransaction(client => moveRows(client, groupId, ids, newPath, newFilename));
+}
+
+/**
+ * Re-paths rows (and renames them, when `newName` is given), then makes sure
+ * the destination exists as a folder.
+ *
+ * The destination comes straight from the request — /api/move takes any valid
+ * path — and a file moved under a path no folder row answers to vanished from
+ * the drive. Folder rows among the ids move one at a time through
+ * makeRoomForFolder, so two of them cannot land in one place.
+ */
+async function moveRows(
+  client: PoolClient,
+  groupId: string,
+  ids: number[],
+  newPath: string,
+  newName: string | null,
+): Promise<void> {
+  const folders = await rowsOf<{ id: number; name: string }>(client,
+    `SELECT id, name FROM items
+     WHERE group_id = $1 AND id = ANY($2::bigint[]) AND type = 'folder' AND deleted_at IS NULL
+     ORDER BY id`,
+    [groupId, ids]);
+  if (folders.length > 0) await lockGroupFolders(client, groupId);
+  for (const folder of folders) {
+    const name = newName ?? folder.name;
+    if (await makeRoomForFolder(client, groupId, Number(folder.id), newPath, name)) {
+      await client.query('UPDATE items SET path = $3, name = $4 WHERE group_id = $1 AND id = $2',
+        [groupId, folder.id, newPath, name]);
+    }
+  }
+
+  const folderIds = new Set(folders.map(folder => Number(folder.id)));
+  const rest = ids.filter(id => !folderIds.has(id));
+  if (rest.length > 0) {
+    if (newName === null) {
+      await client.query('UPDATE items SET path = $3 WHERE group_id = $1 AND id = ANY($2::bigint[])',
+        [groupId, rest, newPath]);
+    } else {
+      await client.query('UPDATE items SET path = $3, name = $4 WHERE group_id = $1 AND id = ANY($2::bigint[])',
+        [groupId, rest, newPath, newName]);
+    }
+  }
+  await ensureFolderRowsTx(client, groupId, [newPath]);
 }
 
 const METADATA_COLUMNS: Record<string, string> = {
@@ -533,11 +1066,16 @@ export async function updateFileMetadata(groupId: string, ids: number[], fields:
   if (assignments.length === 0) return;
 
   await ensureDiskDb();
-  await query(
-    `UPDATE items SET ${assignments.join(', ')}
-     WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${idOrChunkMatch('$2')}`,
-    values,
-  );
+  await withTransaction(async client => {
+    await client.query(
+      `UPDATE items SET ${assignments.join(', ')}
+       WHERE group_id = $1 AND type = 'file' AND deleted_at IS NULL AND ${idOrChunkMatch('$2')}`,
+      values,
+    );
+    // `path` is one of the fields this accepts, and a file given a path no
+    // folder answers to is as lost as one moved there.
+    if (typeof fields['path'] === 'string') await ensureFolderRowsTx(client, groupId, [fields['path']]);
+  });
 }
 
 /**
@@ -1441,74 +1979,20 @@ export async function findBackupTargetItem(
  * structure — read from the rows themselves so it stays true whether the
  * folders were created by hand, by an upload or by a rebuild.
  */
+const REQUIRED_FOLDER_PATHS_SQL = `
+  SELECT DISTINCT path AS full_path
+    FROM items
+   WHERE group_id = $1 AND deleted_at IS NULL AND path <> '/'
+  UNION
+  SELECT DISTINCT CASE WHEN path = '/' THEN '/' || name ELSE path || '/' || name END AS full_path
+    FROM items
+   WHERE group_id = $1 AND type = 'folder' AND deleted_at IS NULL
+`;
+
 export async function listRequiredFolderPaths(groupId: string): Promise<string[]> {
   await ensureDiskDb();
-  const rows = await query<{ full_path: string }>(
-    `
-      SELECT DISTINCT path AS full_path
-        FROM items
-       WHERE group_id = $1 AND deleted_at IS NULL AND path <> '/'
-      UNION
-      SELECT DISTINCT CASE WHEN path = '/' THEN '/' || name ELSE path || '/' || name END AS full_path
-        FROM items
-       WHERE group_id = $1 AND type = 'folder' AND deleted_at IS NULL
-    `,
-    [groupId]);
+  const rows = await query<{ full_path: string }>(REQUIRED_FOLDER_PATHS_SQL, [groupId]);
   return rows.map(row => row.full_path).filter(Boolean);
-}
-
-/**
- * Give every ancestor of `paths` a folder row of its own, and report how many
- * had to be created.
- *
- * A file's `path` column is a string, not a link: writing a row at
- * `/Учебники/Химия` does not bring `/Учебники/Химия` into being. The drive lists
- * a directory as `WHERE path = $2`, so a folder nobody wrote a row for is a
- * folder nobody can open — and every file under it is unreachable even though
- * its row is right there. That is exactly what a backup produced: 1416 copies
- * landed in twenty folders, two folder rows existed, and eighteen folders'
- * worth of files were invisible in the target.
- *
- * The in-memory index has always papered over this in `synthesizeMissingFolders`,
- * which is why a rebuild "fixed" it and the next copy broke it again. The ids
- * here are the same `makeVirtualFolderId` values that function invents, so a row
- * written now and a folder synthesized later are one folder, never two.
- */
-export async function ensureFolderRowsForPaths(groupId: string, paths: string[]): Promise<number> {
-  await ensureDiskDb();
-
-  const wanted = new Set<string>();
-  for (const raw of paths) {
-    const normalized = normalizeFolderPath(raw);
-    if (normalized === '/') continue;
-    const parts = normalized.split('/').filter(Boolean);
-    for (let i = 0; i < parts.length; i++) wanted.add(`/${parts.slice(0, i + 1).join('/')}`);
-  }
-  if (wanted.size === 0) return 0;
-
-  // Matched by full path rather than by id: a folder created by hand carries a
-  // real Telegram message id, and re-adding it under a synthetic one would put
-  // the same name in the listing twice.
-  const existingRows = await query<{ path: string; name: string }>(
-    `SELECT path, name FROM items WHERE group_id = $1 AND type = 'folder' AND deleted_at IS NULL`,
-    [groupId]);
-  const existing = new Set(existingRows.map(row => {
-    const parent = normalizeFolderPath(row.path);
-    return parent === '/' ? `/${row.name}` : `${parent}/${row.name}`;
-  }));
-
-  const missing: DiskIndexFolderItem[] = [];
-  for (const fullPath of wanted) {
-    if (existing.has(fullPath)) continue;
-    const parts = fullPath.split('/').filter(Boolean);
-    const name = parts[parts.length - 1];
-    if (name === undefined) continue;
-    const parent = parts.length === 1 ? '/' : `/${parts.slice(0, -1).join('/')}`;
-    missing.push({ id: makeVirtualFolderId(groupId, fullPath), type: 'folder', name, path: parent, date: 0 });
-  }
-
-  if (missing.length > 0) await upsertItems(groupId, missing);
-  return missing.length;
 }
 
 // ---------------------------------------------------------------------------
@@ -1649,6 +2133,19 @@ const COMPLETE_CHUNK_SET_SQL = `
   AND (MAX(total_chunks) IS NULL OR MAX(total_chunks) = COUNT(*))
 `;
 
+/**
+ * COMPLETE_CHUNK_SET_SQL for parts collected outside the database — the same
+ * rule, so a reindex accepts exactly the files a rebuild would. A repeated index
+ * counts once in the SQL's MAX but twice in its COUNT, so it fails there; it
+ * fails here too.
+ */
+export function isCompleteChunkSet(chunkIndexes: number[], expected: number | null | undefined): boolean {
+  if (chunkIndexes.length === 0) return false;
+  const sorted = [...chunkIndexes].sort((a, b) => a - b);
+  if (sorted.some((index, position) => index !== position)) return false;
+  return expected === null || expected === undefined || expected === sorted.length;
+}
+
 // ---------------------------------------------------------------------------
 // Shape helpers — pure, and unchanged by the move
 // ---------------------------------------------------------------------------
@@ -1664,6 +2161,15 @@ function getFolderFullPath(folder: DiskIndexFolderItem): string {
   return parent === '/' ? `/${folder.name}` : `${parent}/${folder.name}`;
 }
 
+/**
+ * An id for a folder the in-memory index invents so a listing can show it.
+ *
+ * Display only. These hashes collide, and when they were written to the table
+ * the collisions failed whole upserts and renamed unrelated folders; nothing
+ * writes them any more — insertItemRows turns a folder carrying one into its
+ * path, which gets a sequence id. With the write layer keeping a row for every
+ * folder, rowsToDiskIndex should rarely need to invent one at all.
+ */
 function makeVirtualFolderId(groupId: string, fullPath: string): number {
   const key = `${groupId}:${normalizeFolderPath(fullPath)}`;
   let hash = 0;
@@ -1747,6 +2253,11 @@ export function rowsToDiskIndex(groupId: string, rows: Array<any>, indexMessageI
   };
 }
 
+/**
+ * Flattens an in-memory index back into rows. Folders rowsToDiskIndex invented
+ * come along with their hash ids; the write path does not store those ids (see
+ * insertItemRows) but does give each such folder a real row by its path.
+ */
 export function diskIndexToRows(_groupId: string, index: DiskIndex): DiskIndexItem[] {
   const rows: DiskIndexItem[] = [];
   for (const bucket of Object.values(index.items)) {
@@ -1904,9 +2415,18 @@ export async function restoreGroupSnapshot(
 
   await withTransaction(async client => {
     if (!merged) await client.query('DELETE FROM items WHERE group_id = $1', [groupId]);
+    await lockGroupFolders(client, groupId);
 
-    for (let offset = 0; offset < rows.length; offset += SQL_PARAM_BATCH) {
-      const chunk = rows.slice(offset, offset + SQL_PARAM_BATCH);
+    // Hash-id folders from older snapshots are not restored as rows: their ids
+    // collide, and the second of two colliding folders was silently dropped by
+    // the primary key. ensureGroupFolderRows below gives every folder the
+    // restored rows need a sequence id instead.
+    const restorable = rows.filter(row => {
+      const fields = row as Record<string, unknown>;
+      return fields['type'] !== 'folder' || isWritableFolderId(Number(fields['id']));
+    });
+    for (let offset = 0; offset < restorable.length; offset += SQL_PARAM_BATCH) {
+      const chunk = restorable.slice(offset, offset + SQL_PARAM_BATCH);
       const values: unknown[] = [];
       const columns = [...ITEM_COLUMNS, 'deleted_at'];
       const tuples = chunk.map((row, index) => {
@@ -1914,10 +2434,19 @@ export async function restoreGroupSnapshot(
         for (const column of columns) values.push(column === 'group_id' ? groupId : row[column] ?? null);
         return `(${columns.map((_, k) => `$${base + k + 1}`).join(', ')})`;
       }).join(', ');
+      // No conflict target: besides the primary key this has to skip a second
+      // live folder in one place (a snapshot taken before the folder index
+      // existed may hold one), not fail the whole restore over it.
       await client.query(
-        `INSERT INTO items (${columns.join(', ')}) VALUES ${tuples} ON CONFLICT (group_id, id) DO NOTHING`,
+        `INSERT INTO items (${columns.join(', ')}) VALUES ${tuples} ON CONFLICT DO NOTHING`,
         values);
     }
+
+    // Restored sequence ids may be ahead of this database's sequence (a restore
+    // into a fresh database); move it past them before handing out more.
+    await client.query(SYNC_VIRTUAL_FOLDER_SEQUENCE_SQL);
+    const required = await rowsOf<{ full_path: string }>(client, REQUIRED_FOLDER_PATHS_SQL, [groupId]);
+    await ensureFolderRowsTx(client, groupId, required.map(row => row.full_path));
 
     await client.query('DELETE FROM favorites WHERE group_id = $1', [groupId]);
     for (const favorite of favorites) {

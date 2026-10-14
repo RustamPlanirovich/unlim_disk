@@ -4,6 +4,124 @@ import { createLogger } from '@/lib/logger';
 const logger = createLogger('disk-index-pg');
 
 /**
+ * Where ids come from for folder rows that no Telegram message stands behind.
+ *
+ * Such a folder used to take a 32-bit string hash of its path, negated. Hashes
+ * collide: two paths with one id in a single batch made Postgres refuse the
+ * whole upsert ("ON CONFLICT DO UPDATE cannot affect row a second time") and
+ * failed every backup run, and a path landing on an existing folder's id quietly
+ * renamed and moved that folder instead of adding a new one.
+ *
+ * A sequence cannot collide with itself. It counts down from one below the old
+ * hash range [-2^31, -1], so it never meets a hash id already in the table, and
+ * it stays negative, so it never meets a real message id. The floor is
+ * -(2^53 - 1): `bigint` is parsed with Number() on the way in (see pg/client),
+ * and every id has to survive that exactly.
+ */
+export const VIRTUAL_FOLDER_ID_SEQUENCE = 'items_virtual_folder_id_seq';
+export const VIRTUAL_FOLDER_ID_START = -2147483649;
+const VIRTUAL_FOLDER_ID_MIN = -9007199254740991;
+
+/**
+ * One live folder per (group, parent path, name).
+ *
+ * Partial, so the trash may hold any number of folders that once had a name, and
+ * so files — which may legitimately share a name in a folder — are not affected.
+ */
+export const FOLDER_UNIQUE_INDEX = 'idx_items_folder_unique';
+
+/**
+ * Moves the sequence below every id it could have handed out before.
+ *
+ * The sequence lives in this database and the rows can arrive from elsewhere: a
+ * group restored from its Telegram snapshot into a fresh database brings back
+ * folder ids from the old sequence, which the new one would hand out again and
+ * then lose to the primary key. Harmless when the sequence is already ahead.
+ */
+export const SYNC_VIRTUAL_FOLDER_SEQUENCE_SQL = `
+  SELECT setval('${VIRTUAL_FOLDER_ID_SEQUENCE}', existing.floor_id - 1, false)
+  FROM (SELECT MIN(id) AS floor_id FROM items WHERE id <= ${VIRTUAL_FOLDER_ID_START}) existing,
+       (SELECT CASE WHEN is_called THEN last_value - 1 ELSE last_value END AS next_id
+          FROM ${VIRTUAL_FOLDER_ID_SEQUENCE}) seq
+  WHERE existing.floor_id IS NOT NULL AND seq.next_id >= existing.floor_id
+`;
+
+/**
+ * Creates FOLDER_UNIQUE_INDEX when the data allows it, and never throws.
+ *
+ * This runs at server start against data nobody has looked at, and duplicates
+ * are known to exist: the hash ids above, and folders a rebuild found twice. A
+ * failed migration takes the whole index down with it, so a refusal here is a
+ * warning, not an error. Without the index the code still holds: every writer
+ * of folder rows takes a per-group advisory lock and checks before it inserts
+ * (see db.ts); the index is what makes a missed check fail loudly instead of
+ * putting the same folder in a listing twice.
+ *
+ * Before creating it, duplicates are collapsed where that is safe: a row with a
+ * non-positive id has no Telegram message behind it, so among folders sharing a
+ * place every such row but one is deleted — and none at all survives next to a
+ * real folder. Real folder messages are never touched: if two of them share a
+ * place, there is no way to tell from here which one the owner meant, so the
+ * index is left out and the duplicates are logged for a person to resolve.
+ */
+async function ensureFolderUniqueIndex(): Promise<void> {
+  try {
+    const present = await query<{ present: boolean }>('SELECT to_regclass($1) IS NOT NULL AS present', [FOLDER_UNIQUE_INDEX]);
+    if (present[0]?.present === true) return;
+
+    // Real folders first, then the lowest id. The lowest is arbitrary among hash
+    // ids, but it is the same answer on every server, and sequence ids — the
+    // current scheme — sort below every hash id.
+    const collapsed = await query<{ id: number }>(`
+      DELETE FROM items i
+      USING (
+        SELECT group_id, id,
+               row_number() OVER (PARTITION BY group_id, path, name ORDER BY (id > 0) DESC, id ASC) AS rn
+        FROM items
+        WHERE type = 'folder' AND deleted_at IS NULL
+      ) ranked
+      WHERE i.group_id = ranked.group_id AND i.id = ranked.id
+        AND ranked.rn > 1 AND ranked.id <= 0
+      RETURNING i.id
+    `);
+    if (collapsed.length > 0) {
+      logger.info('Collapsed duplicate virtual folder rows', { deleted: collapsed.length });
+    }
+
+    const remaining = await query<{ group_id: string; path: string; name: string; copies: number; places: number }>(`
+      SELECT group_id, path, name, COUNT(*) AS copies, COUNT(*) OVER () AS places
+      FROM items
+      WHERE type = 'folder' AND deleted_at IS NULL
+      GROUP BY group_id, path, name
+      HAVING COUNT(*) > 1
+      ORDER BY group_id, path, name
+      LIMIT 20
+    `);
+    if (remaining.length > 0) {
+      logger.warn('Folder uniqueness index NOT created: real folder messages share a place', {
+        places: Number(remaining[0]?.places ?? remaining.length),
+        examples: remaining.map(row => ({ groupId: row.group_id, path: row.path, name: row.name, copies: Number(row.copies) })),
+        hint: 'Delete or rename the extra folders; the index is retried on the next start.',
+      });
+      return;
+    }
+
+    await query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS ${FOLDER_UNIQUE_INDEX}
+      ON items (group_id, path, name)
+      WHERE type = 'folder' AND deleted_at IS NULL
+    `);
+    logger.info('Folder uniqueness index created');
+  } catch (error) {
+    // A writer racing the check above, or anything else: the next start tries
+    // again, and the code does not depend on the index being there.
+    logger.warn('Folder uniqueness index could not be created', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/**
  * The library index: one row per file or folder the group holds.
  *
  * Kept alongside `books` in the same database on purpose. The two describe the
@@ -137,6 +255,24 @@ async function migrate(): Promise<void> {
   `);
   await query(`CREATE INDEX IF NOT EXISTS idx_quota_reservations_username ON quota_reservations (username)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_quota_reservations_expires ON quota_reservations (expires_at)`);
+
+  await query(`
+    CREATE SEQUENCE IF NOT EXISTS ${VIRTUAL_FOLDER_ID_SEQUENCE} AS bigint
+      INCREMENT BY -1
+      MINVALUE ${VIRTUAL_FOLDER_ID_MIN}
+      MAXVALUE ${VIRTUAL_FOLDER_ID_START}
+      START WITH ${VIRTUAL_FOLDER_ID_START}
+      NO CYCLE
+  `);
+  try {
+    await query(SYNC_VIRTUAL_FOLDER_SEQUENCE_SQL);
+  } catch (error) {
+    // Only a head start: an id the sequence repeats is caught at insert time.
+    logger.warn('Virtual folder id sequence could not be synced', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+  await ensureFolderUniqueIndex();
 
   logger.info('Disk index schema ready');
 }
