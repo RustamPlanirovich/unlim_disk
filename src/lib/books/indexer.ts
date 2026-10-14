@@ -7,7 +7,7 @@ import {
   FILE_READING_JOB_TYPES,
   claimJobs,
   deferJob,
-  deletePendingJobsForGroup,
+  cancelPendingJobsByType,
   enqueueJobs,
   markJobDone,
   markJobFailed,
@@ -536,7 +536,7 @@ async function noteCaptionOutcome(groupId: string, result: { edited: number; for
   if (streak < CAPTION_FOREIGN_STREAK_LIMIT || isCaptionSyncPaused(groupId)) return;
 
   setBookSearchFlag(captionPausedKey(groupId), true);
-  const dropped = await deletePendingJobsForGroup('caption-sync', groupId);
+  const dropped = await cancelPendingJobsByType('caption-sync', groupId);
   logger.info('Caption sync paused: this account owns none of these messages', { groupId, streak, dropped });
 }
 

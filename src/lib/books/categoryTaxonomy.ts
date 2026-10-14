@@ -38,6 +38,14 @@ const MAX_DESCRIPTION_LENGTH = 200;
 /** Книг в одном черновом запросе. Названия короткие, но их много. */
 const DRAFT_SAMPLE_SIZE = 400;
 const DEFAULT_DRAFT_ROUNDS = 3;
+/**
+ * Bounds on one build: every round is a paid request whose prompt grows with
+ * the sample. Exported so the route that takes them from a query string
+ * refuses the same values this clamps.
+ */
+export const MAX_TAXONOMY_ROUNDS = 6;
+export const MIN_TAXONOMY_SAMPLE_SIZE = 50;
+export const MAX_TAXONOMY_SAMPLE_SIZE = 2000;
 /** Куда попадает книга, не подошедшая ни к одной категории. */
 export const FALLBACK_CATEGORY_ID = 'other';
 
@@ -124,8 +132,8 @@ export async function buildCategoryTaxonomy(groupId: string, options: BuildTaxon
   const config = getLlmProviderConfig();
   if (!config) throw new Error(MISSING_LLM_KEY_MESSAGE);
 
-  const rounds = Math.max(1, Math.min(6, options.rounds ?? DEFAULT_DRAFT_ROUNDS));
-  const sampleSize = Math.max(50, Math.min(2000, options.sampleSize ?? DRAFT_SAMPLE_SIZE));
+  const rounds = Math.max(1, Math.min(MAX_TAXONOMY_ROUNDS, options.rounds ?? DEFAULT_DRAFT_ROUNDS));
+  const sampleSize = Math.max(MIN_TAXONOMY_SAMPLE_SIZE, Math.min(MAX_TAXONOMY_SAMPLE_SIZE, options.sampleSize ?? DRAFT_SAMPLE_SIZE));
 
   const prompts = loadPromptSettings();
   const drafts: ProposedCategory[][] = [];

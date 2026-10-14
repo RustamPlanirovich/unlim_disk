@@ -7,13 +7,33 @@ import type { ExtendedBookSearchStats } from '@/lib/books/searchDb';
 import { cleanupStaleBookEmbeddings, exportBookSearchDbSnapshot, getBookSearchEvalSetSummary, getDefaultSearchWeights, getExtendedBookSearchStats, getSearchWeights, listEditionGroups, listFailedIndexJobs, setSearchWeights, upsertBookSearchEvalQuery } from '@/lib/books/searchDb';
 import { rebuildEditionGroups } from '@/lib/books/deduplicator';
 import { runBookSearchEvaluation } from '@/lib/books/searchService';
-import { buildCategoryTaxonomy, getCategoryTaxonomy } from '@/lib/books/categoryTaxonomy';
+import { buildCategoryTaxonomy, getCategoryTaxonomy, MAX_TAXONOMY_ROUNDS, MAX_TAXONOMY_SAMPLE_SIZE } from '@/lib/books/categoryTaxonomy';
 import { createLogger } from '@/lib/logger';
 import { requireAdmin } from '@/lib/auth/access';
 
 export const dynamic = 'force-dynamic';
 
 const logger = createLogger('books-search-index');
+
+/*
+ * Upper bounds for the numbers this route takes from the query string. There
+ * used to be one bound for all of them, 100 000, which is harmless for some
+ * and an open cheque for others:
+ *
+ * - ENQUEUE_LIMIT_MAX — `enqueue-*` and `rebuild` only *queue* work. The
+ *   worker spends it in the background, where it can be paused, stopped or
+ *   cancelled per disk, and the panel asks for "everything" (100 000) on
+ *   purpose. Unchanged.
+ * - PROCESS_JOBS_MAX — `process-jobs` runs the jobs inside this request,
+ *   synchronously, one paid call per AI job, with nothing to stop it short of
+ *   a restart. A manual nudge, so a small batch: the worker does the volume.
+ * - build-categories — every round is one paid request with a sample-sized
+ *   prompt; capped at what buildCategoryTaxonomy itself accepts.
+ * - FAILED_LIST_MAX — a read; bounded so the failure list stays one response.
+ */
+const ENQUEUE_LIMIT_MAX = 100_000;
+const PROCESS_JOBS_MAX = 50;
+const FAILED_LIST_MAX = 5_000;
 
 /** A ?groupId naming a disk that is not in the config is a bad request. */
 function unknownGroupResponse() {
@@ -35,7 +55,7 @@ export async function GET(req: NextRequest) {
     // the analytics page polls this endpoint every three seconds, and hundreds
     // of unreadable files do not belong in every poll.
     if (searchParams.get('failed') === '1') {
-      return NextResponse.json({ failed: await listFailedIndexJobs(groupId, parseLimit(searchParams.get('limit'), 500)) });
+      return NextResponse.json({ failed: await listFailedIndexJobs(groupId, parseLimit(searchParams.get('limit'), 500, FAILED_LIST_MAX)) });
     }
 
     const embeddingConfig = getEmbeddingProviderConfig();
@@ -76,8 +96,8 @@ export async function POST(req: NextRequest) {
       const result = await syncBookSearchIndex(groupId);
       const queueEmbeddings = searchParams.get('embeddings') === '1';
       const queueExtractText = searchParams.get('extractText') === '1';
-      const queuedEmbeddingJobs = queueEmbeddings ? await enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('queueLimit'), 1000)) : 0;
-      const queuedExtractTextJobs = queueExtractText ? await enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('extractLimit'), 200)) : 0;
+      const queuedEmbeddingJobs = queueEmbeddings ? await enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('queueLimit'), 1000, ENQUEUE_LIMIT_MAX)) : 0;
+      const queuedExtractTextJobs = queueExtractText ? await enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('extractLimit'), 200, ENQUEUE_LIMIT_MAX)) : 0;
       return indexActionResponse(groupId, startedAt, {
         ...result,
         queuedEmbeddingJobs,
@@ -86,57 +106,57 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'enqueue-embeddings') {
-      const queuedEmbeddingJobs = await enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('limit'), 1000));
+      const queuedEmbeddingJobs = await enqueueMissingEmbeddingJobs(groupId, parseLimit(searchParams.get('limit'), 1000, ENQUEUE_LIMIT_MAX));
       return indexActionResponse(groupId, startedAt, { queuedEmbeddingJobs });
     }
 
     if (action === 'cancel-embeddings') {
-      const cancelledJobs = await cancelPendingJobsByType('embedding');
+      const cancelledJobs = await cancelPendingJobsByType('embedding', groupId);
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-extract-text') {
-      const queuedExtractTextJobs = await enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('limit'), 200));
+      const queuedExtractTextJobs = await enqueueMissingExtractTextJobs(groupId, parseLimit(searchParams.get('limit'), 200, ENQUEUE_LIMIT_MAX));
       return indexActionResponse(groupId, startedAt, { queuedExtractTextJobs });
     }
 
     if (action === 'cancel-extract-text') {
-      const cancelledJobs = await cancelPendingJobsByType('extract-text');
+      const cancelledJobs = await cancelPendingJobsByType('extract-text', groupId);
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-cover') {
-      const queuedCoverJobs = await enqueueMissingCoverJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      const queuedCoverJobs = await enqueueMissingCoverJobs(groupId, parseLimit(searchParams.get('limit'), 500, ENQUEUE_LIMIT_MAX));
       return indexActionResponse(groupId, startedAt, { queuedCoverJobs });
     }
 
     if (action === 'cancel-cover') {
-      const cancelledJobs = await cancelPendingJobsByType('cover');
+      const cancelledJobs = await cancelPendingJobsByType('cover', groupId);
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-metadata') {
-      const queuedMetadataJobs = await enqueueMissingMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      const queuedMetadataJobs = await enqueueMissingMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500, ENQUEUE_LIMIT_MAX));
       return indexActionResponse(groupId, startedAt, { queuedMetadataJobs });
     }
 
     if (action === 'cancel-metadata') {
-      const cancelledJobs = await cancelPendingJobsByType('extract-metadata');
+      const cancelledJobs = await cancelPendingJobsByType('extract-metadata', groupId);
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'enqueue-ai-metadata') {
-      const queuedAiMetadataJobs = await enqueueAiMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      const queuedAiMetadataJobs = await enqueueAiMetadataJobs(groupId, parseLimit(searchParams.get('limit'), 500, ENQUEUE_LIMIT_MAX));
       return indexActionResponse(groupId, startedAt, { queuedAiMetadataJobs });
     }
 
     if (action === 'enqueue-captions') {
-      const queuedCaptionJobs = await enqueueCaptionSyncJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      const queuedCaptionJobs = await enqueueCaptionSyncJobs(groupId, parseLimit(searchParams.get('limit'), 500, ENQUEUE_LIMIT_MAX));
       return indexActionResponse(groupId, startedAt, { queuedCaptionJobs });
     }
 
     if (action === 'cancel-captions') {
-      const cancelledJobs = await cancelPendingJobsByType('caption-sync');
+      const cancelledJobs = await cancelPendingJobsByType('caption-sync', groupId);
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
@@ -145,24 +165,24 @@ export async function POST(req: NextRequest) {
     // прогоне очереди не нужно.
     if (action === 'build-categories') {
       const taxonomy = await buildCategoryTaxonomy(groupId, {
-        ...(searchParams.get('rounds') !== null ? { rounds: parseLimit(searchParams.get('rounds'), 3) } : {}),
-        ...(searchParams.get('sample') !== null ? { sampleSize: parseLimit(searchParams.get('sample'), 400) } : {}),
+        ...(searchParams.get('rounds') !== null ? { rounds: parseLimit(searchParams.get('rounds'), 3, MAX_TAXONOMY_ROUNDS) } : {}),
+        ...(searchParams.get('sample') !== null ? { sampleSize: parseLimit(searchParams.get('sample'), 400, MAX_TAXONOMY_SAMPLE_SIZE) } : {}),
       });
       return indexActionResponse(groupId, startedAt, { taxonomy });
     }
 
     if (action === 'enqueue-categorize') {
-      const queuedCategorizeJobs = await enqueueCategorizeJobs(groupId, parseLimit(searchParams.get('limit'), 500));
+      const queuedCategorizeJobs = await enqueueCategorizeJobs(groupId, parseLimit(searchParams.get('limit'), 500, ENQUEUE_LIMIT_MAX));
       return indexActionResponse(groupId, startedAt, { queuedCategorizeJobs });
     }
 
     if (action === 'cancel-categorize') {
-      const cancelledJobs = await cancelPendingJobsByType('categorize');
+      const cancelledJobs = await cancelPendingJobsByType('categorize', groupId);
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
     if (action === 'cancel-ai-metadata') {
-      const cancelledJobs = await cancelPendingJobsByType('ai-metadata');
+      const cancelledJobs = await cancelPendingJobsByType('ai-metadata', groupId);
       return indexActionResponse(groupId, startedAt, { cancelledJobs });
     }
 
@@ -215,7 +235,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'process-jobs') {
-      const result = await processBookIndexJobs(parseLimit(searchParams.get('limit'), 20));
+      const result = await processBookIndexJobs(parseLimit(searchParams.get('limit'), 20, PROCESS_JOBS_MAX));
       return indexActionResponse(groupId, startedAt, result);
     }
 
@@ -291,10 +311,17 @@ async function indexActionResponse(groupId: string, startedAt: number, extra: ob
   });
 }
 
-function parseLimit(value: string | null, fallback: number): number {
+/**
+ * A positive count from the query string, clamped to `max` (see the bounds at
+ * the top). An absent parameter means the fallback: `Number(null)` is 0, which
+ * used to clamp up to 1 — so `?failed=1` without a limit listed one failure,
+ * not the 500 its default promised.
+ */
+function parseLimit(value: string | null, fallback: number, max: number): number {
+  if (value === null || value.trim() === '') return Math.min(fallback, max);
   const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(1, Math.min(100000, Math.floor(parsed)));
+  if (!Number.isFinite(parsed)) return Math.min(fallback, max);
+  return Math.max(1, Math.min(max, Math.floor(parsed)));
 }
 
 interface EvalQueryPayload {
