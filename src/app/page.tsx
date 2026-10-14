@@ -22,7 +22,6 @@ import { useRequireSection } from "@/hooks/useSectionAccess";
 import EpubViewer from "@/components/viewers/EpubViewer";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { useUpload } from "@/contexts/UploadContext";
-import { useDownload } from "@/contexts/DownloadContext";
 import { useNotification } from "@/contexts/NotificationContext";
 import {
   DriveItem, MoveContext, getItemIds, getItemStreamUrl, isBulkMoveContext,
@@ -38,6 +37,7 @@ import ShareFolderModal from "@/components/drive/ShareFolderModal";
 import CreateFolderModal, { parseFolderInput } from "@/components/drive/CreateFolderModal";
 import AudioPlayer from "@/components/drive/AudioPlayer";
 import MetadataModal from "@/components/drive/MetadataModal";
+import { downloadManyToBrowser, downloadToBrowser } from "@/components/drive/browserDownload";
 
 const PdfViewer = dynamic(() => import("@/components/viewers/PdfViewer"), {
   ssr: false,
@@ -107,7 +107,6 @@ export default function Dashboard() {
   const [dragOverColumnIndex, setDragOverColumnIndex] = useState<number | null>(null);
 
   const { enqueueFiles, setCurrentPath: setUploadCurrentPath, registerRefresh } = useUpload();
-  const { startDownload } = useDownload();
   const { pushNotice } = useNotification();
 
   // Modals
@@ -842,9 +841,18 @@ export default function Dashboard() {
     setCurrentPath('/' + newParts.join('/'));
   };
 
+  // The disk the item was listed from goes into the download URL. List items
+  // carry it already; the fallback covers one that somehow arrived without it,
+  // which /api/stream would otherwise look up on the default disk.
+  const withItemDisk = (item: DriveItem): DriveItem => (
+    item.groupId !== undefined || !selectedGroupIdRef.current
+      ? item
+      : { ...item, groupId: selectedGroupIdRef.current }
+  );
+
   const handleDownload = (item: DriveItem) => {
     if (item.type === 'folder') return;
-    startDownload(item, selectedGroupId || undefined);
+    downloadToBrowser(withItemDisk(item));
   };
 
   const formatDate = (timestamp: number) => {
@@ -1015,13 +1023,13 @@ export default function Dashboard() {
       pushNotice('Не выбрано файлов для скачивания', 'error');
       return;
     }
-    for (let i = 0; i < itemsToDownload.length; i++) {
-      const item = itemsToDownload[i];
-      if (!item) continue;
-      handleDownload(item);
-      if (i < itemsToDownload.length - 1) await new Promise(resolve => setTimeout(resolve, 500));
-    }
+    // Cleared first: the downloads are paced a second apart, and the toolbar
+    // should not sit there for the whole run inviting a second click.
     clearSelection();
+    if (itemsToDownload.length > 1) {
+      pushNotice(`Скачивание ${itemsToDownload.length} ${pluralRu(itemsToDownload.length, ['файла', 'файлов', 'файлов'])} начнётся по очереди`, 'info');
+    }
+    await downloadManyToBrowser(itemsToDownload.map(withItemDisk));
   };
 
   const openBulkMoveModal = () => setMoveContext({ type: 'bulk', ids: Array.from(selectedIds) });

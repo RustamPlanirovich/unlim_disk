@@ -2,11 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { UploadProvider } from "@/contexts/UploadContext";
-import { DownloadProvider } from "@/contexts/DownloadContext";
 import { NotificationProvider } from "@/contexts/NotificationContext";
 import { RebuildProvider } from "@/contexts/RebuildContext";
 import UploadPanelOverlay from "@/components/upload/UploadPanelOverlay";
-import DownloadPanelOverlay from "@/components/download/DownloadPanelOverlay";
 import RebuildIndicator from "@/components/RebuildIndicator";
 
 export const metadata: Metadata = {
@@ -35,12 +33,9 @@ export default function RootLayout({
           <RebuildProvider>
             <NotificationProvider>
               <UploadProvider>
-                <DownloadProvider>
-                  <RebuildIndicator />
-                  {children}
-                  <UploadPanelOverlay />
-                  <DownloadPanelOverlay />
-                </DownloadProvider>
+                <RebuildIndicator />
+                {children}
+                <UploadPanelOverlay />
               </UploadProvider>
             </NotificationProvider>
           </RebuildProvider>
