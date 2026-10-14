@@ -1,3 +1,4 @@
+import { processSingleton } from '@/lib/core/processSingleton';
 /**
  * In-memory throttle for credential endpoints.
  *
@@ -21,7 +22,7 @@ interface Attempt {
   firstAt: number;
 }
 
-const attempts = new Map<string, Attempt>();
+const attempts = processSingleton('loginAttempts', () => new Map<string, Attempt>());
 
 function prune(now: number): void {
   for (const [key, attempt] of attempts) {

@@ -46,6 +46,16 @@ export const getTelegramClient = async (): Promise<TelegramClient> => {
  * the case that matters, since only its author may. See
  * `TelegramSessionPool.runAcrossSessions`.
  */
+/** See TelegramSessionPool.withSession: several calls on one account, queued once. */
+export async function withTelegramSession<T>(
+  run: (client: TelegramClient) => Promise<T>,
+  label?: string,
+): Promise<T> {
+  const pool = getSessionPool();
+  await pool.initialize();
+  return pool.withSession<T>(run, label);
+}
+
 export async function runAcrossSessions<T>(
   run: (client: TelegramClient) => Promise<T>,
   shouldTryNext: (error: unknown) => boolean,

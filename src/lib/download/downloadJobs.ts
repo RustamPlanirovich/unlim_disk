@@ -8,6 +8,7 @@ import { getItemById } from '@/lib/diskIndex/db';
 import { findLatestCompletedSessionChunkIds } from '@/lib/upload/chunkSessions';
 import { getFloodWaitMs } from '@/lib/telegram/floodWait';
 import { createLogger } from '@/lib/logger';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 export type ServerDownloadStatus =
   | 'queued'
@@ -56,7 +57,7 @@ const SEGMENT_MAX_RETRIES = 6;
 const RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000, 60000];
 const DONE_JOB_TTL_MS = 60 * 60 * 1000;
 
-const jobs = new Map<string, InternalDownloadJob>();
+const jobs = processSingleton('downloadJobs', () => new Map<string, InternalDownloadJob>());
 
 interface DownloadSegment {
   message: any;

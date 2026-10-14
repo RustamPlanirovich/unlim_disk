@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
-import { getTelegramClient } from "@/lib/telegram/client";
+import { getTelegramClient, withTelegramSession } from "@/lib/telegram/client";
 import { CustomFile } from "@/lib/telegram/gramjs";
 import { Api } from "telegram";
 import { addCachedMessages, invalidateMessageCache } from "@/lib/telegram/messageCache";
@@ -452,27 +452,31 @@ export async function runUpload(req: Request, scope: UploadScope = {}): Promise<
           }
           try {
             const client = await getTelegramClient();
-            const fileHandle = await withTimeout(
-              client.uploadFile({ file: customFile, workers: uploadWorkers }),
-              UPLOAD_ATTEMPT_TIMEOUT_MS,
-              'File upload'
-            );
+            // Upload and send on one account — see withTelegramSession. Null
+            // when the request was cancelled between the two steps.
+            const sentMessage = await withTelegramSession(async telegram => {
+              const fileHandle = await withTimeout(
+                telegram.uploadFile({ file: customFile, workers: uploadWorkers }),
+                UPLOAD_ATTEMPT_TIMEOUT_MS,
+                'File upload'
+              );
+              if (isCanceledRequest(req, uploadId, session)) return null;
+              return withTimeout(
+                telegram.sendFile(groupId, {
+                  file: fileHandle,
+                  caption: metadataStr,
+                  forceDocument: true,
+                  attributes: [new Api.DocumentAttributeFilename({ fileName: realFilename })],
+                }),
+                UPLOAD_ATTEMPT_TIMEOUT_MS,
+                'Telegram send'
+              );
+            }, 'chunk upload');
 
-            if (isCanceledRequest(req, uploadId, session)) {
+            if (sentMessage === null) {
               noteExplicitCancellation(uploadId, session);
               return canceledUploadResponse();
             }
-
-            const sentMessage = await withTimeout(
-              client.sendFile(groupId, {
-                file: fileHandle,
-                caption: metadataStr,
-                forceDocument: true,
-                attributes: [new Api.DocumentAttributeFilename({ fileName: realFilename })],
-              }),
-              UPLOAD_ATTEMPT_TIMEOUT_MS,
-              'Telegram send'
-            );
 
             if (sentMessage) {
               const msgId = (sentMessage as any).id as number;
@@ -616,27 +620,31 @@ export async function runUpload(req: Request, scope: UploadScope = {}): Promise<
         }
         try {
           const client = await getTelegramClient();
-          const fileHandle = await withTimeout(
-            client.uploadFile({ file: customFile, workers: uploadWorkers }),
-            UPLOAD_ATTEMPT_TIMEOUT_MS,
-            'File upload'
-          );
+          // Upload and send on one account — see withTelegramSession. Null
+          // when the request was cancelled between the two steps.
+          const sentMessage = await withTelegramSession(async telegram => {
+            const fileHandle = await withTimeout(
+              telegram.uploadFile({ file: customFile, workers: uploadWorkers }),
+              UPLOAD_ATTEMPT_TIMEOUT_MS,
+              'File upload'
+            );
+            if (directUploadId !== undefined && isCanceledRequest(req, directUploadId)) return null;
+            return withTimeout(
+              telegram.sendFile(groupId, {
+                file: fileHandle,
+                caption: metadataStr,
+                forceDocument: true,
+                attributes: [new Api.DocumentAttributeFilename({ fileName: finalFilename })],
+              }),
+              UPLOAD_ATTEMPT_TIMEOUT_MS,
+              'Telegram send'
+            );
+          }, 'direct upload');
 
-          if (directUploadId && isCanceledRequest(req, directUploadId)) {
-            noteExplicitCancellation(directUploadId);
+          if (sentMessage === null) {
+            if (directUploadId) noteExplicitCancellation(directUploadId);
             return canceledUploadResponse();
           }
-
-          const sentMessage = await withTimeout(
-            client.sendFile(groupId, {
-              file: fileHandle,
-              caption: metadataStr,
-              forceDocument: true,
-              attributes: [new Api.DocumentAttributeFilename({ fileName: finalFilename })],
-            }),
-            UPLOAD_ATTEMPT_TIMEOUT_MS,
-            'Telegram send'
-          );
 
           if (sentMessage) {
             const msgId = (sentMessage as any).id as number;

@@ -1,6 +1,7 @@
+import { processSingleton } from '@/lib/core/processSingleton';
 const CANCELED_UPLOAD_TTL_MS = 6 * 60 * 60 * 1000;
 
-const canceledUploads = new Map<string, number>();
+const canceledUploads = processSingleton('canceledUploads', () => new Map<string, number>());
 
 function pruneCanceledUploads(): void {
   const cutoff = Date.now() - CANCELED_UPLOAD_TTL_MS;

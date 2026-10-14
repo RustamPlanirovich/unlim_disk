@@ -13,6 +13,7 @@ import { getBotReceiver } from '../telegram/botReceiver';
 import { getFloodWaitSeconds } from '../telegram/floodWait';
 import { createLogger } from '../logger';
 import { WorkerLease } from '../state/lease';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 const logger = createLogger('UploadWorker');
 
@@ -148,7 +149,7 @@ class UploadWorker {
         if (isNetworkError) {
           await this.handleNetworkFailure(item, errorMessage, queue);
         } else if (item.retryCount < MAX_RETRIES) {
-          queue.updateStatus(item.id, 'pending', errorMessage);
+          queue.updateStatus(item.id, 'pending', errorMessage, { countAttempt: true });
           logger.warn('Failed (will retry)', { filename: item.filename, message: errorMessage });
           logUploadEvent('warn', 'Upload worker retryable failure', { filename: item.filename, path: item.path, message: errorMessage, retryCount: item.retryCount });
         } else {
@@ -414,14 +415,11 @@ class UploadWorker {
   }
 }
 
-// Singleton instance
-let workerInstance: UploadWorker | null = null;
-
+// One per process — see processSingleton. The lease kept a second copy from
+// running, but a route in another chunk got that idle copy back here, so its
+// pause and resume went to a worker that was not the one doing the work.
 export function getUploadWorker(): UploadWorker {
-  if (!workerInstance) {
-    workerInstance = new UploadWorker();
-  }
-  return workerInstance;
+  return processSingleton('uploadWorker', () => new UploadWorker());
 }
 
 // Auto-start worker in production (not in development to avoid issues with hot reload)

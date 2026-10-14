@@ -9,6 +9,9 @@ export const dynamic = 'force-dynamic';
 
 const logger = createLogger('ReadTextAPI');
 
+/** Same ceiling as a shared text link. */
+const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
@@ -32,6 +35,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: access.error }, { status: access.status });
     }
 
+    // The editor is for notes. Anything larger is read whole into memory here,
+    // so one large file opened as text could take the server down.
+    if ((access.item.type === 'file' ? access.item.size ?? 0 : 0) > MAX_TEXT_BYTES) {
+      return NextResponse.json({ error: "File is too large to open as text" }, { status: 413 });
+    }
+
     const client = await getTelegramClient();
     const messages = await client.getMessages(groupId, { ids: [messageId] });
 
@@ -40,13 +49,19 @@ export async function GET(req: NextRequest) {
     }
 
     const media = messages[0].media;
-    let buffer = Buffer.alloc(0);
-
+    // Collected and joined once; concatenating on every chunk copied the whole
+    // buffer each time.
+    const chunks: Buffer[] = [];
+    let received = 0;
     for await (const chunk of client.iterDownload({ file: media, requestSize: 1024 * 1024 })) {
-      buffer = Buffer.concat([buffer, chunk]);
+      received += chunk.length;
+      if (received > MAX_TEXT_BYTES) {
+        return NextResponse.json({ error: "File is too large to open as text" }, { status: 413 });
+      }
+      chunks.push(Buffer.from(chunk));
     }
 
-    const text = buffer.toString('utf-8');
+    const text = Buffer.concat(chunks).toString('utf-8');
 
     return new NextResponse(text, {
       headers: {

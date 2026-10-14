@@ -32,6 +32,7 @@ import { syncBookSearchIndex } from '@/lib/books/indexer';
 import { createLogger } from '@/lib/logger';
 import { getRebuildCheckpoint, getRebuildStatus, markRebuildStopped, setRebuildStatus, clearRebuildStatus, type RebuildStatus } from './rebuildStatus';
 import { getDataDir } from '@/lib/paths';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 const DATA_DIR = getDataDir();
 const INDEX_CAPTION = JSON.stringify({ type: 'disk-index-db' });
@@ -73,7 +74,9 @@ function emptyIndex(indexMessageId: number): DiskIndex {
   return { version: 1, updatedAt: Date.now(), indexMessageId, items: { '/': [] } };
 }
 
-const diskIndexCache = new Map<string, { index: DiskIndex; updatedAt: number }>();
+// Process-wide (see processSingleton): an invalidation from one route has to
+// reach the copy another route reads.
+const diskIndexCache = processSingleton('diskIndexCache', () => new Map<string, { index: DiskIndex; updatedAt: number }>());
 const DISK_INDEX_CACHE_TTL_MS = 30_000;
 
 export function invalidateDiskIndexCache(groupId?: string): void {
@@ -198,7 +201,7 @@ async function readGroupSnapshot(
   }
 }
 
-const lastCheckedTelegram = new Map<string, number>();
+const lastCheckedTelegram = processSingleton('lastCheckedTelegram', () => new Map<string, number>());
 const TELEGRAM_CHECK_INTERVAL_MS = 60_000; // 1 minute cache
 
 // The freshness probe is an optimisation: the authoritative index already sits
@@ -211,7 +214,7 @@ const TELEGRAM_CHECK_TIMEOUT_MS = 15_000;
 // while Telegram is unusable every attempt costs the full timeout, and the
 // local index stays perfectly serviceable in the meantime.
 const TELEGRAM_CHECK_BACKOFF_MS = 5 * 60_000;
-const telegramCheckBackoffUntil = new Map<string, number>();
+const telegramCheckBackoffUntil = processSingleton('telegramCheckBackoffUntil', () => new Map<string, number>());
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return Promise.race([
@@ -402,7 +405,7 @@ export async function loadDiskIndex(groupId: string): Promise<DiskIndex> {
  * the scripts called straight through: two uploads deleted the same previous
  * message, both sent, and the loser was left in the group as a stray file.
  */
-const snapshotChains = new Map<string, Promise<void>>();
+const snapshotChains = processSingleton('indexSnapshotChains', () => new Map<string, Promise<void>>());
 
 function backupDbToTelegram(groupId: string, options: { duringRebuild?: boolean } = {}): Promise<void> {
   const previous = snapshotChains.get(groupId) ?? Promise.resolve();
@@ -871,9 +874,9 @@ async function syncBookSearchIndexBestEffort(groupId: string): Promise<void> {
   }
 }
 
-const backupTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const backupDeferredSince = new Map<string, number>();
-const backupInFlight = new Set<string>();
+const backupTimers = processSingleton('indexBackupTimers', () => new Map<string, ReturnType<typeof setTimeout>>());
+const backupDeferredSince = processSingleton('indexBackupDeferredSince', () => new Map<string, number>());
+const backupInFlight = processSingleton('indexBackupInFlight', () => new Set<string>());
 
 const INDEX_BACKUP_DEBOUNCE_MS = 10_000;
 

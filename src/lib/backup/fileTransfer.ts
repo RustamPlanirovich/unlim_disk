@@ -1,5 +1,9 @@
+import fs from 'fs';
+import path from 'path';
+import { dataPath } from '@/lib/paths';
 import { Api } from 'telegram';
 import { CustomFile } from '@/lib/telegram/gramjs';
+import { withTelegramSession } from '@/lib/telegram/client';
 import { editCaptionWithAnyAccount, stringifyMetadataCaption } from '@/lib/drive/messageMetadata';
 import { addItem, removeItems } from '@/lib/diskIndex/operations';
 import { findBackupTargetItem } from '@/lib/diskIndex/db';
@@ -375,30 +379,35 @@ async function syncMetadataToTarget(
  * Throws on any error so the caller can fall back to the upload path.
  */
 async function forwardWithCaption(
-  client: any,
+  _client: unknown,
   sourceGroupId: string,
   targetGroupId: string,
   msgId: number,
   caption: string,
 ): Promise<number> {
-  const messages = await withTimeout<any>(
-    client.getMessages(sourceGroupId, { ids: [msgId] }),
-    META_CALL_TIMEOUT,
-    `getMessages ${msgId}`,
-  );
-  const msg = messages[0];
-  if (!msg || !msg.media) throw new Error(`Message ${msgId} not found or has no media`);
+  // Fetched and re-sent by the same account: the media in a fetched message
+  // carries that account's access hash and file reference, which another
+  // account in the pool cannot use.
+  return withTelegramSession(async telegram => {
+    const messages = await withTimeout<any>(
+      telegram.getMessages(sourceGroupId, { ids: [msgId] }),
+      META_CALL_TIMEOUT,
+      `getMessages ${msgId}`,
+    );
+    const msg = messages[0];
+    if (!msg || !msg.media) throw new Error(`Message ${msgId} not found or has no media`);
 
-  const sent = await withTimeout(
-    client.sendFile(targetGroupId, {
-      file: msg,
-      caption: caption,
-    }),
-    FORWARD_TIMEOUT,
-    `forward sendFile ${msgId}`,
-  );
+    const sent = await withTimeout(
+      telegram.sendFile(targetGroupId, {
+        file: msg,
+        caption: caption,
+      }),
+      FORWARD_TIMEOUT,
+      `forward sendFile ${msgId}`,
+    );
 
-  return (sent as any).id as number;
+    return (sent as any).id as number;
+  }, 'backup forward');
 }
 
 /**
@@ -407,46 +416,63 @@ async function forwardWithCaption(
  * requires chunked handling that can't be forwarded as a group).
  */
 async function uploadWithCaption(
-  client: any,
+  _client: unknown,
   sourceGroupId: string,
   targetGroupId: string,
   msgId: number,
   caption: string,
   filename: string,
 ): Promise<number> {
-  const messages = await withTimeout<any>(
-    client.getMessages(sourceGroupId, { ids: [msgId] }),
-    META_CALL_TIMEOUT,
-    `getMessages ${msgId}`,
-  );
-  const msg = messages[0];
-  if (!msg || !msg.media) throw new Error(`Message ${msgId} not found or has no media`);
+  // Through a temporary file, not memory. This path runs on any forward error,
+  // timeouts included, and a single-message file can be 2–4 GB: held as a
+  // Buffer, plus the copy uploadFile was handed, it could take the server down
+  // in the middle of a backup. Under data/, not the system temp dir, which on
+  // this host is a tmpfs — memory again.
+  const tmpRoot = dataPath('tmp');
+  await fs.promises.mkdir(tmpRoot, { recursive: true });
+  const tmpDir = await fs.promises.mkdtemp(path.join(tmpRoot, 'backup-'));
+  const tmpFile = path.join(tmpDir, 'payload');
+  try {
+    // One account throughout: the fetched message's media is only valid for the
+    // account that fetched it, and uploaded parts only for the one that sent them.
+    return await withTelegramSession(async telegram => {
+      const messages = await withTimeout<any>(
+        telegram.getMessages(sourceGroupId, { ids: [msgId] }),
+        META_CALL_TIMEOUT,
+        `getMessages ${msgId}`,
+      );
+      const msg = messages[0];
+      if (!msg || !msg.media) throw new Error(`Message ${msgId} not found or has no media`);
 
-  const downloaded = await withTimeout(
-    client.downloadMedia(msg, {}),
-    TRANSFER_TIMEOUT,
-    `downloadMedia ${msgId}`,
-  ) as Buffer | null;
-  if (!downloaded) throw new Error(`Download failed for message ${msgId}`);
-  const buffer = Buffer.isBuffer(downloaded) ? downloaded : Buffer.from(downloaded as any);
+      const downloaded = await withTimeout(
+        telegram.downloadMedia(msg, { outputFile: tmpFile }),
+        TRANSFER_TIMEOUT,
+        `downloadMedia ${msgId}`,
+      );
+      if (downloaded === undefined) throw new Error(`Download failed for message ${msgId}`);
+      const { size } = await fs.promises.stat(tmpFile);
 
-  const customFile = new CustomFile(filename, buffer.length, '', buffer);
-  const fileHandle = await withTimeout(
-    client.uploadFile({ file: customFile, workers: 4, maxBufferSize: buffer.length + 1 }),
-    TRANSFER_TIMEOUT,
-    `uploadFile ${filename}`,
-  );
-  const sent = await withTimeout(
-    client.sendFile(targetGroupId, {
-      file: fileHandle,
-      caption,
-      forceDocument: true,
-      attributes: [new Api.DocumentAttributeFilename({ fileName: filename })],
-    }),
-    FORWARD_TIMEOUT,
-    `sendFile ${filename}`,
-  );
-  return (sent as any).id as number;
+      const customFile = new CustomFile(filename, size, tmpFile);
+      const fileHandle = await withTimeout(
+        telegram.uploadFile({ file: customFile, workers: 4 }),
+        TRANSFER_TIMEOUT,
+        `uploadFile ${filename}`,
+      );
+      const sent = await withTimeout(
+        telegram.sendFile(targetGroupId, {
+          file: fileHandle,
+          caption,
+          forceDocument: true,
+          attributes: [new Api.DocumentAttributeFilename({ fileName: filename })],
+        }),
+        FORWARD_TIMEOUT,
+        `sendFile ${filename}`,
+      );
+      return (sent as any).id as number;
+    }, 'backup re-upload');
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
 }
 
 /**

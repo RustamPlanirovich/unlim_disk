@@ -1,5 +1,6 @@
 import { Pool, types, type PoolClient, type QueryResultRow } from 'pg';
 import { createLogger } from '@/lib/logger';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 const logger = createLogger('postgres');
 
@@ -19,19 +20,21 @@ const logger = createLogger('postgres');
 types.setTypeParser(types.builtins.INT8, value => Number(value));
 types.setTypeParser(types.builtins.NUMERIC, value => Number(value));
 
-let pool: Pool | null = null;
-const schemaReady = new Map<string, Promise<void>>();
+// One pool per process — see processSingleton. A copy per chunk opened up to
+// PG_POOL_MAX connections each.
+const pgState = processSingleton('pg', () => ({ pool: null as Pool | null }));
+const schemaReady = processSingleton('pgSchemaReady', () => new Map<string, Promise<void>>());
 
 export function isPostgresConfigured(): boolean {
   return Boolean(process.env['DATABASE_URL']);
 }
 
 export function getPool(): Pool {
-  if (pool) return pool;
+  if (pgState.pool) return pgState.pool;
   const connectionString = process.env['DATABASE_URL'];
   if (!connectionString) throw new Error('DATABASE_URL is not set');
 
-  pool = new Pool({
+  const pool = new Pool({
     connectionString,
     max: Number(process.env['PG_POOL_MAX'] ?? 8),
     idleTimeoutMillis: 30_000,
@@ -40,6 +43,7 @@ export function getPool(): Pool {
   // A pooled connection dropped by the server must not take the process with
   // it: the pool replaces it on the next acquire.
   pool.on('error', error => logger.error('Idle client error', { message: error.message }));
+  pgState.pool = pool;
   return pool;
 }
 

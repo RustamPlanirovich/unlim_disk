@@ -10,6 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { dataPath } from '@/lib/paths';
 import { createLogger } from '@/lib/logger';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 const logger = createLogger('cover-cache');
 
@@ -42,7 +43,7 @@ export interface CachedCover {
 }
 
 /** Concurrent requests for the same cover share one extraction. */
-const inFlight = new Map<string, Promise<CachedCover | null>>();
+const inFlight = processSingleton('coverInFlight', () => new Map<string, Promise<CachedCover | null>>());
 let writesSincePrune = 0;
 
 /**

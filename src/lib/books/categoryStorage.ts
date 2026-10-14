@@ -1,6 +1,7 @@
 import fs from 'fs';
 import { dataPath } from '@/lib/paths';
 import { CATEGORIES, type BookCategory } from './types';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 /**
  * Categories the user added from the book form. The built-in list in
@@ -25,18 +26,20 @@ const TRANSLIT: Record<string, string> = {
   х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
 };
 
-let cached: BookCategory[] | null = null;
+// Process-wide (see processSingleton): a save in one route must not leave
+// another route's copy serving the old value.
+const cache = processSingleton('customCategories', () => ({ value: null as BookCategory[] | null }));
 
 export function loadCustomCategories(): BookCategory[] {
-  if (cached) return cached;
+  if (cache.value) return cache.value;
   try {
     const raw = fs.readFileSync(CATEGORIES_PATH, 'utf-8');
     const parsed = JSON.parse(raw) as unknown;
-    cached = normalizeList(parsed);
+    cache.value = normalizeList(parsed);
   } catch {
-    cached = [];
+    cache.value = [];
   }
-  return cached;
+  return cache.value;
 }
 
 export interface AddCategoryInput {
@@ -110,7 +113,7 @@ export function categoryIdFromName(name: string): string {
 
 function saveCustomCategories(categories: BookCategory[]): void {
   fs.writeFileSync(CATEGORIES_PATH, JSON.stringify(categories, null, 2), 'utf-8');
-  cached = categories;
+  cache.value = categories;
 }
 
 function normalizeList(value: unknown): BookCategory[] {

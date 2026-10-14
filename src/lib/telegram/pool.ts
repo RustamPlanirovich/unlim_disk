@@ -397,7 +397,7 @@ class TelegramSessionPool {
   }
 
   async execute<T>(methodName: string, args: any[], priority: 'high' | 'low'): Promise<T> {
-    const managedClient = await this.selectClient(methodName);
+    const managedClient = await this.selectClient(methodName, maxSessionWaitMs(priority));
 
     managedClient.activeRequests++;
     managedClient.totalRequests++;
@@ -413,30 +413,68 @@ class TelegramSessionPool {
       return result;
     } catch (err: any) {
       managedClient.failedRequests++;
-
-      const floodWaitSeconds = getFloodWaitSeconds(err);
-      if (floodWaitSeconds !== null) {
-        const waitMs = (floodWaitSeconds + 2) * 1000;
-        const floodedUntil = Date.now() + waitMs;
-
-        managedClient.floodedUntil = floodedUntil;
-        this.updateSessionStatusInDb(managedClient.id, managedClient.status, floodedUntil, managedClient.pausedUntil);
-
-        logger.warn(`Client ${managedClient.id} hit FLOOD_WAIT. Flooded until ${new Date(floodedUntil).toISOString()}`);
-        throw err;
-      }
-
-      const { isAuthKeyError } = await import('./client');
-      if (isAuthKeyError(err)) {
-        managedClient.status = 'invalid';
-        this.updateSessionStatusInDb(managedClient.id, 'invalid', 0, 0);
-        logger.error(`Client ${managedClient.id} auth key unregistered/invalid.`);
-      }
-
+      await this.noteFailure(managedClient, err);
       throw err;
     } finally {
       managedClient.activeRequests--;
     }
+  }
+
+  /** Records what a failure says about the account: flooded, or dead. */
+  private async noteFailure(managedClient: ManagedSessionClient, err: unknown): Promise<void> {
+    const floodWaitSeconds = getFloodWaitSeconds(err);
+    if (floodWaitSeconds !== null) {
+      const waitMs = (floodWaitSeconds + 2) * 1000;
+      const floodedUntil = Date.now() + waitMs;
+
+      managedClient.floodedUntil = floodedUntil;
+      this.updateSessionStatusInDb(managedClient.id, managedClient.status, floodedUntil, managedClient.pausedUntil);
+
+      logger.warn(`Client ${managedClient.id} hit FLOOD_WAIT. Flooded until ${new Date(floodedUntil).toISOString()}`);
+      return;
+    }
+
+    const { isAuthKeyError } = await import('./client');
+    if (isAuthKeyError(err)) {
+      managedClient.status = 'invalid';
+      this.updateSessionStatusInDb(managedClient.id, 'invalid', 0, 0);
+      logger.error(`Client ${managedClient.id} auth key unregistered/invalid.`);
+    }
+  }
+
+  /**
+   * Runs a multi-step operation on one account, queued as a single task.
+   *
+   * Each call through the proxy picks the least busy account on its own, which
+   * is wrong for steps that belong together: parts uploaded by `uploadFile` are
+   * bound to the account that uploaded them, so a `sendFile` that landed on the
+   * other account failed with FILE_PART_MISSING and the whole file went up again;
+   * a message fetched by one account cannot be re-sent by another either.
+   *
+   * `run` gets the account's own client, not the proxy, so its calls do not
+   * queue a second time — with one background slot that would deadlock. And
+   * since the task holds its slot only once it has started, a timeout inside
+   * `run` measures the work, not the wait in the queue: a call that timed out
+   * while still queued used to go ahead later anyway and leave a stray message.
+   */
+  async withSession<T>(run: (client: TelegramClient) => Promise<T>, label = 'session call'): Promise<T> {
+    const priority = telegramPriorityStorage.getStore() ?? 'high';
+    return telegramQueue.enqueue(async () => {
+      const managedClient = await this.selectClient(label, maxSessionWaitMs(priority));
+      managedClient.activeRequests++;
+      managedClient.totalRequests++;
+      try {
+        const result = await run(managedClient.client);
+        managedClient.successfulRequests++;
+        return result;
+      } catch (err) {
+        managedClient.failedRequests++;
+        await this.noteFailure(managedClient, err);
+        throw err;
+      } finally {
+        managedClient.activeRequests--;
+      }
+    }, priority);
   }
 
   /**
@@ -496,7 +534,7 @@ class TelegramSessionPool {
     throw lastError;
   }
 
-  private async selectClient(methodName: string): Promise<ManagedSessionClient> {
+  private async selectClient(methodName: string, maxWaitMs = Infinity): Promise<ManagedSessionClient> {
     const now = Date.now();
 
     // Check available clients
@@ -527,6 +565,16 @@ class TelegramSessionPool {
 
     const bestClient = activeClients[0]!;
     const waitTime = Math.max(0, bestClient.floodedUntil - now) + Math.max(0, bestClient.pausedUntil - now);
+
+    // Raised as a FLOOD_WAIT, so the queue hands it back to the caller instead of
+    // the request sleeping here, holding its slot, for as long as the flood lasts.
+    if (waitTime > maxWaitMs) {
+      const seconds = Math.ceil(waitTime / 1000);
+      throw Object.assign(
+        new Error(`FLOOD_WAIT_${seconds}: every Telegram session is rate-limited`),
+        { seconds },
+      );
+    }
 
     if (waitTime > 0) {
       logger.info(`All clients are busy/flooded. Waiting ${Math.ceil(waitTime / 1000)}s for client ${bestClient.id} to recover...`);
@@ -579,7 +627,7 @@ class TelegramSessionPool {
 
             if (isIteratorMethod) {
               return (async function* () {
-                const managedClient = await pool.selectClient(String(prop));
+                const managedClient = await pool.selectClient(String(prop), maxSessionWaitMs(priority));
                 managedClient.activeRequests++;
                 managedClient.totalRequests++;
 
@@ -590,7 +638,8 @@ class TelegramSessionPool {
                   if (result && typeof result === 'object' && Symbol.asyncIterator in result) {
                     const rawIterator = result[Symbol.asyncIterator]();
                     while (true) {
-                      const nextVal = (await telegramQueue.enqueue(() => rawIterator.next(), priority)) as IteratorResult<any>;
+                      // Not retried on FLOOD_WAIT — see EnqueueOptions.retryOnFlood.
+                      const nextVal = (await telegramQueue.enqueue(() => rawIterator.next(), priority, { retryOnFlood: false })) as IteratorResult<any>;
                       if (nextVal.done) {
                         break;
                       }
@@ -626,6 +675,14 @@ class TelegramSessionPool {
       }
     }) as unknown as TelegramClient;
   }
+}
+
+/**
+ * How long a request may wait for a session to come out of FLOOD_WAIT.
+ * Background work waits it out; an interactive request gives up quickly.
+ */
+function maxSessionWaitMs(priority: 'high' | 'low'): number {
+  return priority === 'high' ? 30_000 : Infinity;
 }
 
 declare global {

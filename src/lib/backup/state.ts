@@ -161,6 +161,20 @@ export function invalidatePausedCache(): void {
   _pausedCacheTime = 0;
 }
 
+/**
+ * Called once at server start. Backups run only inside the server process, so
+ * at boot nothing can be running yet: a 'running' row belongs to a process that
+ * died. It used to stay 'running' — not resumable, since resume takes 'paused'
+ * or 'interrupted', and blocking every new backup until the stale window ran out.
+ */
+export function markOrphanedBackupInterrupted(): boolean {
+  const result = getStateDb()
+    .prepare(`UPDATE backup_state SET status = 'interrupted', updated_at = ? WHERE id = 1 AND status = 'running'`)
+    .run(Date.now());
+  invalidatePausedCache();
+  return result.changes > 0;
+}
+
 export function claimBackupSlot(sourceGroupId: string, targetGroupIds: string[]): boolean {
   const db = getStateDb();
   return db.transaction(() => {

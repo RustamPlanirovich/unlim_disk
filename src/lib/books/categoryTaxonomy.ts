@@ -7,6 +7,7 @@ import { CATEGORIES } from './types';
 import { loadPromptSettings } from './promptSettings';
 import { extractChatCompletionContent, getLlmProviderConfig, MISSING_LLM_KEY_MESSAGE, parseLlmJsonObject, requestChatCompletion } from './llmProvider';
 import { ensureBookStore } from './bookStore';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 const logger = createLogger('category-taxonomy');
 
@@ -58,17 +59,19 @@ export interface CategoryTaxonomy {
 
 type TaxonomyFile = Record<string, CategoryTaxonomy>;
 
-let cached: TaxonomyFile | null = null;
+// Process-wide (see processSingleton): a save in one route must not leave
+// another route's copy serving the old value.
+const cache = processSingleton('categoryTaxonomy', () => ({ value: null as TaxonomyFile | null }));
 
 function readFile(): TaxonomyFile {
-  if (cached) return cached;
+  if (cache.value) return cache.value;
   try {
     const parsed = JSON.parse(fs.readFileSync(TAXONOMY_PATH, 'utf-8')) as unknown;
-    cached = parsed && typeof parsed === 'object' ? parsed as TaxonomyFile : {};
+    cache.value = parsed && typeof parsed === 'object' ? parsed as TaxonomyFile : {};
   } catch {
-    cached = {};
+    cache.value = {};
   }
-  return cached;
+  return cache.value;
 }
 
 export function getCategoryTaxonomy(groupId: string): CategoryTaxonomy | null {
@@ -80,7 +83,7 @@ export function getCategoryTaxonomy(groupId: string): CategoryTaxonomy | null {
 export function saveCategoryTaxonomy(taxonomy: CategoryTaxonomy): CategoryTaxonomy {
   const file = { ...readFile(), [taxonomy.groupId]: taxonomy };
   fs.writeFileSync(TAXONOMY_PATH, JSON.stringify(file, null, 2), 'utf-8');
-  cached = file;
+  cache.value = file;
   return taxonomy;
 }
 

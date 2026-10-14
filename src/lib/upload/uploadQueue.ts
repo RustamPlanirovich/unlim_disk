@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { createLogger } from '../logger';
 import { getStateDb } from '../state/db';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 const logger = createLogger('UploadQueue');
 
@@ -171,7 +172,13 @@ class UploadQueue {
     return transaction();
   }
 
-  updateStatus(id: string, status: UploadStatus, errorMessage?: string): void {
+  /**
+   * `countAttempt`: this status change ends a failed attempt. A retry goes back
+   * to `pending`, which used to leave the counter alone — only `failed` bumped
+   * it — so `retryCount < MAX_RETRIES` stayed true and a permanent failure was
+   * retried every half second, forever.
+   */
+  updateStatus(id: string, status: UploadStatus, errorMessage?: string, options: { countAttempt?: boolean } = {}): void {
     const current = this.getItem(id);
     if (!current) {
       logger.warn(`Item ${id} not found`);
@@ -179,7 +186,9 @@ class UploadQueue {
     }
 
     const now = Date.now();
-    const nextRetryCount = status === 'failed' ? current.retryCount + 1 : current.retryCount;
+    const nextRetryCount = status === 'failed' || options.countAttempt === true
+      ? current.retryCount + 1
+      : current.retryCount;
     const nextStartedAt = status === 'processing'
       ? (current.startedAt ?? now)
       : current.startedAt ?? null;
@@ -376,11 +385,6 @@ class UploadQueue {
   }
 }
 
-let uploadQueueInstance: UploadQueue | null = null;
-
 export function getUploadQueue(): UploadQueue {
-  if (!uploadQueueInstance) {
-    uploadQueueInstance = new UploadQueue();
-  }
-  return uploadQueueInstance;
+  return processSingleton('uploadQueue', () => new UploadQueue());
 }

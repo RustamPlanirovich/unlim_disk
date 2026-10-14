@@ -15,6 +15,17 @@ export async function register(): Promise<void> {
   installCrashLogging(logger);
 
   try {
+    const { markOrphanedBackupInterrupted } = await import('./lib/backup/state');
+    if (markOrphanedBackupInterrupted()) {
+      logger.warn('A backup was running when the server stopped; it is marked interrupted and can be resumed');
+    }
+  } catch (error) {
+    logger.error('Backup state recovery failed', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  try {
     const result = autostartBookIndexWorker();
     logger.info('Book index worker autostart checked', {
       enabled: result.enabled,

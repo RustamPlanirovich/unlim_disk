@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { createLogger } from '../logger';
 import { getDataDir } from '@/lib/paths';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 const logger = createLogger('RateLimiter');
 
@@ -140,7 +141,11 @@ class RateLimiter {
    * Larger files consume more tokens to prevent API overload
    */
   private calculateCost(fileSizeMB: number, options: WaitForTokenOptions = {}): number {
-    const baseCost = 1 + Math.floor(fileSizeMB / 10);
+    // Never more than the bucket can hold. The cost grows by a token per 10 MB
+    // and the bucket holds 20, so anything from 200 MB up asked for tokens that
+    // could never accumulate: waitForToken looped forever, ignoring pause, and a
+    // backup or a WebDAV PUT that met such a file simply stopped.
+    const baseCost = Math.min(this.capacity, 1 + Math.floor(fileSizeMB / 10));
     const maxCost = options.maxCost;
     if (maxCost !== undefined && Number.isFinite(maxCost) && maxCost > 0) {
       return Math.max(1, Math.min(baseCost, Math.floor(maxCost)));
@@ -215,12 +220,7 @@ class RateLimiter {
   }
 }
 
-// Singleton instance
-let rateLimiterInstance: RateLimiter | null = null;
-
+// One token bucket per process — see processSingleton.
 export function getRateLimiter(): RateLimiter {
-  if (!rateLimiterInstance) {
-    rateLimiterInstance = new RateLimiter();
-  }
-  return rateLimiterInstance;
+  return processSingleton('rateLimiter', () => new RateLimiter());
 }

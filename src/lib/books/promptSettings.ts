@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { dataPath } from '@/lib/paths';
+import { processSingleton } from '@/lib/core/processSingleton';
 
 const SETTINGS_PATH = dataPath('prompt-settings.json');
 
@@ -150,30 +151,36 @@ export const DEFAULT_PROMPTS: PromptSettings = {
   },
 };
 
-let cached: PromptSettings | null = null;
+// Process-wide (see processSingleton): a save in one route must not leave
+// another route's copy serving the old value.
+const cache = processSingleton('promptSettings', () => ({ value: null as PromptSettings | null }));
 
 export function loadPromptSettings(): PromptSettings {
-  if (cached) return cached;
+  if (cache.value) return cache.value;
   try {
     const raw = fs.readFileSync(SETTINGS_PATH, 'utf-8');
     const saved = JSON.parse(raw) as Partial<PromptSettings>;
-    cached = deepMerge(DEFAULT_PROMPTS, saved);
-    return cached;
+    cache.value = deepMerge(DEFAULT_PROMPTS, saved);
+    return cache.value;
   } catch {
     return DEFAULT_PROMPTS;
   }
 }
 
 export function savePromptSettings(settings: PromptSettings): void {
-  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(settings, null, 2), 'utf-8');
-  cached = settings;
+  // Merged over the defaults, exactly as a load would: the route passes the
+  // request body through unchecked, and a partial one cached as is made
+  // `aiMetadata.system` undefined for every LLM caller until a restart.
+  const merged = deepMerge(DEFAULT_PROMPTS, settings as Partial<PromptSettings>);
+  fs.writeFileSync(SETTINGS_PATH, JSON.stringify(merged, null, 2), 'utf-8');
+  cache.value = merged;
 }
 
 export function resetPromptSettings(): PromptSettings {
   try {
     fs.unlinkSync(SETTINGS_PATH);
   } catch {}
-  cached = null;
+  cache.value = null;
   return DEFAULT_PROMPTS;
 }
 

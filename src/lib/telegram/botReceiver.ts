@@ -10,6 +10,8 @@ import { WorkerLease } from '@/lib/state/lease';
 import { dataPath } from '@/lib/paths';
 import { getStateDb } from '@/lib/state/db';
 const POLL_INTERVAL_MS = 3000;
+/** Tries one update gets before it is given up on and acknowledged. */
+const MAX_UPDATE_ATTEMPTS = 3;
 const STATE_FILE = dataPath('bot-receiver-state.json');
 
 interface TelegramBotUpdate {
@@ -53,6 +55,7 @@ class BotReceiver {
   private offset = 0;
   private readonly lease = new WorkerLease('bot-receiver');
   private readonly reportedSenders = new Set<string>();
+  private readonly failedAttempts = new Map<number, number>();
 
   private loadState(): void {
     try {
@@ -120,9 +123,42 @@ class BotReceiver {
     if (!data.ok) throw new Error('Telegram getUpdates returned not ok');
 
     for (const update of data.result || []) {
+      // Acknowledged only once handled. The offset used to be saved first, so a
+      // file that failed — a network error, a send that timed out — was gone for
+      // good: Telegram does not hand an acknowledged update out again.
+      try {
+        await this.handleUpdate(update);
+        this.failedAttempts.delete(update.update_id);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const attempts = (this.failedAttempts.get(update.update_id) ?? 0) + 1;
+        if (attempts < MAX_UPDATE_ATTEMPTS) {
+          this.failedAttempts.set(update.update_id, attempts);
+          logUploadEvent('warn', 'Bot receiver will retry an update', { updateId: update.update_id, attempts, message });
+          // Stop here: the next poll starts again from this update.
+          return;
+        }
+        this.failedAttempts.delete(update.update_id);
+        logUploadEvent('error', 'Bot receiver gave up on an update', { updateId: update.update_id, attempts, message });
+        await this.tellSender(update, `Не удалось сохранить файл: ${message}`);
+      }
       this.offset = Math.max(this.offset, update.update_id);
       this.saveState();
-      await this.handleUpdate(update);
+    }
+  }
+
+  /** Best effort: the sender should hear that their file did not make it. */
+  private async tellSender(update: TelegramBotUpdate, text: string): Promise<void> {
+    const chatId = update.message?.chat?.id;
+    if (chatId === undefined) return;
+    try {
+      await fetch(`https://api.telegram.org/bot${getBotToken()}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text, reply_to_message_id: update.message?.message_id }),
+      });
+    } catch {
+      // Nothing else to do; the failure is already in the upload log.
     }
   }
 
