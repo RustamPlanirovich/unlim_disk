@@ -1,13 +1,16 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { createLogger } from '@/lib/logger';
 import { getStateDb } from '@/lib/state/db';
 import { readState, claimBackupSlot } from '@/lib/backup/state';
 import { normalizeGroupId, runBackup } from '@/lib/backup/runner';
 import { handleApiError } from '@/lib/api-error';
+import { requireAdmin } from '@/lib/auth/access';
 
 const logger = createLogger('backup');
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const body = await req.json();
     const { sourceGroupId, targetGroupIds } = body as { sourceGroupId: string; targetGroupIds: string[] };

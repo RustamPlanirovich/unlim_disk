@@ -1,9 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { readSettings, writeSettings, AppSettings } from '@/lib/settings/storage';
 import { getUserCollectionsPerMonth } from '@/lib/books/collectionQuota';
 import { MAX_USER_COLLECTIONS_PER_MONTH } from '@/lib/books/collectionLimits';
+import { requireAdmin } from '@/lib/auth/access';
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   const settings = readSettings();
   return NextResponse.json({
     botToken: settings.botToken ? '***' : '',
@@ -14,7 +17,9 @@ export async function GET() {
   });
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   const body = await req.json() as Partial<AppSettings & { botToken?: string }>;
   const current = readSettings();
 

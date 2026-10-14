@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { browsableDisksFor, getAccessProfile } from '@/lib/auth/access';
+import { browsableDisksFor, getAccessProfile, requireAdmin } from '@/lib/auth/access';
 import { resolveGroupId } from '@/lib/groups/storage';
 import { searchBooks, type BookSearchFilters } from '@/lib/books/searchService';
 import { createLogger } from '@/lib/logger';
@@ -9,6 +9,8 @@ export const dynamic = 'force-dynamic';
 const logger = createLogger('books-search');
 
 export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   const url = new URL(req.url);
   const input: SearchHandlerInput = {
     query: url.searchParams.get('q') || '',
@@ -25,6 +27,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const body = await req.json() as {
       query?: string;
@@ -59,7 +63,13 @@ interface SearchHandlerInput {
   sync?: boolean;
 }
 
+/** Every distinct query is a paid embedding call; nothing real is this long. */
+const MAX_QUERY_LENGTH = 500;
+
 async function handleSearch(req: NextRequest, input: SearchHandlerInput) {
+  if (input.query.length > MAX_QUERY_LENGTH) {
+    return NextResponse.json({ error: `Query is longer than ${MAX_QUERY_LENGTH} characters` }, { status: 400 });
+  }
   try {
     // Searching a named disk is allowed only for a caller that may browse it:
     // this endpoint is open to any signed-in user, so the disk grant has to be

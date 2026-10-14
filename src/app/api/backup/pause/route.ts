@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { logBackupEvent } from '@/lib/backupLogger';
 import { notifyBackupEvent } from '@/lib/backupNotifications';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
@@ -6,8 +6,11 @@ import { randomUUID } from 'crypto';
 import { getStateDb } from '@/lib/state/db';
 import { invalidatePausedCache } from '@/lib/backup/state';
 import { handleApiError } from '@/lib/api-error';
+import { requireAdmin } from '@/lib/auth/access';
 
-export async function POST() {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const db = getStateDb();
     const changed = db.transaction(() => {

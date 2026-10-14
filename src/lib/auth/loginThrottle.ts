@@ -8,6 +8,12 @@
 
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
+/**
+ * Failures allowed per account name across all addresses. Higher than the
+ * per-address budget, because anyone can spend it: reaching it locks the account
+ * out of password login for the rest of the window.
+ */
+export const MAX_ACCOUNT_ATTEMPTS = 30;
 const MAX_KEYS = 5000;
 
 interface Attempt {
@@ -32,11 +38,28 @@ function prune(now: number): void {
   }
 }
 
-/** Client identity for throttling: the proxy-forwarded IP when present. */
+/**
+ * Client identity for throttling: the address the reverse proxy saw.
+ *
+ * The documented nginx setup (docs/devs/runbook.md) overwrites `X-Real-IP` with
+ * the peer address and appends that same address to `X-Forwarded-For`. So the
+ * trustworthy values are `X-Real-IP` and the *last* `X-Forwarded-For` entry. The
+ * first entry is whatever the client sent; keying on it let a guesser start a
+ * fresh budget on every request by changing the header.
+ *
+ * Without a proxy in front, both headers come from the client. The per-account
+ * key in the auth route still bounds guessing in that case.
+ */
 export function getClientKey(req: { headers: { get(name: string): string | null } }): string {
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp !== undefined && realIp !== '') return realIp;
   const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0]!.trim();
-  return req.headers.get('x-real-ip') || 'unknown';
+  if (forwarded !== null) {
+    const hops = forwarded.split(',').map(hop => hop.trim()).filter(Boolean);
+    const nearest = hops[hops.length - 1];
+    if (nearest !== undefined) return nearest;
+  }
+  return 'unknown';
 }
 
 export interface ThrottleResult {
@@ -44,7 +67,7 @@ export interface ThrottleResult {
   retryAfterSeconds: number;
 }
 
-export function checkLoginAttempt(key: string): ThrottleResult {
+export function checkLoginAttempt(key: string, maxAttempts = MAX_ATTEMPTS): ThrottleResult {
   const now = Date.now();
   prune(now);
 
@@ -53,7 +76,7 @@ export function checkLoginAttempt(key: string): ThrottleResult {
     return { allowed: true, retryAfterSeconds: 0 };
   }
 
-  if (existing.count >= MAX_ATTEMPTS) {
+  if (existing.count >= maxAttempts) {
     return {
       allowed: false,
       retryAfterSeconds: Math.ceil((existing.firstAt + WINDOW_MS - now) / 1000),

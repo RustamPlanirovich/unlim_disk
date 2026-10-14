@@ -8,6 +8,7 @@ import { logUploadEvent } from '@/lib/upload/uploadLog';
 import { getBotToken, isBotReceiverEnabled } from '@/lib/settings/storage';
 import { WorkerLease } from '@/lib/state/lease';
 import { dataPath } from '@/lib/paths';
+import { getStateDb } from '@/lib/state/db';
 const POLL_INTERVAL_MS = 3000;
 const STATE_FILE = dataPath('bot-receiver-state.json');
 
@@ -25,11 +26,33 @@ interface TelegramBotUpdate {
 
 let receiverInstance: BotReceiver | null = null;
 
+/**
+ * Telegram user ids allowed to send files to the bot: every account the server
+ * itself is signed in with (the session pool keys its rows by user id), plus the
+ * comma-separated ids in TELEGRAM_BOT_ALLOWED_USER_IDS.
+ */
+function allowedSenderIds(): Set<string> {
+  const ids = new Set(
+    (process.env['TELEGRAM_BOT_ALLOWED_USER_IDS'] ?? '')
+      .split(',')
+      .map(id => id.trim())
+      .filter(id => /^\d+$/.test(id)),
+  );
+  try {
+    const rows = getStateDb().prepare('SELECT id FROM telegram_sessions').all() as { id: string }[];
+    for (const row of rows) ids.add(String(row.id));
+  } catch (err) {
+    logUploadEvent('warn', 'Bot receiver could not read the server accounts', { message: err instanceof Error ? err.message : String(err) });
+  }
+  return ids;
+}
+
 class BotReceiver {
   private isRunning = false;
   private isShuttingDown = false;
   private offset = 0;
   private readonly lease = new WorkerLease('bot-receiver');
+  private readonly reportedSenders = new Set<string>();
 
   private loadState(): void {
     try {
@@ -103,11 +126,37 @@ class BotReceiver {
     }
   }
 
+  /**
+   * Whether this sender may write into the disk.
+   *
+   * A bot can be found and messaged by anyone on Telegram, and every file it
+   * received used to be posted into the active group as shared content. Now only
+   * the server's own account and the ids in TELEGRAM_BOT_ALLOWED_USER_IDS are.
+   */
+  private isAllowedSender(fromId: number | undefined): boolean {
+    return fromId !== undefined && allowedSenderIds().has(String(fromId));
+  }
+
   private async handleUpdate(update: TelegramBotUpdate): Promise<void> {
     const message = update.message;
     if (!message) return;
     if (message.from?.is_bot) return;
     if (message.chat?.type !== 'private') return;
+
+    if (!this.isAllowedSender(message.from?.id)) {
+      const sender = String(message.from?.id ?? 'unknown');
+      // Once per sender, with the id, so the admin can add it if it is someone
+      // they meant to let in.
+      if (!this.reportedSenders.has(sender)) {
+        this.reportedSenders.add(sender);
+        logUploadEvent('warn', 'Bot receiver ignored a file from a sender not on the allow list', {
+          senderId: sender,
+          username: message.from?.username,
+          hint: 'Add the id to TELEGRAM_BOT_ALLOWED_USER_IDS to accept files from this account',
+        });
+      }
+      return;
+    }
 
     const file = message.document || message.photo?.[message.photo.length - 1];
     if (!file) return;

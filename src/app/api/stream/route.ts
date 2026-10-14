@@ -10,6 +10,8 @@ import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { validateShareToken } from "@/lib/shareTokens/storage";
 import type { ShareToken } from "@/lib/shareTokens/storage";
 import { findLatestCompletedSessionChunkIds } from "@/lib/upload/chunkSessions";
+import { hasWebDAVSecret } from "@/lib/webdav/config";
+import { isSafeInlineType, untrustedContentHeaders } from "@/lib/http/untrustedContent";
 
 export const dynamic = 'force-dynamic';
 
@@ -188,7 +190,7 @@ function buildMessageSegments(messages: any[]): MessageSegment[] {
 async function authorizeStreamAccess(req: NextRequest, groupId: string, targetIds: number[]): Promise<boolean> {
   const session = req.cookies.get('ud_session')?.value;
 
-  if (hasLocalConfiguredTelegramSession(req.url) || (await verifyAppSessionCookie(session))) {
+  if (hasLocalConfiguredTelegramSession(req.url) || hasWebDAVSecret(req.headers) || (await verifyAppSessionCookie(session))) {
     return true;
   }
 
@@ -260,6 +262,11 @@ export async function GET(req: NextRequest) {
       const { getFileByAnyId } = await import("@/lib/diskIndex/db");
       item = await getFileByAnyId(groupId, targetId);
       if (!item || item.type !== 'file') return new Response('Not found', { status: 404 });
+      // The ACL below is decided on this one item, while every id in the list is
+      // fetched and streamed. Unless the list is exactly this file's own message
+      // or chunks, `ids=<mine>,<theirs>` with a Range past the first file read
+      // out somebody else's.
+      if (!fileMatchesTargetIds(item, targetIds)) return new Response('Not found', { status: 404 });
     }
 
     // Now verify that this caller may have this particular file.
@@ -346,8 +353,10 @@ export async function GET(req: NextRequest) {
 
     const headers: Record<string, string> = {
       'Content-Type': mimeType,
-      'Content-Disposition': isDownload ? `attachment; filename*=UTF-8''${encodeURIComponent(filename)}` : 'inline',
-      'Cache-Control': 'public, max-age=86400',
+      'Content-Disposition': isDownload || !isSafeInlineType(mimeType)
+        ? `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`
+        : 'inline',
+      ...untrustedContentHeaders(mimeType),
       'Accept-Ranges': 'bytes',
       ...getCorsHeaders(req),
     };

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionData } from '@/lib/auth/session';
-import { hasLocalConfiguredTelegramSession } from '@/lib/auth/session';
+import { requireAdmin } from '@/lib/auth/access';
 import { getAllUsers, getUserByUsername, updateUser, deleteUser } from '@/lib/auth/userDb';
 import { isSectionAllowed, serializeSections } from '@/lib/auth/sections';
 import { serializeGroupIds } from '@/lib/auth/groupAccess';
@@ -11,19 +10,9 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-async function checkAdmin(req: NextRequest): Promise<boolean> {
-  if (hasLocalConfiguredTelegramSession(req.url)) {
-    return true;
-  }
-  const cookie = req.cookies.get('ud_session')?.value;
-  const session = await getSessionData(cookie);
-  return session?.role === 'admin';
-}
-
 export async function GET(req: NextRequest) {
-  if (!(await checkAdmin(req))) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
 
   try {
     const users = getAllUsers();
@@ -51,9 +40,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await checkAdmin(req))) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
 
   try {
     const body = await req.json();

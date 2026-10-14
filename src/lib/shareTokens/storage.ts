@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { getStateDb } from '../state/db';
-import { getUserByUsername, isPathAllowed } from '../auth/userDb';
+import { getUserByUsername, isBuiltInAdminUsername, isPathAllowed, isPathWithinGrant } from '../auth/userDb';
+import { isPersonalPath, ownerFromPath } from '../userspace/paths';
 
 export interface ShareToken {
   token: string;
@@ -104,19 +105,40 @@ export function validateShareToken(token: string): ShareToken | null {
 
   const shareToken = rowToShareToken(row);
 
-  // Validate creator's permissions
-  if (shareToken.createdBy !== 'admin') {
-    const creator = getUserByUsername(shareToken.createdBy);
-    if (!creator) return null; // Creator user was deleted
-    if (creator.role !== 'admin') {
-      if (creator.can_share !== 1) return null;
-      if (shareToken.targetType === 'file' && creator.restrict_files === 1) return null;
-      if (shareToken.targetType === 'folder' && creator.restrict_folders === 1) return null;
-      if (!isPathAllowed(shareToken.folderPath, creator.allowed_paths)) return null;
-    }
-  }
+  return creatorMayStillShare(shareToken) ? shareToken : null;
+}
 
-  return shareToken;
+/**
+ * Re-checks, on every view, that whoever made the link could still make it now —
+ * with the same rules the share routes apply when the link is created.
+ *
+ * Two of those rules used to differ here. The admin exemption matched only a
+ * creator literally named "admin", while an admin signed in through
+ * `ADMIN_USERNAME` records that name instead, so their links died on first use.
+ * And a user's link into their own personal space was held to the shared-drive
+ * restrictions that creation deliberately skips, so it died too.
+ */
+function creatorMayStillShare(shareToken: ShareToken): boolean {
+  // The row first: a built-in admin has none, while an ordinary account that
+  // happens to be called "admin" (registrable while ADMIN_USERNAME was something
+  // else) does, and is judged by it like anyone else.
+  const creator = getUserByUsername(shareToken.createdBy);
+  if (!creator) return isBuiltInAdminUsername(shareToken.createdBy); // else: deleted
+  if (creator.role === 'admin') return true;
+  if (creator.can_share !== 1) return false;
+
+  // A file token stores the file's folder, a folder token the folder itself;
+  // either way this is where the content lives.
+  if (ownerFromPath(shareToken.folderPath) === creator.username) return true;
+  if (isPersonalPath(shareToken.folderPath)) return false;
+
+  if (shareToken.targetType === 'file') {
+    if (creator.restrict_files === 1) return false;
+    return isPathAllowed(shareToken.folderPath, creator.allowed_paths);
+  }
+  // A folder link lists its files too, and must not reach above the grant.
+  if (creator.restrict_folders === 1 || creator.restrict_files === 1) return false;
+  return isPathWithinGrant(shareToken.folderPath, creator.allowed_paths);
 }
 
 export function revokeShareToken(token: string): void {

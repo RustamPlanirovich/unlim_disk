@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createFileShareToken } from "@/lib/shareTokens/storage";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { canAccessItem, canUseGroup, defaultGroupIdFor, requireProfile } from "@/lib/auth/access";
 import { getItemById } from "@/lib/diskIndex/db";
 
 const TTL_OPTIONS: Record<string, number> = {
@@ -21,34 +21,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing fileId" }, { status: 400 });
     }
 
-    const session = req.cookies.get('ud_session')?.value;
-    const { getSessionData, hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
-    const sessionData = await getSessionData(session);
-    const hasLocal = hasLocalConfiguredTelegramSession(req.url);
+    const guard = await requireProfile(req);
+    if (!guard.ok) return guard.response;
+    const profile = guard.profile;
+    const username = profile.username;
 
-    let canShare = true;
-    let username = 'admin';
-
-    if (!hasLocal && sessionData?.role === 'user') {
-      const { getUserByUsername } = await import("@/lib/auth/userDb");
-      const user = getUserByUsername(sessionData.username);
-      if (!user) {
-        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-      }
-      canShare = user.can_share === 1;
-      username = user.username;
-    } else if (!hasLocal && !sessionData) {
-      return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-    } else if (sessionData?.role === 'admin') {
-      username = sessionData.username;
-    }
-
-    if (!canShare) {
+    if (profile.role !== 'admin' && !profile.canShare) {
       return NextResponse.json({ error: "Sharing is disabled for your account" }, { status: 403 });
     }
 
     const ttlMs = TTL_OPTIONS[ttl] ?? DEFAULT_TTL_MS;
-    const groupId = bodyGroupId || getActiveGroupId();
+    const groupId = bodyGroupId || defaultGroupIdFor(profile);
 
     if (!groupId) {
       return NextResponse.json({ error: "Missing groupId" }, { status: 500 });
@@ -66,9 +49,7 @@ export async function POST(req: NextRequest) {
     // `allowed_paths` — the default for a new account — mint a public link to
     // any file id, another user's personal file included. `canAccessItem` knows
     // about ownership, so it is used rather than copied.
-    const { getAccessProfile, canAccessItem, canUseGroup } = await import("@/lib/auth/access");
-    const profile = await getAccessProfile(req);
-    if (!profile || !canUseGroup(profile, groupId) || !canAccessItem(profile, item)) {
+    if (!canUseGroup(profile, groupId) || !canAccessItem(profile, item)) {
       return NextResponse.json({ error: "File not found" }, { status: 404 });
     }
 

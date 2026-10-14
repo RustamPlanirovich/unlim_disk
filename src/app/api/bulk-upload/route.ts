@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { getUploadQueue } from "@/lib/upload/uploadQueue";
 import { getUploadWorker } from "@/lib/upload/uploadWorker";
 import { createLogger } from "@/lib/logger";
@@ -13,12 +13,15 @@ import {
   ValidationError,
 } from "@/lib/core/validation";
 import { dataPath } from "@/lib/paths";
+import { requireAdmin } from "@/lib/auth/access";
 
 const logger = createLogger('BulkUpload');
 
 const TEMP_DIR = dataPath('temp-uploads');
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const formData = await req.formData();
     const uploadPath = validatePath((formData.get('path') as string) || '/');

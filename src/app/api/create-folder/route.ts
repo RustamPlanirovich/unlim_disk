@@ -1,12 +1,15 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { validateFolderName, validatePath, ValidationError } from "@/lib/core/validation";
 import { addFolder } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
+import { requireAdmin } from "@/lib/auth/access";
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { name, path = '/' } = await req.json();
     const groupId = getActiveGroupId();

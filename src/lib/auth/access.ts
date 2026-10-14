@@ -1,5 +1,7 @@
+import { NextResponse } from 'next/server';
 import { getSessionData, hasLocalConfiguredTelegramSession } from './session';
-import { getUserByUsername, isPathAllowed } from './userDb';
+import { getUserByUsername, isBuiltInAdminUsername, isPathAllowed } from './userDb';
+import { hasWebDAVSecret } from '../webdav/config';
 import { isSectionAllowed, type SectionId } from './sections';
 import { isGroupAllowed, resolveAllowedGroupIds } from './groupAccess';
 import { getActiveGroupId, loadGroups } from '../groups/storage';
@@ -38,7 +40,11 @@ const ADMIN_PROFILE: AccessProfile = {
   allowedGroups: '',
 };
 
-type RequestLike = { url: string; cookies: { get(name: string): { value: string } | undefined } };
+type RequestLike = {
+  url: string;
+  cookies: { get(name: string): { value: string } | undefined };
+  headers?: { get(name: string): string | null };
+};
 
 /**
  * Resolves the caller's permissions, or null when the request carries no valid
@@ -49,11 +55,29 @@ export async function getAccessProfile(req: RequestLike): Promise<AccessProfile 
     return ADMIN_PROFILE;
   }
 
+  // The local WebDAV process, which middleware already lets through on the same
+  // secret. It acts for the operator, so it is the admin here too — routes that
+  // used to read "no session" as "admin" for its sake no longer have to.
+  if (req.headers && hasWebDAVSecret(req.headers)) {
+    return ADMIN_PROFILE;
+  }
+
   const sessionData = await getSessionData(req.cookies.get('ud_session')?.value);
   if (!sessionData) return null;
 
+  // The role in the cookie is what was true at sign-in, up to thirty days ago.
+  // A built-in admin has no row to consult; anyone else is an admin only while
+  // their row still says so, and is otherwise judged by that row below — so a
+  // demoted or deleted admin loses the rights with the next request, not with
+  // the cookie.
   if (sessionData.role === 'admin') {
-    return { ...ADMIN_PROFILE, username: sessionData.username };
+    if (isBuiltInAdminUsername(sessionData.username)) {
+      return { ...ADMIN_PROFILE, username: sessionData.username };
+    }
+    const adminRow = getUserByUsername(sessionData.username);
+    if (adminRow?.role === 'admin') {
+      return { ...ADMIN_PROFILE, username: adminRow.username };
+    }
   }
 
   const user = getUserByUsername(sessionData.username);
@@ -69,6 +93,11 @@ export async function getAccessProfile(req: RequestLike): Promise<AccessProfile 
       allowedSections: '-',
       allowedGroups: '-',
     };
+  }
+
+  // Promoted after signing in: the row is the authority either way.
+  if (user.role === 'admin') {
+    return { ...ADMIN_PROFILE, username: user.username };
   }
 
   return {
@@ -91,6 +120,36 @@ export async function getAccessProfile(req: RequestLike): Promise<AccessProfile 
 export async function isAdminRequest(req: RequestLike): Promise<boolean> {
   const profile = await getAccessProfile(req);
   return profile?.role === 'admin';
+}
+
+export type ProfileGuard =
+  | { ok: true; profile: AccessProfile }
+  | { ok: false; response: NextResponse };
+
+/** The caller's profile, or the 401 to send instead. */
+export async function requireProfile(req: RequestLike): Promise<ProfileGuard> {
+  const profile = await getAccessProfile(req);
+  if (!profile) {
+    return { ok: false, response: NextResponse.json({ error: 'Not authenticated' }, { status: 401 }) };
+  }
+  return { ok: true, profile };
+}
+
+/**
+ * The admin's profile, or the 401/403 to send instead.
+ *
+ * Middleware already turns non-admins away from these routes, but it runs on
+ * the Edge runtime and can only read the role off the cookie. This repeats the
+ * check against the user table, so a route stays closed if the middleware list
+ * misses it and to an admin demoted since they signed in.
+ */
+export async function requireAdmin(req: RequestLike): Promise<ProfileGuard> {
+  const guard = await requireProfile(req);
+  if (!guard.ok) return guard;
+  if (guard.profile.role !== 'admin') {
+    return { ok: false, response: NextResponse.json({ error: 'Forbidden' }, { status: 403 }) };
+  }
+  return guard;
 }
 
 /**

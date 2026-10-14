@@ -50,3 +50,21 @@ export const WEBDAV_SECRET = process.env['WEBDAV_SECRET'] ?? '';
 
 /** Header name used to carry the shared secret. */
 export const WEBDAV_SECRET_HEADER = 'x-webdav-secret';
+
+/**
+ * Whether a request carries the WebDAV shared secret.
+ *
+ * Checked by the middleware and again by the routes themselves, so it has to
+ * run on both the Edge and the Node runtime: hence a hand-written constant-time
+ * comparison rather than `crypto.timingSafeEqual`.
+ */
+export function hasWebDAVSecret(headers: { get(name: string): string | null }): boolean {
+  if (!WEBDAV_SECRET) return false;
+  const presented = headers.get(WEBDAV_SECRET_HEADER);
+  if (presented?.length !== WEBDAV_SECRET.length) return false;
+  let diff = 0;
+  for (let i = 0; i < WEBDAV_SECRET.length; i++) {
+    diff |= presented.charCodeAt(i) ^ WEBDAV_SECRET.charCodeAt(i);
+  }
+  return diff === 0;
+}

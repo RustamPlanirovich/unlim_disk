@@ -25,6 +25,19 @@ export function getUserByUsername(username: string): UserRow | null {
   return db.prepare('SELECT username, password_hash, role, allowed_paths, can_share, restrict_files, restrict_folders, allowed_sections, allowed_groups FROM app_users WHERE username = ?').get(username) as any || null;
 }
 
+/**
+ * Names the server signs admin cookies for without an `app_users` row behind
+ * them: the `ADMIN_USERNAME` login, and `admin`, which is what the Telegram
+ * login and the local bypass call themselves.
+ *
+ * Any other admin is an account in `app_users`, and is an admin only for as
+ * long as that row says so.
+ */
+export function isBuiltInAdminUsername(username: string): boolean {
+  const configured = process.env['ADMIN_USERNAME'];
+  return username === 'admin' || (configured !== undefined && configured !== '' && username === configured);
+}
+
 export function createUser(username: string, passwordPlain: string): void {
   const db = getStateDb();
   const password_hash = hashPassword(passwordPlain);
@@ -102,4 +115,29 @@ export function isPathAllowed(path: string, allowedPathsStr: string): boolean {
   }
 
   return false;
+}
+
+/**
+ * Whether `path` lies inside one of the granted paths — the one-directional half
+ * of `isPathAllowed`.
+ *
+ * `isPathAllowed` also answers yes for every ancestor of a grant, and for `/`,
+ * because a user has to be able to walk down to `/Books/Fiction` through `/` and
+ * `/Books`. That is right for navigation and wrong for anything that hands out
+ * a folder's whole content: a public link to `/Books`, or to `/`, made by an
+ * account granted only `/Books/Fiction` would publish everything above the
+ * grant. Sharing asks this question instead.
+ */
+export function isPathWithinGrant(path: string, allowedPathsStr: string): boolean {
+  if (!allowedPathsStr.trim()) return true;
+
+  const allowedPaths = allowedPathsStr.split(',').map(p => p.trim()).filter(Boolean);
+  if (allowedPaths.includes('/')) return true;
+
+  const normalize = (p: string) => '/' + p.replace(/\/+/g, '/').replace(/^\/|\/$/g, '');
+  const normPath = normalize(path);
+  return allowedPaths.some(allowed => {
+    const normAllowed = normalize(allowed);
+    return normPath === normAllowed || normPath.startsWith(normAllowed + '/');
+  });
 }

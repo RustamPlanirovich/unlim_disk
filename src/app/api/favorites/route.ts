@@ -1,40 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addFavorite, removeFavorite, getFavoriteIdsByDisk, getFavoriteItems } from "@/lib/diskIndex/db";
-import { getActiveGroupId } from "@/lib/groups/storage";
-import { getSessionData } from "@/lib/auth/session";
 import {
-  browsableDisksFor, canAccessItem, canUseGroup, canUseSection, defaultGroupIdFor, getAccessProfile,
+  browsableDisksFor, canAccessItem, canUseGroup, canUseSection, defaultGroupIdFor, requireProfile,
 } from "@/lib/auth/access";
 import { getItemById } from "@/lib/diskIndex/db";
 
 export async function GET(req: NextRequest) {
-  const profile = await getAccessProfile(req);
-  if (profile && !canUseSection(profile, 'favorites')) {
+  // Favourites are per person: without a session there is nobody to read them
+  // for. A missing one used to be filed under a user called "admin".
+  const guard = await requireProfile(req);
+  if (!guard.ok) return guard.response;
+  const profile = guard.profile;
+  if (!canUseSection(profile, 'favorites')) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  const username = profile.username;
 
   // Without an explicit disk the list spans every disk the caller can reach,
   // because that is what the favourites page shows — one list, each row labelled
   // with the disk it is on. Naming a disk narrows it, which is what the drive and
   // the library do when all they need is "which ids here are starred".
   const requestedDisk = req.nextUrl.searchParams.get("groupId");
-  if (requestedDisk && profile && !canUseGroup(profile, requestedDisk)) {
+  if (requestedDisk && !canUseGroup(profile, requestedDisk)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const reachable = profile
-    ? browsableDisksFor(profile, { includeBackup: true }).map(disk => disk.id)
-    : [getActiveGroupId()].filter(Boolean);
+  const reachable = browsableDisksFor(profile, { includeBackup: true }).map(disk => disk.id);
   const scope = requestedDisk ? [requestedDisk] : reachable;
   if (scope.length === 0) return NextResponse.json({ items: [], ids: [], idsByDisk: {}, disks: [] });
 
-  const cookie = req.cookies.get('ud_session')?.value;
-  const sessionData = await getSessionData(cookie);
-  const username = sessionData?.username || 'admin';
-
   const idsByDisk = await getFavoriteIdsByDisk(scope, username);
   const rows = await getFavoriteItems(scope, username, {
-    viewerUsername: profile && profile.role !== 'admin' ? profile.username : undefined,
+    viewerUsername: profile.role !== 'admin' ? profile.username : undefined,
   });
 
   const items = rows.map((row: any) => {
@@ -58,31 +55,39 @@ export async function GET(req: NextRequest) {
   // disks are in scope, which is why it must not be used to decide anything then
   // — `idsByDisk` is. The disk names travel once, for the labels.
   const flatIds = Object.values(idsByDisk).flat();
-  const disks = profile ? browsableDisksFor(profile, { includeBackup: true }) : [];
+  const disks = browsableDisksFor(profile, { includeBackup: true });
   return NextResponse.json({ items, ids: flatIds, idsByDisk, disks });
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const { action, itemId, groupId: bodyGroupId } = body;
-  const bodyProfile = await getAccessProfile(req);
-  const groupId = bodyGroupId || (bodyProfile ? defaultGroupIdFor(bodyProfile) : getActiveGroupId());
-  if (!groupId || !itemId || !["add", "remove"].includes(action)) {
+  const guard = await requireProfile(req);
+  if (!guard.ok) return guard.response;
+  const profile = guard.profile;
+  if (!canUseSection(profile, 'favorites')) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  const username = profile.username;
+
+  let body: { action?: unknown; itemId?: unknown; groupId?: unknown };
+  try {
+    body = await req.json();
+  } catch {
     return NextResponse.json({ error: "invalid request" }, { status: 400 });
   }
-
-  const cookie = req.cookies.get('ud_session')?.value;
-  const sessionData = await getSessionData(cookie);
-  const username = sessionData?.username || 'admin';
+  const { action, groupId: bodyGroupId } = body;
+  const itemId = Number(body.itemId);
+  const groupId = typeof bodyGroupId === 'string' && bodyGroupId ? bodyGroupId : defaultGroupIdFor(profile);
+  if (!groupId || !Number.isInteger(itemId) || (action !== "add" && action !== "remove")) {
+    return NextResponse.json({ error: "invalid request" }, { status: 400 });
+  }
 
   if (action === "add") {
     // A favourite returns the whole item row when the list is read, so adding
     // one has to be gated the same way opening the item is. Without this a user
     // could favourite a guessed id and read back another user's filename, size
     // and path from their own favourites list.
-    const profile = bodyProfile;
-    const item = profile && canUseGroup(profile, groupId) ? await getItemById(groupId, itemId) : null;
-    if (!profile || !item || !canAccessItem(profile, item)) {
+    const item = canUseGroup(profile, groupId) ? await getItemById(groupId, itemId) : null;
+    if (!item || !canAccessItem(profile, item)) {
       return NextResponse.json({ error: "not found" }, { status: 404 });
     }
     await addFavorite(groupId, itemId, username);

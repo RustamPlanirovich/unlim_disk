@@ -4,6 +4,7 @@ import { TelegramClient, Api } from "telegram";
 import { StringSession } from "@/lib/telegram/gramjs";
 import { getSessionPool } from "@/lib/telegram/pool";
 import { handleApiError } from "@/lib/api-error";
+import { requireAdmin } from "@/lib/auth/access";
 
 const apiId = Number(process.env["TELEGRAM_API_ID"]);
 const apiHash = process.env["TELEGRAM_API_HASH"] as string;
@@ -150,6 +151,8 @@ async function finalizeQrLogin(client: TelegramClient, token?: Buffer): Promise<
 }
 
 export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const pool = getSessionPool();
     await pool.initialize();
@@ -160,7 +163,9 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const body = await req.json();
     const { action, id, paused, phoneNumber, phoneCodeHash, phoneCode, password, tempSession } = body;

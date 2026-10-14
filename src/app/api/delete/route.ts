@@ -1,12 +1,15 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { softRemoveItems, getFolderChildCount, getFolderChildIds } from "@/lib/diskIndex/operations";
 import { getItemsByIds } from "@/lib/diskIndex/db";
 import { resolveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { handleApiError } from "@/lib/api-error";
+import { requireAdmin } from "@/lib/auth/access";
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { id, ids, force, groupId: requestedGroupId } = await req.json();
     // The disk has to come off the request now that a book can live on a

@@ -56,9 +56,20 @@ export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEdito
     URL.revokeObjectURL(objectUrl);
   }, [getNormalizedTextFilename, textForm.content, textForm.filename]);
 
-  const getTextShareUrl = useCallback((id?: number | null) => {
-    if (!id || typeof window === 'undefined') return null;
-    return `${window.location.origin}/api/share/text/${id}`;
+  // A text link is a file share token like any other: the bare
+  // `/api/share/text/<id>` it used to be served any message id to anyone.
+  const createTextShareUrl = useCallback(async (id?: number | null): Promise<string | null> => {
+    if (id === null || id === undefined || typeof window === 'undefined') return null;
+    const res = await fetch('/api/share/file', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: id, ttl: '30d' }),
+    });
+    const data = await res.json().catch(() => ({})) as { token?: string; error?: string };
+    if (!res.ok || data.token === undefined || data.token === '') {
+      throw new Error(data.error ?? 'Не удалось создать ссылку');
+    }
+    return `${window.location.origin}/api/share/text/${id}?token=${encodeURIComponent(data.token)}`;
   }, []);
 
   const shareTextFile = useCallback(async () => {
@@ -66,8 +77,14 @@ export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEdito
       setTextEditorError('Сначала сохраните файл, чтобы поделиться ссылкой.');
       return;
     }
-    const shareUrl = getTextShareUrl(savedTextFileId);
-    if (!shareUrl) return;
+    let shareUrl: string | null;
+    try {
+      shareUrl = await createTextShareUrl(savedTextFileId);
+    } catch (error) {
+      setTextEditorError(error instanceof Error ? error.message : 'Не удалось создать ссылку');
+      return;
+    }
+    if (shareUrl === null) return;
     const title = getNormalizedTextFilename(textForm.filename) || 'untitled.txt';
     try {
       if (navigator.share) {
@@ -83,21 +100,28 @@ export function useTextEditor({ currentPath, onSaved, pushNotice }: UseTextEdito
     } catch {
       prompt('Скопируйте публичную ссылку:', shareUrl);
     }
-  }, [getNormalizedTextFilename, getTextShareUrl, savedTextFileId, textForm.content, textForm.filename, pushNotice]);
+  }, [getNormalizedTextFilename, createTextShareUrl, savedTextFileId, textForm.content, textForm.filename, pushNotice]);
 
   const copyShareLink = useCallback(async () => {
-    const shareUrl = getTextShareUrl(savedTextFileId);
-    if (!shareUrl) {
+    if (savedTextFileId === null) {
       setTextEditorError('Сначала сохраните файл, чтобы получить ссылку.');
       return;
     }
+    let shareUrl: string | null;
+    try {
+      shareUrl = await createTextShareUrl(savedTextFileId);
+    } catch (error) {
+      setTextEditorError(error instanceof Error ? error.message : 'Не удалось создать ссылку');
+      return;
+    }
+    if (shareUrl === null) return;
     try {
       await navigator.clipboard.writeText(shareUrl);
       pushNotice('Ссылка скопирована', 'success');
     } catch {
       prompt('Скопируйте ссылку:', shareUrl);
     }
-  }, [getTextShareUrl, savedTextFileId, pushNotice]);
+  }, [createTextShareUrl, savedTextFileId, pushNotice]);
 
   const openTextFileEditor = useCallback(async (item: DriveItem) => {
     setTextEditorOpen(true);

@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { resolveGroupId } from '@/lib/groups/storage';
 import { cancelPendingJobsByType, enqueueAiMetadataJobs, enqueueCaptionSyncJobs, enqueueCategorizeJobs, enqueueMissingCoverJobs, enqueueMissingEmbeddingJobs, enqueueMissingExtractTextJobs, enqueueMissingMetadataJobs, processBookIndexJobs, requeueStuckBookIndexJobs, retryFailedIndexJobs, syncBookSearchIndex } from '@/lib/books/indexer';
 import { getBookIndexWorker } from '@/lib/books/indexWorker';
@@ -9,6 +9,7 @@ import { rebuildEditionGroups } from '@/lib/books/deduplicator';
 import { runBookSearchEvaluation } from '@/lib/books/searchService';
 import { buildCategoryTaxonomy, getCategoryTaxonomy } from '@/lib/books/categoryTaxonomy';
 import { createLogger } from '@/lib/logger';
+import { requireAdmin } from '@/lib/auth/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,9 @@ function unknownGroupResponse() {
   return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
 }
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { searchParams } = new URL(req.url);
     // Without ?groupId this stays what it was: the active disk. With it the
@@ -52,7 +55,9 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { searchParams } = new URL(req.url);
     const action = searchParams.get('action');

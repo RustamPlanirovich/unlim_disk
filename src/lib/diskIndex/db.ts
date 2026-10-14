@@ -315,6 +315,15 @@ export async function renameItem(groupId: string, id: number, newName: string): 
  * where punctuation carries a different weight and `/x/src0` sorts *before*
  * `/x/src/inner`, so the upper bound cuts the subtree off after its first level.
  */
+/** Whether any row on any disk, live or in the trash, still names this owner. */
+export async function hasItemsOwnedBy(owner: string): Promise<boolean> {
+  await ensureDiskDb();
+  const rows = await query<{ one: number }>(
+    'SELECT 1 AS one FROM items WHERE owner_username = $1 LIMIT 1',
+    [owner]);
+  return rows.length > 0;
+}
+
 export async function listOwnedSubtree(
   groupId: string,
   owner: string,

@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { resolveGroupId } from '@/lib/groups/storage';
 import {
   loadBookRecommendations,
@@ -14,6 +14,7 @@ import {
   reviewUserBook,
 } from '@/lib/books/recommendationService';
 import { createLogger } from '@/lib/logger';
+import { requireAdmin } from '@/lib/auth/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,7 +36,9 @@ function errorResponse(error: unknown, context: string) {
   return NextResponse.json({ error: error instanceof Error ? error.message : 'Unknown error' }, { status: 500 });
 }
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     // Collections are stored per disk, so the caller says which disk it is
     // looking at; no ?groupId still means the active one.
@@ -47,7 +50,9 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const body = await req.json() as { topic?: string; id?: string; action?: string; bookId?: number; bookCount?: number };
     const groupId = resolveGroupId(new URL(req.url).searchParams.get('groupId'));

@@ -1,10 +1,11 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { resolveGroupId } from '@/lib/groups/storage';
 import { getItemById } from '@/lib/diskIndex/db';
 import { createLogger } from '@/lib/logger';
 import { loadPromptSettings } from '@/lib/books/promptSettings';
 import { getBookExtension, extractBookText } from '@/lib/books/textExtractor';
 import { getLlmProviderConfig, MISSING_LLM_KEY_MESSAGE, requestChatCompletion } from '@/lib/books/llmProvider';
+import { requireAdmin } from '@/lib/auth/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,7 +54,9 @@ function cleanTags(value: unknown): string[] {
   return tags.slice(0, 12);
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { id, groupId: requestedGroupId } = await req.json() as { id?: number; groupId?: string };
     if (!Number.isInteger(id)) {

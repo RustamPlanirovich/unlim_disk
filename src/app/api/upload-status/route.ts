@@ -1,12 +1,15 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { getUploadQueue } from "@/lib/upload/uploadQueue";
 import { getUploadWorker } from "@/lib/upload/uploadWorker";
 import { getRateLimiter } from "@/lib/upload/rateLimiter";
 import { createLogger } from "@/lib/logger";
 import { handleApiError } from "@/lib/api-error";
+import { requireAdmin } from "@/lib/auth/access";
 
 const logger = createLogger('upload-status');
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { searchParams } = new URL(req.url);
     const batchId = searchParams.get('batchId');
@@ -67,7 +70,9 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const body = await req.json();
     const { action } = body;

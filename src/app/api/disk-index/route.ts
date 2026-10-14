@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { browsableDisksFor, canAccessItem, canUseSection, getAccessProfile, isAdminRequest } from '@/lib/auth/access';
+import { browsableDisksFor, canAccessItem, canUseSection, defaultGroupIdFor, getAccessProfile, isAdminRequest } from '@/lib/auth/access';
 import { ensureDiskIndexReady, invalidateDiskIndexCache, loadDiskIndex, rebuildDiskIndex, queueIndexBackup } from '@/lib/diskIndex/storage';
 import { countGroupFiles, listGroupFiles, updateFileMetadata } from '@/lib/diskIndex/db';
 import { getActiveGroupId, loadGroups, resolveGroupId } from '@/lib/groups/storage';
@@ -38,7 +38,12 @@ export async function GET(req: NextRequest) {
     if (requestedGroupId && !browsableDisksFor(profile).some(disk => disk.id === requestedGroupId)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
-    const groupId = requestedGroupId || getActiveGroupId();
+    // Not the active disk unconditionally: a user granted only a secondary disk
+    // would read the active one's index through this fallback.
+    const groupId = requestedGroupId || defaultGroupIdFor(profile);
+    if (!groupId) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
 
     // Paged mode: hand back a slice of the group's files so a caller can paint
     // its first screen without waiting for the whole index — forty thousand

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { CustomFile } from "@/lib/telegram/gramjs";
 import { addCachedMessages } from "@/lib/telegram/messageCache";
 import { getTelegramClient } from "@/lib/telegram/client";
@@ -14,8 +14,11 @@ import {
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { addItem } from "@/lib/diskIndex/operations";
+import { requireAdmin } from "@/lib/auth/access";
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { filename, path = "/", content = "" } = await req.json();
     const groupId = getActiveGroupId();

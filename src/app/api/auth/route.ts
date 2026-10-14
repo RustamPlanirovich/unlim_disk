@@ -2,11 +2,12 @@ import "@/lib/env";
 import { NextRequest, NextResponse } from "next/server";
 import { TelegramClient, Api } from "telegram";
 import { StringSession } from "@/lib/telegram/gramjs";
-import { clearSessionCookie, getSessionData, hasLocalConfiguredTelegramSession, setSessionCookie } from "@/lib/auth/session";
+import { clearSessionCookie, setSessionCookie } from "@/lib/auth/session";
+import { getAccessProfile } from "@/lib/auth/access";
 import { handleApiError } from "@/lib/api-error";
 import { resetTelegramClient } from "@/lib/telegram/client";
 import { getTelegramSessionString, saveStoredTelegramSession } from "@/lib/telegram/sessionStorage";
-import { checkLoginAttempt, clearLoginAttempts, getClientKey, recordFailedLogin } from "@/lib/auth/loginThrottle";
+import { checkLoginAttempt, clearLoginAttempts, getClientKey, MAX_ACCOUNT_ATTEMPTS, recordFailedLogin } from "@/lib/auth/loginThrottle";
 import { parseSections, USER_SECTIONS } from "@/lib/auth/sections";
 import { createLogger } from "@/lib/logger";
 
@@ -45,10 +46,9 @@ async function isUnconfiguredInstance(): Promise<boolean> {
 }
 
 async function canPerformTelegramLogin(req: NextRequest): Promise<boolean> {
-  if (hasLocalConfiguredTelegramSession(req.url)) return true;
-
-  const sessionData = await getSessionData(req.cookies.get('ud_session')?.value);
-  if (sessionData?.role === 'admin') return true;
+  // Covers the local bypass too.
+  const profile = await getAccessProfile(req);
+  if (profile?.role === 'admin') return true;
 
   if (await isUnconfiguredInstance()) {
     logger.warn('Telegram login allowed in bootstrap mode (no session configured yet)');
@@ -234,18 +234,29 @@ async function finalizeQrLogin(client: TelegramClient, token?: Buffer): Promise<
   }
 }
 
+const USERNAME_PATTERN = /^[\p{L}\p{N}._-]{3,64}$/u;
+
 function unauthorizedResponse(message = 'Not authenticated') {
   return NextResponse.json({ authenticated: false, error: message }, { status: 401 });
 }
 
 export async function GET(req: NextRequest) {
-  const cookie = req.cookies.get('ud_session')?.value;
-  const hasLocal = hasLocalConfiguredTelegramSession(req.url);
-  if (hasLocal) {
+  // Through the same resolution every route uses, rather than off the cookie: a
+  // role in the cookie is what was true at sign-in, and the UI built from this
+  // answer should not offer an admin screen the API would then refuse.
+  const profile = await getAccessProfile(req);
+  if (!profile) {
+    return NextResponse.json({
+      authenticated: false,
+      selfRegistrationEnabled: isSelfRegistrationEnabled(),
+    });
+  }
+
+  if (profile.role === 'admin') {
     return NextResponse.json({
       authenticated: true,
       role: 'admin',
-      username: 'admin',
+      username: profile.username,
       canShare: true,
       restrictFiles: false,
       restrictFolders: false,
@@ -254,40 +265,17 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const sessionData = await getSessionData(cookie);
-  if (sessionData) {
-    if (sessionData.role === 'admin') {
-      return NextResponse.json({
-        authenticated: true,
-        role: 'admin',
-        username: sessionData.username,
-        canShare: true,
-        restrictFiles: false,
-        restrictFolders: false,
-        allowedPaths: '/',
-        allowedSections: USER_SECTIONS.map(s => s.id)
-      });
-    }
-
-    const { getUserByUsername } = await import("@/lib/auth/userDb");
-    const user = getUserByUsername(sessionData.username);
-    return NextResponse.json({
-      authenticated: true,
-      role: sessionData.role,
-      username: sessionData.username,
-      canShare: user ? user.can_share === 1 : true,
-      restrictFiles: user ? user.restrict_files === 1 : false,
-      restrictFolders: user ? user.restrict_folders === 1 : false,
-      allowedPaths: user ? user.allowed_paths : '',
-      // Resolved server-side so the client never has to know that a blank
-      // column means "defaults", or which sections exist at all.
-      allowedSections: user ? parseSections(user.allowed_sections) : []
-    });
-  }
-
   return NextResponse.json({
-    authenticated: false,
-    selfRegistrationEnabled: isSelfRegistrationEnabled(),
+    authenticated: true,
+    role: 'user',
+    username: profile.username,
+    canShare: profile.canShare,
+    restrictFiles: profile.restrictFiles,
+    restrictFolders: profile.restrictFolders,
+    allowedPaths: profile.allowedPaths,
+    // Resolved server-side so the client never has to know that a blank
+    // column means "defaults", or which sections exist at all.
+    allowedSections: parseSections(profile.allowedSections)
   });
 }
 
@@ -306,14 +294,28 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Username and password are required" }, { status: 400 });
       }
 
-      const throttleKey = `login:${getClientKey(req)}`;
-      const throttle = checkLoginAttempt(throttleKey);
-      if (!throttle.allowed) {
+      // Two budgets: per address, and per account name. Without a proxy in front
+      // the address is whatever the client claims, so the account budget is what
+      // still bounds guessing one password from many "addresses".
+      const addressKey = `login:${getClientKey(req)}`;
+      const accountKey = `login-account:${String(username).toLowerCase()}`;
+      const byAddress = checkLoginAttempt(addressKey);
+      const byAccount = checkLoginAttempt(accountKey, MAX_ACCOUNT_ATTEMPTS);
+      if (!byAddress.allowed || !byAccount.allowed) {
+        const retryAfter = Math.max(byAddress.retryAfterSeconds, byAccount.retryAfterSeconds);
         return NextResponse.json(
           { error: "Too many failed attempts. Try again later." },
-          { status: 429, headers: { 'Retry-After': String(throttle.retryAfterSeconds) } }
+          { status: 429, headers: { 'Retry-After': String(retryAfter) } }
         );
       }
+      const recordFailure = () => {
+        recordFailedLogin(addressKey);
+        recordFailedLogin(accountKey);
+      };
+      const clearFailures = () => {
+        clearLoginAttempts(addressKey);
+        clearLoginAttempts(accountKey);
+      };
 
       const { secretsMatch, verifyPassword, needsRehash } = await import("@/lib/auth/hash");
 
@@ -327,10 +329,10 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: "Admin login is not configured on this server" }, { status: 503 });
         }
         if (!secretsMatch(String(userPassword), adminPassword)) {
-          recordFailedLogin(throttleKey);
+          recordFailure();
           return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
         }
-        clearLoginAttempts(throttleKey);
+        clearFailures();
         const res = NextResponse.json({ ok: true, role: 'admin', username: adminUsername });
         return setSessionCookie(res, adminUsername, 'admin');
       }
@@ -341,7 +343,7 @@ export async function POST(req: NextRequest) {
       // Same message and code for "no such user" and "wrong password" so the
       // endpoint cannot be used to enumerate accounts.
       if (!user || !verifyPassword(userPassword, user.password_hash)) {
-        recordFailedLogin(throttleKey);
+        recordFailure();
         return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
       }
 
@@ -349,7 +351,7 @@ export async function POST(req: NextRequest) {
         updateUserPassword(user.username, userPassword);
       }
 
-      clearLoginAttempts(throttleKey);
+      clearFailures();
       const res = NextResponse.json({ ok: true, role: user.role, username: user.username });
       return setSessionCookie(res, user.username, user.role);
     }
@@ -363,19 +365,26 @@ export async function POST(req: NextRequest) {
       }
 
       const { username, password: userPassword } = body;
-      if (!username || !userPassword) {
+      if (typeof username !== 'string' || typeof userPassword !== 'string' || !username || !userPassword) {
         return NextResponse.json({ error: "Username and password are required" }, { status: 400 });
       }
 
-      if (username.trim().length < 3 || userPassword.length < MIN_PASSWORD_LENGTH) {
+      // The name becomes a path segment (`/home/<name>`), an owner column and a
+      // share-token creator, so it is held to a plain alphabet rather than to a
+      // minimum length alone.
+      if (!USERNAME_PATTERN.test(username) || userPassword.length < MIN_PASSWORD_LENGTH) {
         return NextResponse.json(
-          { error: `Username must be at least 3 characters and password at least ${MIN_PASSWORD_LENGTH}` },
+          { error: `Username must be 3–64 letters, digits, ".", "_" or "-", and password at least ${MIN_PASSWORD_LENGTH} characters` },
           { status: 400 }
         );
       }
 
+      // `admin` is reserved alongside ADMIN_USERNAME: it is the name the Telegram
+      // login signs admin cookies for, and share links made under it are trusted
+      // as the admin's.
       const adminUsername = process.env['ADMIN_USERNAME'] || 'admin';
-      if (username.toLowerCase() === adminUsername.toLowerCase()) {
+      const lowered = username.toLowerCase();
+      if (lowered === adminUsername.toLowerCase() || lowered === 'admin') {
         return NextResponse.json({ error: "Username is reserved" }, { status: 400 });
       }
 
@@ -385,7 +394,24 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Username already exists" }, { status: 400 });
       }
 
-      createUser(username, userPassword);
+      // Deleting an account leaves its files in place, still owned by its name,
+      // for the admin to deal with. A new account under that name would own them
+      // — and revive the old share links — so the name stays taken until they
+      // are gone.
+      const { hasItemsOwnedBy } = await import("@/lib/diskIndex/db");
+      if (await hasItemsOwnedBy(username)) {
+        return NextResponse.json({ error: "Username already exists" }, { status: 400 });
+      }
+
+      try {
+        createUser(username, userPassword);
+      } catch (error) {
+        // Two registrations racing for one name: the second hits the primary key.
+        if (getUserByUsername(username)) {
+          return NextResponse.json({ error: "Username already exists" }, { status: 400 });
+        }
+        throw error;
+      }
       return NextResponse.json({ ok: true });
     }
 

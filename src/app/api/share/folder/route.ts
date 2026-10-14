@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createShareToken } from "@/lib/shareTokens/storage";
-import { getActiveGroupId } from "@/lib/groups/storage";
+import { canUseGroup, defaultGroupIdFor, requireProfile } from "@/lib/auth/access";
+import { isPathWithinGrant } from "@/lib/auth/userDb";
+import { isPersonalPath, ownerFromPath } from "@/lib/userspace/paths";
 import { validatePath, ValidationError } from "@/lib/core/validation";
 
 const TTL_OPTIONS: Record<string, number> = {
@@ -20,33 +22,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing folderPath" }, { status: 400 });
     }
 
-    const session = req.cookies.get('ud_session')?.value;
-    const { getSessionData, hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
-    const sessionData = await getSessionData(session);
-    const hasLocal = hasLocalConfiguredTelegramSession(req.url);
+    const guard = await requireProfile(req);
+    if (!guard.ok) return guard.response;
+    const profile = guard.profile;
+    const isAdmin = profile.role === 'admin';
+    const username = profile.username;
 
-    let allowedPathsStr = '/';
-    let canShare = true;
-    let restrictFolders = false;
-    let username = 'admin';
-
-    if (!hasLocal && sessionData?.role === 'user') {
-      const { getUserByUsername } = await import("@/lib/auth/userDb");
-      const user = getUserByUsername(sessionData.username);
-      if (!user) {
-        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-      }
-      canShare = user.can_share === 1;
-      restrictFolders = user.restrict_folders === 1;
-      allowedPathsStr = user.allowed_paths;
-      username = user.username;
-    } else if (!hasLocal && !sessionData) {
-      return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-    } else if (sessionData?.role === 'admin') {
-      username = sessionData.username;
-    }
-
-    if (!canShare) {
+    if (!isAdmin && !profile.canShare) {
       return NextResponse.json({ error: "Sharing is disabled for your account" }, { status: 403 });
     }
 
@@ -60,8 +42,6 @@ export async function POST(req: NextRequest) {
     // would have waved through for any account with a blank `allowed_paths`.
     // And, in the other direction, the shared-space path ACL being applied to a
     // user's own folder, which would stop them sharing what is theirs.
-    const { isPersonalPath, ownerFromPath } = await import("@/lib/userspace/paths");
-    const isAdmin = hasLocal || sessionData?.role === 'admin';
     const isOwnPersonal = !isAdmin && ownerFromPath(validatedFolderPath) === username;
 
     if (isPersonalPath(validatedFolderPath) && !isAdmin && !isOwnPersonal) {
@@ -72,18 +52,22 @@ export async function POST(req: NextRequest) {
     // shared folders from an account. Applying it to the account's own personal
     // folder would leave them unable to share what is theirs, so both it and the
     // path ACL are skipped there.
-    if (!isOwnPersonal) {
-      if (restrictFolders) {
+    //
+    // A folder link publishes the files in it as well, so an account that is not
+    // shown files may not publish a folder either. And the path has to lie inside
+    // the grant: `isPathAllowed` also passes every ancestor of it, `/` included,
+    // which let an account granted `/Books/Fiction` publish the whole drive.
+    if (!isAdmin && !isOwnPersonal) {
+      if (profile.restrictFolders || profile.restrictFiles) {
         return NextResponse.json({ error: "Access to folders is restricted" }, { status: 403 });
       }
-      const { isPathAllowed } = await import("@/lib/auth/userDb");
-      if (!isPathAllowed(validatedFolderPath, allowedPathsStr)) {
+      if (!isPathWithinGrant(validatedFolderPath, profile.allowedPaths)) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     }
 
     const ttlMs = TTL_OPTIONS[ttl] ?? DEFAULT_TTL_MS;
-    const groupId = bodyGroupId || getActiveGroupId();
+    const groupId = bodyGroupId || defaultGroupIdFor(profile);
 
     if (!groupId) {
       return NextResponse.json({ error: "Missing groupId" }, { status: 500 });
@@ -92,9 +76,7 @@ export async function POST(req: NextRequest) {
     // The disk id comes out of the request body, and the path ACL above says
     // nothing about which disk that path is on: without this a user could mint a
     // public link to a folder on a disk they were never granted.
-    const { getAccessProfile, canUseGroup } = await import("@/lib/auth/access");
-    const shareProfile = await getAccessProfile(req);
-    if (shareProfile && !canUseGroup(shareProfile, groupId)) {
+    if (!canUseGroup(profile, groupId)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

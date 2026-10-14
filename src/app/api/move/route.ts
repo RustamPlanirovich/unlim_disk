@@ -1,10 +1,13 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { rewriteMessageMetadata } from "@/lib/drive/messageMetadata";
 import { validatePath, validateFilename, ValidationError } from "@/lib/core/validation";
 import { moveItems } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
+import { requireAdmin } from "@/lib/auth/access";
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { id, ids, filename, newPath, groupId: requestedGroupId } = await req.json();
     const groupId = typeof requestedGroupId === 'string' && requestedGroupId.trim()

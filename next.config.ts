@@ -102,14 +102,9 @@ const nextConfig: NextConfig = {
     ];
   },
 
-  images: {
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: '**',
-      },
-    ],
-  },
+  // No `images.remotePatterns`: nothing renders through next/image, and a
+  // wildcard host list turned the unauthenticated /_next/image endpoint into an
+  // open proxy that fetched and resized any https URL on request.
 
   compress: true,
 };

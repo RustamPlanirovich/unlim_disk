@@ -1,14 +1,17 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
 import { getTrash, restoreItems, listExpired, purgeByIds } from "@/lib/diskIndex/operations";
 import { collectMessageIdsForItems } from "@/lib/diskIndex/db";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { handleApiError } from "@/lib/api-error";
+import { requireAdmin } from "@/lib/auth/access";
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const groupId = getActiveGroupId();
     if (!groupId) return NextResponse.json({ error: "No active group" }, { status: 400 });
@@ -33,7 +36,9 @@ export async function GET() {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { action, ids } = await req.json();
     const groupId = getActiveGroupId();

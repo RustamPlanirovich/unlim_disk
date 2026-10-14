@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { resolveGroupId } from '@/lib/groups/storage';
 import {
   deleteRecommendationRating,
@@ -9,6 +9,7 @@ import {
   type RecommendationRating,
 } from '@/lib/books/searchDb';
 import { createLogger } from '@/lib/logger';
+import { requireAdmin } from '@/lib/auth/access';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +17,9 @@ const logger = createLogger('books-recommendation-ratings');
 
 const VALID_VERDICTS: ReadonlyArray<RecommendationRating['verdict']> = ['helpful', 'partial', 'not_helpful'];
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { searchParams } = new URL(req.url);
     const groupId = resolveGroupId(searchParams.get('groupId'));
@@ -38,7 +41,9 @@ export async function GET(req: Request) {
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const groupId = resolveGroupId(new URL(req.url).searchParams.get('groupId'));
     if (!groupId) return NextResponse.json({ error: 'Unknown groupId' }, { status: 400 });
@@ -74,7 +79,9 @@ export async function POST(req: Request) {
   }
 }
 
-export async function DELETE(req: Request) {
+export async function DELETE(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { searchParams } = new URL(req.url);
     const groupId = resolveGroupId(searchParams.get('groupId'));

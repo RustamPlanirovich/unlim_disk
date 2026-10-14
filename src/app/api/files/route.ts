@@ -10,7 +10,7 @@ import {
 } from "@/lib/diskIndex/db";
 import { getActiveGroupId, loadGroups } from "@/lib/groups/storage";
 import { isGroupAllowed } from "@/lib/auth/groupAccess";
-import { defaultGroupIdForGrant } from "@/lib/auth/access";
+import { canUseSection, defaultGroupIdForGrant, getAccessProfile } from "@/lib/auth/access";
 import { validatePath, validateSearchQuery, ValidationError } from "@/lib/core/validation";
 import type { DiskIndexItem } from "@/lib/diskIndex/types";
 import { matchesDiskIndexSearch } from "@/lib/search/search";
@@ -41,45 +41,31 @@ export async function GET(req: NextRequest) {
     const targetPath = validatePath(searchParams.get('path') || '/');
     const searchQuery = validateSearchQuery(searchParams.get('search') || '');
 
-    // Read the cookie off the request rather than via next/headers: the
-    // standalone build loses the request AsyncLocalStorage scope inside route
-    // handlers, so `cookies()` throws "called outside a request scope".
-    const session = req.cookies.get('ud_session')?.value;
-    const { getSessionData } = await import("@/lib/auth/session");
-    const sessionData = await getSessionData(session);
-
-    let allowedPathsStr = '/';
-    let allowedGroupsStr = '';
-    let restrictFiles = false;
-    let restrictFolders = false;
-    const { hasLocalConfiguredTelegramSession } = await import("@/lib/auth/session");
-    const hasLocal = hasLocalConfiguredTelegramSession(req.url);
-
-    if (!hasLocal && sessionData?.role === 'user') {
-      const { getUserByUsername } = await import("@/lib/auth/userDb");
-      const user = getUserByUsername(sessionData.username);
-      if (user) {
-        // This endpoint backs the drive tab; without that section the user has
-        // no business listing folders here, whatever their path ACL says.
-        const { isSectionAllowed } = await import("@/lib/auth/sections");
-        if (!isSectionAllowed('drive', user.allowed_sections)) {
-          return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-        }
-        allowedPathsStr = user.allowed_paths;
-        allowedGroupsStr = user.allowed_groups;
-        restrictFiles = user.restrict_files === 1;
-        restrictFolders = user.restrict_folders === 1;
-      } else {
-        allowedPathsStr = '';
-        allowedGroupsStr = '-';
-      }
+    // A missing session used to fall through to the admin's unrestricted view,
+    // for the WebDAV process's sake. That process is now recognised by its
+    // secret in getAccessProfile, so no session means no listing.
+    const profile = await getAccessProfile(req);
+    if (!profile) {
+      return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
+    const isAdmin = profile.role === 'admin';
+
+    // This endpoint backs the drive tab; without that section the user has no
+    // business listing folders here, whatever their path ACL says.
+    if (!canUseSection(profile, 'drive')) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    const allowedPathsStr = isAdmin ? '/' : profile.allowedPaths;
+    const allowedGroupsStr = isAdmin ? '' : profile.allowedGroups;
+    const restrictFiles = !isAdmin && profile.restrictFiles;
+    const restrictFolders = !isAdmin && profile.restrictFolders;
 
     // Who this listing is for, decided once and passed to every query below.
     // `undefined` means an unrestricted read: the admin, and the local bypass.
     // Anyone else sees the shared space only — their own files are served by
     // the personal section, not by the shared drive.
-    const viewerUsername = !hasLocal && sessionData?.role === 'user' ? sessionData.username : undefined;
+    const viewerUsername = isAdmin ? undefined : profile.username;
 
     const { isPathAllowed } = await import("@/lib/auth/userDb");
     if (!isPathAllowed(targetPath, allowedPathsStr)) {

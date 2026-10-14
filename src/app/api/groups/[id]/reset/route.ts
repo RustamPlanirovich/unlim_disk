@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import { getTelegramClient } from '@/lib/telegram/client';
@@ -7,6 +7,7 @@ import { invalidateDiskIndexCache } from '@/lib/diskIndex/storage';
 import { loadGroups } from '@/lib/groups/storage';
 import { handleApiError } from '@/lib/api-error';
 import { getDataDir } from '@/lib/paths';
+import { requireAdmin } from '@/lib/auth/access';
 
 const DATA_DIR = getDataDir();
 
@@ -14,7 +15,9 @@ function sanitizeGroupId(groupId: string): string {
   return groupId.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   const { id } = await params;
   const groupId = decodeURIComponent(id);
 

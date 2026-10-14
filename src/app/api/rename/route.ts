@@ -1,11 +1,14 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { rewriteMessageMetadata } from "@/lib/drive/messageMetadata";
 import { renameItem } from "@/lib/diskIndex/operations";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { loadDiskIndex } from "@/lib/diskIndex/storage";
 import { handleApiError } from "@/lib/api-error";
+import { requireAdmin } from "@/lib/auth/access";
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const { id, newName } = await req.json();
     const groupId = getActiveGroupId();

@@ -52,15 +52,6 @@ export function hasLocalConfiguredTelegramSession(requestUrl: string): boolean {
   }
 }
 
-function getLegacySecrets(): string[] {
-  const apiHash = process.env['TELEGRAM_API_HASH'] || '';
-  const telegramSession = process.env['TELEGRAM_SESSION'] || '';
-  const legacySecret = `${apiHash}:${telegramSession}`;
-  const currentSecret = getSecret();
-
-  return legacySecret && legacySecret !== currentSecret ? [legacySecret] : [];
-}
-
 function base64urlEncode(input: string): string {
   return Buffer.from(input).toString('base64url');
 }
@@ -112,26 +103,21 @@ export async function getSessionData(value?: string | null): Promise<SessionData
   const [encoded, sig] = value.split('.');
   if (!encoded || !sig) return null;
 
-  const secrets = [getSecret(), ...getLegacySecrets()];
-  let validSignature = false;
-  for (const secret of secrets) {
-    const expected = await hmac(encoded, secret);
-    if (signaturesMatch(expected, sig)) {
-      validSignature = true;
-      break;
-    }
-  }
-  if (!validSignature) return null;
+  // One key only. A second, "legacy" key built from `TELEGRAM_API_HASH` and
+  // `TELEGRAM_SESSION` used to be accepted as well — in production too, and with
+  // the env session now only a bootstrap seed it was usually just "<apiHash>:",
+  // so knowing the API hash was enough to sign an admin cookie.
+  const expected = await hmac(encoded, getSecret());
+  if (!signaturesMatch(expected, sig)) return null;
 
   try {
-    const parsed = JSON.parse(base64urlDecode(encoded)) as { exp?: number; username?: string; role?: 'admin' | 'user' };
-    if (typeof parsed.exp === 'number' && parsed.exp > Date.now()) {
-      return {
-        username: parsed.username || 'admin',
-        role: parsed.role || 'admin',
-      };
-    }
-    return null;
+    const parsed = JSON.parse(base64urlDecode(encoded)) as { exp?: unknown; username?: unknown; role?: unknown };
+    if (typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) return null;
+    // Every cookie this server issues names both. A payload missing either is
+    // not one of ours, and must not fall back to the most privileged reading.
+    if (typeof parsed.username !== 'string' || parsed.username === '') return null;
+    if (parsed.role !== 'admin' && parsed.role !== 'user') return null;
+    return { username: parsed.username, role: parsed.role };
   } catch {
     return null;
   }

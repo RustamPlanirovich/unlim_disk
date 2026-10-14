@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { getActiveGroupId } from "@/lib/groups/storage";
 import { getTelegramClient } from "@/lib/telegram/client";
 import { invalidateMessageCache } from "@/lib/telegram/messageCache";
@@ -13,6 +13,7 @@ import { getUploadQueue } from "@/lib/upload/uploadQueue";
 import { removeItems } from "@/lib/diskIndex/operations";
 import { logUploadEvent } from "@/lib/upload/uploadLog";
 import { handleApiError } from "@/lib/api-error";
+import { requireAdmin } from "@/lib/auth/access";
 
 const DELETE_BATCH_SIZE = 100;
 
@@ -32,7 +33,9 @@ async function deleteTelegramMessages(groupId: string, messageIds: number[]): Pr
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const body = await req.json();
     const uploadId = toValidUploadId(body.uploadId);

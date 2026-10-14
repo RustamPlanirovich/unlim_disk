@@ -1,7 +1,10 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { getStateDb } from '@/lib/state/db';
+import { requireAdmin } from '@/lib/auth/access';
 
-export async function DELETE() {
+export async function DELETE(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const db = getStateDb();
     const row = db.prepare(`SELECT status FROM backup_state WHERE id = 1`).get() as { status: string } | undefined;
@@ -15,7 +18,9 @@ export async function DELETE() {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const row = getStateDb().prepare(`
       SELECT status, source_group_id, target_group_ids, started_at, total, copied, skipped, failed,

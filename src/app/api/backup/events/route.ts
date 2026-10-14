@@ -1,13 +1,16 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { randomUUID } from 'crypto';
 import { validatePath, ValidationError } from '@/lib/core/validation';
 import { insertBackupEvent } from '@/lib/backup/eventsDb';
+import { requireAdmin } from '@/lib/auth/access';
 
 function toOptionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const body = await req.json();
     const groupId = toOptionalString(body.groupId);

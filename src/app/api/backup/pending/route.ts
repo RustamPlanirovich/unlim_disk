@@ -3,6 +3,7 @@ import { countBackupCandidates } from '@/lib/diskIndex/db';
 import { loadGroups } from '@/lib/groups/storage';
 import { normalizeGroupId } from '@/lib/backup/runner';
 import { createLogger } from '@/lib/logger';
+import { requireAdmin } from '@/lib/auth/access';
 
 const logger = createLogger('backup-pending');
 
@@ -30,6 +31,8 @@ interface PendingCount { files: number; bytes: number }
 const cache = new Map<string, { at: number; value: PendingCount }>();
 
 export async function GET(request: NextRequest) {
+  const guard = await requireAdmin(request);
+  if (!guard.ok) return guard.response;
   try {
     const requested = request.nextUrl.searchParams.get('groupId');
     const groups = loadGroups().groups;

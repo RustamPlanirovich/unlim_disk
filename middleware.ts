@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { hasLocalConfiguredTelegramSession, getSessionData } from '@/lib/auth/session';
-import { WEBDAV_SECRET, WEBDAV_SECRET_HEADER } from '@/lib/webdav/config';
+import { hasWebDAVSecret } from '@/lib/webdav/config';
 
 const PROTECTED_PATHS = ['/', '/books', '/backup', '/settings', '/trash', '/favorites', '/my'];
 const AUTH_EXEMPT_PATHS = ['/setup'];
@@ -37,8 +37,19 @@ const ADMIN_ONLY_API_PREFIXES = [
   '/api/update-text',
   '/api/metadata',
   '/api/upload',
+  // Matching is by path segment, so `/api/upload` above does not reach these
+  // two siblings: they pause the global upload worker and expose every user's
+  // filenames in the upload log.
+  '/api/upload-status',
+  '/api/upload-log',
   '/api/bulk-upload',
-  '/api/telegram-sessions'
+  '/api/telegram-sessions',
+  // Unlinks the server's own Telegram session — the disk itself. Signing out of
+  // the web app is `POST /api/auth {action:'logout'}`, open to everyone.
+  '/api/logout',
+  // The analytics screen's search: it can trigger a full index sync and paid
+  // embedding calls. Readers search the library through /api/books/library.
+  '/api/books/search',
 ];
 
 // `/api/my` is deliberately absent from the list above and must stay absent.
@@ -78,8 +89,7 @@ function isAdminOnlyApiPath(pathname: string): boolean {
  * Returns true when the request carries a valid WebDAV shared secret.
  */
 function isWebDAVRequest(req: NextRequest): boolean {
-  if (!WEBDAV_SECRET) return false;
-  return req.headers.get(WEBDAV_SECRET_HEADER) === WEBDAV_SECRET;
+  return hasWebDAVSecret(req.headers);
 }
 
 export async function middleware(req: NextRequest) {

@@ -1,9 +1,12 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { getTelegramClient } from '@/lib/telegram/client';
 import { Api } from 'telegram';
 import { handleApiError } from '@/lib/api-error';
+import { requireAdmin } from '@/lib/auth/access';
 
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const guard = await requireAdmin(req);
+  if (!guard.ok) return guard.response;
   try {
     const client = await getTelegramClient();
     const { id } = await params;
