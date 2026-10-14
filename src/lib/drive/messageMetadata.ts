@@ -262,3 +262,24 @@ export async function sendFolderMessage(
     date: raw.date ?? Math.floor(Date.now() / 1000),
   };
 }
+
+/**
+ * Takes back a folder message that no index row will point at, best effort.
+ *
+ * Failure is logged rather than thrown: the caller is already answering that
+ * the folder was not created, and a stray message is clutter, not damage — a
+ * rebuild that finds two folder messages for one place keeps a single row.
+ */
+export async function deleteFolderMessage(groupId: string, messageId: number): Promise<void> {
+  if (messageId <= 0) return;
+  try {
+    const client = await getTelegramClient();
+    await client.deleteMessages(groupId, [messageId], { revoke: true });
+  } catch (error) {
+    logger.warn('Could not delete an orphaned folder message', {
+      groupId,
+      messageId,
+      message: rpcErrorMessage(error),
+    });
+  }
+}

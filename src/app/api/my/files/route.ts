@@ -9,13 +9,14 @@ import {
   moveItemsToPath,
   moveOwnedSubtree,
 } from '@/lib/diskIndex/db';
-import { addFolder, getFolderChildCount, renameItem, softRemoveItems } from '@/lib/diskIndex/operations';
+import { getFolderChildCount, renameItem, softRemoveItems } from '@/lib/diskIndex/operations';
 import { validateFilename, validateFolderName, ValidationError } from '@/lib/core/validation';
 import { handleApiError } from '@/lib/api-error';
 import { resolvePersonalPath, resolvePersonalScope, type PersonalScope } from '@/lib/userspace/guard';
 import { isInsidePath } from '@/lib/userspace/paths';
 import { getQuotaSnapshot } from '@/lib/userspace/quota';
-import { rewriteMessageMetadata, sendFolderMessage } from '@/lib/drive/messageMetadata';
+import { rewriteMessageMetadata } from '@/lib/drive/messageMetadata';
+import { createFolder, folderExistsMessage } from '@/lib/drive/createFolder';
 import { MAX_FOLDER_TREE_MESSAGES, folderFullPath, metadataMessageIds, relocateFolder } from '@/lib/drive/folderTree';
 import type { DiskIndexItem } from '@/lib/diskIndex/types';
 
@@ -148,18 +149,15 @@ export async function POST(req: NextRequest) {
       const name = validateFolderName(String(body.name ?? ''));
       const parentPath = resolvePersonalPath(scope, body.path);
 
-      // The owner goes into the message as well as the row: a rebuild reads the
-      // message back, and a folder that lost its owner would resurface in the
-      // shared drive.
-      const { messageId, date } = await sendFolderMessage(scope.groupId, {
-        type: 'folder',
-        name,
-        path: parentPath,
-        owner: scope.owner,
-      });
-      await addFolder(scope.groupId, name, parentPath, messageId, date, scope.owner);
+      // The owner goes into the message as well as the row (see createFolder).
+      // The path is inside the caller's home, so a folder already in that
+      // place is theirs and saying so leaks nothing.
+      const created = await createFolder(scope.groupId, name, parentPath, scope.owner);
+      if (!created.ok) {
+        return NextResponse.json({ error: folderExistsMessage(name), code: 'FOLDER_EXISTS' }, { status: 409 });
+      }
 
-      return NextResponse.json({ success: true, folder: { name, path: parentPath, id: messageId } });
+      return NextResponse.json({ success: true, folder: { name, path: parentPath, id: created.messageId } });
     }
 
     if (action === 'delete') {

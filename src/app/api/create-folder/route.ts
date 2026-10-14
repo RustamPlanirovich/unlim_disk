@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getTelegramClient } from "@/lib/telegram/client";
 import { validateFolderName, validatePath, ValidationError } from "@/lib/core/validation";
-import { addFolder } from "@/lib/diskIndex/operations";
+import { createFolder, folderExistsMessage } from "@/lib/drive/createFolder";
 import { resolveGroupId } from "@/lib/groups/storage";
 import { notifyUploadCreated } from "@/lib/telegram/botNotifications";
 import { requireAdmin } from "@/lib/auth/access";
@@ -25,16 +24,13 @@ export async function POST(req: NextRequest) {
 
     const validatedName = validateFolderName(name);
     const validatedPath = validatePath(path);
-    const client = await getTelegramClient();
-    const metadata = JSON.stringify({ type: "folder", name: validatedName, path: validatedPath });
-
-    const sentMessage = await client.sendMessage(groupId, {
-      message: metadata,
-    });
-
-    const msgId = (sentMessage as any)?.id ?? 0;
-    const date = (sentMessage as any)?.date || Math.floor(Date.now() / 1000);
-    await addFolder(groupId, validatedName, validatedPath, msgId, date);
+    const created = await createFolder(groupId, validatedName, validatedPath);
+    if (!created.ok) {
+      return NextResponse.json(
+        { error: folderExistsMessage(validatedName), code: 'FOLDER_EXISTS' },
+        { status: 409 },
+      );
+    }
     notifyUploadCreated(validatedName, validatedPath, 'folder-create').catch(() => {});
 
     return NextResponse.json({ success: true, folder: { name: validatedName, path: validatedPath } });
