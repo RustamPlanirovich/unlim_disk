@@ -61,12 +61,14 @@ export interface BackupState {
   targets: TargetProgress[];
   /** The run this state belongs to; see claimBackupSlot. */
   runId?: string;
+  /** When the row was last written, heartbeats included. Read-only: writeState sets its own. */
+  updatedAt?: number;
 }
 
 export function readState(): BackupState | null {
   const row = getStateDb().prepare(`
     SELECT status, source_group_id, target_group_ids, started_at, total, copied, skipped, failed,
-           last_processed_index, current_file, next_allowed_at, errors, skipped_files, failed_files, targets, run_id
+           last_processed_index, current_file, next_allowed_at, errors, skipped_files, failed_files, targets, run_id, updated_at
     FROM backup_state WHERE id = 1
   `).get() as Record<string, unknown> | undefined;
   if (!row) return null;
@@ -94,6 +96,10 @@ export function readState(): BackupState | null {
   const runId = row['run_id'];
   if (typeof runId === 'string') {
     state.runId = runId;
+  }
+  const updatedAt = row['updated_at'];
+  if (typeof updatedAt === 'number') {
+    state.updatedAt = updatedAt;
   }
 
   return state;

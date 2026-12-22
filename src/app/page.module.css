@@ -233,6 +233,10 @@
   font-weight: 500;
 }
 
+.backupBanner svg {
+  flex-shrink: 0;
+}
+
 .backupBannerWarning {
   background: color-mix(in srgb, var(--md-sys-color-tertiary) 18%, transparent);
   border-bottom-color: color-mix(in srgb, var(--md-sys-color-tertiary) 38%, transparent);
@@ -1321,10 +1325,23 @@
 
 .fileCard:hover .actions, .fileListRow:hover .actions {
   opacity: 1;
-  transform: translateY(0) (/* List handles Y separately */);
+  transform: translateY(0); /* the list row sets its own Y below */
 }
 .fileListRow:hover .actions {
    transform: translateY(-50%) translateX(0);
+}
+
+/* The buttons are wider than a card: wrap them, or the left ones end up under the sidebar. */
+@media (min-width: 769px) {
+  .fileCard .actions {
+    top: 8px;
+    right: 8px;
+    max-width: calc(100% - 16px);
+    padding: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 2px;
+  }
 }
 
 .actionBtn {
@@ -1994,6 +2011,7 @@
     border-radius: 8px;
     background: color-mix(in srgb, var(--md-sys-color-surface-variant) 25%, transparent);
     border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant) 6%, transparent);
+    flex-wrap: wrap;
     justify-content: center;
     gap: 2px;
   }
@@ -3024,7 +3042,7 @@
 }
 
 .backupBanner {
-  margin: 12px 16px 0;
+  margin: 12px 16px;
   border-radius: var(--neu-radius-md);
   border: 1px solid color-mix(in srgb, var(--md-sys-color-tertiary) 24%, var(--neu-border));
   background: var(--neu-surface);

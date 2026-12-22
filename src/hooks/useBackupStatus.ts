@@ -19,8 +19,8 @@ export interface BackupStatusData {
 /**
  * How often to look while no backup runs. Slow, because nothing is expected to
  * change — but not never: a backup started from another tab or by the
- * scheduler has to be noticed, or the drive keeps offering uploads the server
- * then refuses with "backup in progress".
+ * scheduler has to be noticed: the drive says that it is running and lifts the
+ * upload limit for its length.
  */
 const IDLE_POLL_MS = 30_000;
 
@@ -29,8 +29,7 @@ const IDLE_POLL_MS = 30_000;
  * every IDLE_POLL_MS otherwise.
  *
  * It used to stop polling for good after the first reply that was not
- * "running", so a page opened before a backup started never learned of it and
- * the upload block never appeared. A hidden tab polls at the idle pace and
+ * "running", so a page opened before a backup started never learned of it. A hidden tab polls at the idle pace and
  * asks again as soon as it is shown.
  */
 export function useBackupStatus(pollInterval = 5000, enabled = true) {

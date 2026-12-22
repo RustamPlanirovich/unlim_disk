@@ -26,6 +26,15 @@ export async function register(): Promise<void> {
   }
 
   try {
+    const { autostartAutoBackup } = await import('./lib/backup/autoBackup');
+    logger.info('Automatic backup checked', autostartAutoBackup());
+  } catch (error) {
+    logger.error('Automatic backup autostart failed', {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  try {
     const result = autostartBookIndexWorker();
     logger.info('Book index worker autostart checked', {
       enabled: result.enabled,

@@ -354,8 +354,7 @@ type UploadOutcome = { ok: true; id: number | null } | { ok: false; status: numb
 
 /** What a failed API answer becomes for the WebDAV client. */
 function failureStatus(apiStatus: number | null): number {
-  // 503 is "backup in progress, uploads disabled": temporary, and the client
-  // may retry. 413/507 tell it the file cannot be stored at all.
+  // 503 is temporary, and the client may retry. 413/507 tell it the file cannot be stored at all.
   if (apiStatus === 503 || apiStatus === 413 || apiStatus === 507) return apiStatus;
   return 502;
 }

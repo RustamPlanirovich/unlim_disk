@@ -193,12 +193,12 @@ export default function Dashboard() {
   const pendingBackupBytes = backupPending?.bytes ?? 0;
   const backupForced = pendingBackupFiles >= BACKUP_FORCE_FILE_COUNT;
   const backupWarning = !backupForced && pendingBackupFiles >= BACKUP_WARN_FILE_COUNT;
-  const uploadDisabled = backupRunning || backupForced;
-  const backupLimitTitle = backupRunning
-    ? 'Идёт резервное копирование — загрузка недоступна'
-    : backupForced
-      ? 'Сначала сделайте резервную копию — незабекопанных файлов уже слишком много'
-      : undefined;
+  const backupAutoFileCount = backupPending?.autoFileCount ?? null;
+  // A running backup is already bringing the number down, so it lifts the limit.
+  const uploadDisabled = backupForced && !backupRunning;
+  const backupLimitTitle = uploadDisabled
+    ? 'Сначала сделайте резервную копию — незабекопанных файлов уже слишком много'
+    : undefined;
 
   // Share modal
   const [shareFolderContext, setShareFolderContext] = useState<DriveItem | null>(null);
@@ -580,20 +580,17 @@ export default function Dashboard() {
 
   // Drag-drop
   const blockUploadForBackupIfNeeded = useCallback(() => {
-    if (backupRunning) {
-      pushNotice('Идёт резервное копирование — загрузка недоступна', 'error');
-      return true;
-    }
+    if (backupRunning) return false;
     if (backupForced) {
       pushNotice(`Сначала сделайте резервную копию: не забекопано ${pendingBackupFiles} файлов`, 'error');
       router.push('/backup');
       return true;
     }
-    if (backupWarning) {
+    if (backupWarning && backupAutoFileCount === null) {
       pushNotice(`Пора сделать резервную копию: не забекопано ${pendingBackupFiles} файлов`, 'info');
     }
     return false;
-  }, [backupForced, backupRunning, backupWarning, pendingBackupFiles, pushNotice, router]);
+  }, [backupAutoFileCount, backupForced, backupRunning, backupWarning, pendingBackupFiles, pushNotice, router]);
 
   const onDroppedFiles = useCallback((files: File[]) => {
     if (blockUploadForBackupIfNeeded()) return;
@@ -1285,7 +1282,7 @@ export default function Dashboard() {
                 <button className={styles['newTextBtn']} onClick={textEditor.openTextEditor} disabled={uploadDisabled} title={backupLimitTitle}>
                   <Plus size={18} /> Новый текст
                 </button>
-                <button className={styles['newFolderBtn']} onClick={handleCreateFolder} disabled={backupRunning} title={backupRunning ? 'Идёт резервное копирование — загрузка недоступна' : undefined}>
+                <button className={styles['newFolderBtn']} onClick={handleCreateFolder}>
                   <FolderPlus size={18} /> Новая папка
                 </button>
                 <input type="file" multiple ref={fileInputRef} onChange={handleFileUpload} className={styles['uploadInput']} disabled={uploadDisabled} aria-label="Выбрать файлы для загрузки" />
@@ -1301,7 +1298,7 @@ export default function Dashboard() {
           {backupRunning && (
             <div className={styles['backupBanner']}>
               <Loader2 size={16} className={styles['spin']} />
-              Идёт резервное копирование — загрузка файлов недоступна до его завершения
+              <span>Идёт резервное копирование. Загружать файлы можно: новые попадут в следующую копию.</span>
             </div>
           )}
           {/* Backups are an admin job — /backup is admin-only, so a regular user
@@ -1313,7 +1310,9 @@ export default function Dashboard() {
               <span>
                 {backupForced
                   ? `Не забекопано ${pendingBackupFiles} файлов (${formatSize(pendingBackupBytes)}). Новые загрузки заблокированы, пока не сделаете резервную копию.`
-                  : `Не забекопано ${pendingBackupFiles} файлов (${formatSize(pendingBackupBytes)}). Сделайте резервную копию до ${BACKUP_FORCE_FILE_COUNT}, чтобы загрузки не остановились.`}
+                  : `Не забекопано ${pendingBackupFiles} файлов (${formatSize(pendingBackupBytes)}). ${backupAutoFileCount !== null
+                      ? `Копия начнётся сама, когда их станет ${backupAutoFileCount}.`
+                      : `Сделайте резервную копию до ${BACKUP_FORCE_FILE_COUNT}, чтобы загрузки не остановились.`}`}
               </span>
               <Link href="/backup" className={styles['backupBannerAction']}>Открыть бекап</Link>
             </div>
@@ -1674,7 +1673,7 @@ export default function Dashboard() {
             </div>
             <div className={styles['fabOption']}>
               <span className={styles['fabOptionLabel']}>Новая папка</span>
-              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnFolder']}`} onClick={() => { setFabOpen(false); handleCreateFolder(); }} disabled={backupRunning} aria-label="Новая папка">
+              <button className={`${styles['fabOptionBtn']} ${styles['fabOptionBtnFolder']}`} onClick={() => { setFabOpen(false); handleCreateFolder(); }} aria-label="Новая папка">
                 <FolderPlus size={20} />
               </button>
             </div>

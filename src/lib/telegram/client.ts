@@ -69,16 +69,19 @@ export const getTelegramClient = async (): Promise<TelegramClient> => {
 export async function withTelegramSession<T>(
   run: (client: TelegramClient) => Promise<T>,
   label?: string,
+  /** The groups `run` works with: a basic group ties it to one account, see needsHomeAccount. */
+  groupIds?: string[],
 ): Promise<T> {
   const pool = getSessionPool();
   await pool.initialize();
-  return pool.withSession<T>(run, label);
+  return pool.withSession<T>(run, label, groupIds);
 }
 
 export async function runAcrossSessions<T>(
   run: (client: TelegramClient) => Promise<T>,
   shouldTryNext: (error: unknown) => boolean,
   label?: string,
+  groupId?: string,
 ): Promise<T> {
-  return getSessionPool().runAcrossSessions<T>(run, shouldTryNext, label);
+  return getSessionPool().runAcrossSessions<T>(run, shouldTryNext, label, groupId);
 }

@@ -42,6 +42,8 @@ class ManagedSessionClient {
   public status: 'active' | 'paused' | 'flooded' | 'invalid';
   public floodedUntil = 0;
   public pausedUntil = 0;
+  /** When the account was added; the earliest one is the home account, see needsHomeAccount. */
+  public createdAt = 0;
   
   // Concurrency lock for connection
   public connectPromise: Promise<void> | null = null;
@@ -60,6 +62,10 @@ class ManagedSessionClient {
   constructor(id: string, client: TelegramClient, status: string, floodedUntil = 0, pausedUntil = 0) {
     this.id = id;
     this.client = client;
+    // Captions are JSON, and the default Markdown parser strips `**`, `__`, `~~`
+    // and backticks from them: a file named `my__file.pdf` came back from
+    // Telegram as `myfile.pdf`.
+    this.client.setParseMode(undefined);
     this.status = status as any;
     this.floodedUntil = floodedUntil;
     this.pausedUntil = pausedUntil;
@@ -210,6 +216,7 @@ class TelegramSessionPool {
           row.paused_until
         );
 
+        managed.createdAt = row.created_at;
         managed.phoneNumber = row.phone_number;
         managed.username = row.username;
         managed.firstName = row.first_name;
@@ -290,7 +297,7 @@ class TelegramSessionPool {
     const lastName = me.lastName || null;
 
     const db = getStateDb();
-    const existing = db.prepare(`SELECT 1 FROM telegram_sessions WHERE id = ?`).get(id);
+    const existing = db.prepare(`SELECT created_at FROM telegram_sessions WHERE id = ?`).get(id) as { created_at: number } | undefined;
 
     if (existing) {
       db.prepare(`
@@ -321,6 +328,7 @@ class TelegramSessionPool {
     });
 
     const managed = new ManagedSessionClient(id, newClient, 'active');
+    managed.createdAt = existing?.created_at ?? Date.now();
     managed.phoneNumber = phone;
     managed.username = username;
     managed.firstName = firstName;
@@ -396,8 +404,74 @@ class TelegramSessionPool {
     `).run(status, floodedUntil, pausedUntil, Date.now(), id);
   }
 
+  /** Whether a peer is a basic group, by its id as passed around the app. Filled by needsHomeAccount. */
+  private basicGroups = new Map<string, boolean>();
+
+  /** The account added first. Not the first in the list: signing in again moves an account to its end. */
+  getHomeClient(): ManagedSessionClient | undefined {
+    return this.clients.reduce<ManagedSessionClient | undefined>(
+      (home, c) => (home === undefined || c.createdAt < home.createdAt ? c : home), undefined);
+  }
+
+  /** needsHomeAccount for callers that cannot wait; knows only the groups already asked about. */
+  isKnownBasicGroup(peer: unknown): boolean {
+    if (typeof peer === 'string') return this.basicGroups.get(peer) === true;
+    if (typeof peer !== 'object' || peer === null) return false;
+    const { className, peerId } = peer as { className?: string; peerId?: { className?: string } };
+    return ['Chat', 'InputPeerChat', 'PeerChat'].includes(className ?? '') || peerId?.className === 'PeerChat';
+  }
+
+  /**
+   * Whether a call about this peer has to go through one particular account.
+   *
+   * In a channel or supergroup a message has one id for everybody. In a basic
+   * group it has a different id for every member, so an id stored in the index
+   * means something only to the account that read it. To another account the same
+   * number is another file of the group — or, for a delete, which names no group
+   * at all, any message of that account's private chats. Three of the four
+   * storage groups are basic, and load balancing sent such calls to whichever
+   * account was idle.
+   *
+   * So they all go through the account added first, whose ids the indexes hold.
+   * When it is unavailable the call fails: no answer is better than a wrong file.
+   */
+  async needsHomeAccount(peer: unknown): Promise<boolean> {
+    if (this.clients.length < 2) return false;
+    if (typeof peer !== 'string' || this.basicGroups.has(peer)) return this.isKnownBasicGroup(peer);
+    for (const c of this.clients.filter(client => client.status === 'active')) {
+      try {
+        await c.connect();
+        const entity = await c.client.getInputEntity(peer);
+        this.basicGroups.set(peer, entity.className === 'InputPeerChat');
+        break;
+      } catch {
+        // This account does not know the peer; the next one may.
+      }
+    }
+    return this.isKnownBasicGroup(peer);
+  }
+
+  /**
+   * The ids that are messages of this basic group.
+   *
+   * A delete in a basic group names no group: Telegram removes whatever the
+   * account has under the number, private chats included. Some stored ids were
+   * written by another account, so each is looked up first — reading does check
+   * the group — and the ones that are not here are left alone.
+   */
+  private async keepIdsOfGroup(client: TelegramClient, peer: string, ids: number[]): Promise<number[]> {
+    const found = await client.getMessages(peer, { ids: [...ids] });
+    const own = new Set(found.flatMap(message => (message as Api.Message | undefined)?.id ?? []));
+    const kept = ids.filter(id => own.has(id));
+    if (kept.length < ids.length) {
+      logger.warn('Some messages to delete are not in this group, left alone', { asked: ids.length, found: kept.length });
+    }
+    return kept;
+  }
+
   async execute<T>(methodName: string, args: any[], priority: 'high' | 'low'): Promise<T> {
-    const managedClient = await this.selectClient(methodName, maxSessionWaitMs(priority));
+    const homeOnly = await this.needsHomeAccount(args[0]);
+    const managedClient = await this.selectClient(methodName, maxSessionWaitMs(priority), homeOnly);
 
     managedClient.activeRequests++;
     managedClient.totalRequests++;
@@ -406,6 +480,13 @@ class TelegramSessionPool {
       const origMethod = (managedClient.client as any)[methodName];
       if (typeof origMethod !== 'function') {
         throw new Error(`Method ${methodName} not found on TelegramClient`);
+      }
+
+      if (homeOnly && methodName === 'deleteMessages') {
+        const [peer, ids, ...rest] = args as [string, number[], ...unknown[]];
+        const own = await this.keepIdsOfGroup(managedClient.client, peer, ids);
+        if (own.length === 0) return [] as T;
+        args = [peer, own, ...rest];
       }
 
       const result = await origMethod.apply(managedClient.client, args);
@@ -473,10 +554,16 @@ class TelegramSessionPool {
    * `run` measures the work, not the wait in the queue: a call that timed out
    * while still queued used to go ahead later anyway and leave a stray message.
    */
-  async withSession<T>(run: (client: TelegramClient) => Promise<T>, label = 'session call'): Promise<T> {
+  async withSession<T>(
+    run: (client: TelegramClient) => Promise<T>,
+    label = 'session call',
+    groupIds: string[] = [],
+  ): Promise<T> {
     const priority = telegramPriorityStorage.getStore() ?? 'high';
     return telegramQueue.enqueue(async () => {
-      const managedClient = await this.selectClient(label, maxSessionWaitMs(priority));
+      let homeOnly = false;
+      for (const id of groupIds) homeOnly = (await this.needsHomeAccount(id)) || homeOnly;
+      const managedClient = await this.selectClient(label, maxSessionWaitMs(priority), homeOnly);
       managedClient.activeRequests++;
       managedClient.totalRequests++;
       try {
@@ -515,8 +602,12 @@ class TelegramSessionPool {
     run: (client: TelegramClient) => Promise<T>,
     shouldTryNext: (error: unknown) => boolean,
     label = 'call',
+    groupId?: string,
   ): Promise<T> {
-    const candidates = this.clients.filter(c => c.isAvailable());
+    // Asking the next account about a message of a basic group would edit whatever
+    // it has under that number.
+    const home = (await this.needsHomeAccount(groupId)) ? this.getHomeClient() : undefined;
+    const candidates = this.clients.filter(c => c.isAvailable() && (home === undefined || c === home));
     if (candidates.length === 0) {
       throw new Error('No Telegram session is available');
     }
@@ -553,11 +644,13 @@ class TelegramSessionPool {
     throw lastError;
   }
 
-  private async selectClient(methodName: string, maxWaitMs = Infinity): Promise<ManagedSessionClient> {
+  private async selectClient(methodName: string, maxWaitMs = Infinity, homeOnly = false): Promise<ManagedSessionClient> {
     const now = Date.now();
+    const home = homeOnly ? this.getHomeClient() : undefined;
+    const candidates = home === undefined ? this.clients : [home];
 
     // Check available clients
-    const available = this.clients.filter(c => c.isAvailable());
+    const available = candidates.filter(c => c.isAvailable());
 
     if (available.length > 0) {
       // Balance by choosing client with minimum active requests
@@ -571,8 +664,11 @@ class TelegramSessionPool {
     }
 
     // Fallback: wait for the client that will recover first
-    const activeClients = this.clients.filter(c => c.status === 'active');
+    const activeClients = candidates.filter(c => c.status === 'active');
     if (activeClients.length === 0) {
+      if (home !== undefined) {
+        throw new Error('Группа этого диска доступна только через аккаунт Telegram, добавленный первым, а он сейчас отключён. Включите его в Настройках.');
+      }
       throw new Error("No active Telegram sessions in the pool. Please add a session in Settings.");
     }
 
@@ -690,16 +786,25 @@ class TelegramSessionPool {
             // something about the account that made the call: without this a
             // revoked key found by sendMessage was never recorded, and the
             // account stayed first in line for every later request.
-            return (...args: unknown[]) => {
-              const result: unknown = val.apply(activeClient.client, args);
+            const callOn = (managed: ManagedSessionClient, args: unknown[]): unknown => {
+              const method = Reflect.get(managed.client, prop) as (...callArgs: unknown[]) => unknown;
+              const result: unknown = method.apply(managed.client, args);
               if (result instanceof Promise) {
                 return result.catch(async (err: unknown) => {
-                  await pool.noteFailure(activeClient, err);
+                  await pool.noteFailure(managed, err);
                   throw err;
                 });
               }
               return result;
             };
+            if (prop === 'sendMessage') {
+              return async (...args: unknown[]) =>
+                callOn((await pool.needsHomeAccount(args[0])) ? pool.getHomeClient() ?? activeClient : activeClient, args);
+            }
+            // iterMessages hands its iterator back at once; the rebuild that uses
+            // it has read the group before, so the kind of the group is known.
+            return (...args: unknown[]) =>
+              callOn(pool.isKnownBasicGroup(args[0]) ? pool.getHomeClient() ?? activeClient : activeClient, args);
           }
           return val;
         }

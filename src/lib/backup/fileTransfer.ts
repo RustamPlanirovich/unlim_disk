@@ -409,7 +409,7 @@ async function forwardWithCaption(
     );
 
     return (sent as any).id as number;
-  }, 'backup forward');
+  }, 'backup forward', [sourceGroupId, targetGroupId]);
 }
 
 /**
@@ -471,7 +471,7 @@ async function uploadWithCaption(
         `sendFile ${filename}`,
       );
       return (sent as any).id as number;
-    }, 'backup re-upload');
+    }, 'backup re-upload', [sourceGroupId, targetGroupId]);
   } finally {
     await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }

@@ -9,6 +9,8 @@ export interface BackupPendingData {
   bytes: number;
   /** Empty when the disk has no backup disk to be missing from. */
   targetGroupIds: string[];
+  /** At how many files a backup starts by itself; null when it has to be started by hand. */
+  autoFileCount: number | null;
 }
 
 /**

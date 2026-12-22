@@ -72,6 +72,20 @@ export function insertBackupEvent(event: BackupEventRecord): void {
   });
 }
 
+/** Where the last finished backup of a group went, and how many copies it left there in all. */
+export function getLastCompletedBackup(
+  sourceGroupId: string,
+): { targetGroupIds: string[]; copied: number; skipped: number } | null {
+  const row = getDatabase().prepare(`
+    SELECT payload_json FROM backup_events
+    WHERE group_id = ? AND event_type = 'backup_completed'
+    ORDER BY timestamp DESC LIMIT 1
+  `).get(sourceGroupId) as { payload_json: string } | undefined;
+  if (!row) return null;
+  const payload = JSON.parse(row.payload_json) as { targetGroupIds?: string[]; copied?: number; skipped?: number };
+  return { targetGroupIds: payload.targetGroupIds ?? [], copied: payload.copied ?? 0, skipped: payload.skipped ?? 0 };
+}
+
 export function getBackupEventsDbPath(): string {
   return DB_FILE;
 }

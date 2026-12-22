@@ -169,6 +169,7 @@ export async function editCaptionWithAnyAccount(
     },
     isWrongAccount,
     'edit caption',
+    groupId,
   );
 }
 
@@ -220,6 +221,7 @@ export async function rewriteMessageMetadata(
         },
         isWrongAccount,
         'edit caption',
+        groupId,
       );
       result.edited++;
     } catch (error) {
