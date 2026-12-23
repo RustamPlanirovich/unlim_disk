@@ -330,7 +330,7 @@ export default function SetupPage() {
             onClick={() => { setAuthType("admin"); setError(""); setSuccessMessage(""); }}
             style={{ flex: 1 }}
           >
-            Настройка (Админ)
+            Подключение Telegram
           </button>
         </div>
 

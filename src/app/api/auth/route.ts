@@ -420,7 +420,10 @@ export async function POST(req: NextRequest) {
     // fresh install, where there is no session and no admin yet.
     const telegramAuthAllowed = await canPerformTelegramLogin(req);
     if (!telegramAuthAllowed) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      return NextResponse.json(
+        { error: "Сначала войдите как администратор на вкладке «Вход пользователя»." },
+        { status: 403 }
+      );
     }
 
     if (!apiId || !apiHash) {
