@@ -6,12 +6,18 @@ import { usePathname } from "next/navigation";
 import {
   HardDrive, BookOpen, Shield, Settings, X, ChevronLeft,
   ChevronRight as ChevronRightIcon, ChevronDown, CheckCircle2, Loader2, Trash2, Star,
-  Sparkles, Library, FolderLock,
+  Sparkles, Library, FolderLock, LogOut,
 } from "lucide-react";
 import { useBackupStatus } from "@/hooks/useBackupStatus";
 import { useSectionAccess } from "@/hooks/useSectionAccess";
+import { useNotification } from "@/contexts/NotificationContext";
+import { useUpload } from "@/contexts/UploadContext";
+import ConfirmDialog from "@/components/common/ConfirmDialog";
 import type { GroupConfig } from "@/lib/groups/types";
 import styles from "./Sidebar.module.css";
+
+/** How long signing out waits for unfinished uploads to be cleaned up. */
+const CANCEL_UPLOADS_TIMEOUT_MS = 5000;
 
 interface SidebarProps {
   collapsed: boolean;
@@ -44,6 +50,11 @@ export default function Sidebar({
   const backup = useBackupStatus(5000, activePage !== "backup");
   const isRunning = backup.status === "running";
   const { isAdmin, can } = useSectionAccess();
+  const { pushNotice } = useNotification();
+  const { uploadQueue, cancelAllUploads } = useUpload();
+  const hasActiveUploads = uploadQueue.some(item => item.status === "pending" || item.status === "uploading");
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const isActive = (page: "drive" | "books" | "collections" | "aiAnalytics" | "backup" | "settings" | "trash" | "favorites" | "personal") => {
     if (activePage) return activePage === page;
@@ -57,6 +68,40 @@ export default function Sidebar({
     if (page === "favorites") return pathname === "/favorites";
     if (page === "personal") return pathname === "/my" || pathname.startsWith("/my/");
     return false;
+  };
+
+  // Signs this browser out and nothing else. Not `/api/logout`: that one unlinks
+  // the server's Telegram session, i.e. the disk itself, for everybody.
+  const logout = async () => {
+    setLogoutConfirmOpen(false);
+    setLoggingOut(true);
+    try {
+      // Before the cookie goes: removing the uploaded parts needs the session.
+      // The request is out by then, so a slow Telegram need not hold the user up.
+      await Promise.race([
+        cancelAllUploads(),
+        new Promise(resolve => setTimeout(resolve, CANCEL_UPLOADS_TIMEOUT_MS)),
+      ]);
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "logout" }),
+      });
+      if (!res.ok) throw new Error(`Logout failed (${res.status})`);
+      const state = await fetch("/api/auth").then(r => r.json());
+      if (state.authenticated) {
+        // LOCAL_ADMIN_BYPASS: /setup would send the user straight back here.
+        pushNotice("На этом компьютере вход выполняется автоматически, без пароля", "info");
+        setLoggingOut(false);
+        return;
+      }
+      // A full page load rather than the router, so no data of this account
+      // stays in memory for whoever signs in next.
+      window.location.replace("/setup");
+    } catch {
+      pushNotice("Не удалось выйти. Проверьте соединение и попробуйте снова", "error");
+      setLoggingOut(false);
+    }
   };
 
   const activeGroup = groups.find(g => g.id === activeGroupId) ?? groups.find(g => g.role === "active");
@@ -191,7 +236,30 @@ export default function Sidebar({
             </div>
           )}
         </div>
+
+        <div className={styles['footer']}>
+          <button
+            type="button"
+            className={`${styles['navItem']} ${styles['navButton']}`}
+            onClick={() => { if (hasActiveUploads) setLogoutConfirmOpen(true); else void logout(); }}
+            disabled={loggingOut}
+            {...iconOnlyLabel("Выйти")}
+          >
+            {loggingOut ? <Loader2 size={18} className={styles['spin']} /> : <LogOut size={18} />}
+            {!collapsed && <span>Выйти</span>}
+          </button>
+        </div>
       </div>
+      {logoutConfirmOpen && (
+        <ConfirmDialog
+          title="Выйти во время загрузки?"
+          message="Файлы ещё загружаются. Если выйти сейчас, незаконченные загрузки отменятся."
+          confirmLabel="Выйти"
+          danger
+          onConfirm={() => { void logout(); }}
+          onClose={() => setLogoutConfirmOpen(false)}
+        />
+      )}
     </>
   );
 }

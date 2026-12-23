@@ -1209,7 +1209,7 @@ export default function SettingsPage() {
 
           <section className={styles['section']}>
             <h2 className={styles['sectionTitle']}>Завершить сессию Telegram</h2>
-            <p className={styles['hint']}>Удаляет сохранённую сессию Telegram и cookie авторизации. После этого потребуется заново войти через страницу настройки.</p>
+            <p className={styles['hint']}>Удаляет сохранённую сессию Telegram и cookie авторизации. После этого потребуется заново войти через страницу настройки. Чтобы просто выйти из приложения, нажмите «Выйти» в боковом меню.</p>
 
             {logoutError && <div className={styles['errorBox']}><AlertCircle size={16} /> {logoutError}</div>}
 
